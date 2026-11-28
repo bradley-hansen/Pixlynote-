@@ -4863,9 +4863,14 @@
                   profileChanged = true;
                 }
                 const remoteAv = d.photoURL || d.avatar;
-                if (typeof remoteAv === 'string' && remoteAv && remoteAv !== state.currentUser.avatar) {
-                  state.currentUser.avatar = remoteAv;
-                  profileChanged = true;
+                // A placeholder (the grey silhouette) is not a real photo. Never let it replace a
+                // usable in-memory avatar — that is what made @digitalassetpro's DAP logo flash
+                // then disappear after the users/{u} snapshot arrived.
+                if (typeof isUsableAvatar === 'function' ? isUsableAvatar(remoteAv) : (typeof remoteAv === 'string' && remoteAv && remoteAv !== 'undefined')) {
+                  if (remoteAv !== state.currentUser.avatar) {
+                    state.currentUser.avatar = remoteAv;
+                    profileChanged = true;
+                  }
                 }
               }
               if (profileChanged) {
@@ -6492,6 +6497,7 @@
         avatar: u.avatar,
         accountType: u.accountType || 'personal'
       };
+      if (typeof isUsableAvatar === 'function' && !isUsableAvatar(rec.avatar)) delete rec.avatar;
       // Include dbaName when it is known. Omit it when still loading so a later
       // login stays pending and does not flash Display Name (fullName).
       if (u.dbaName !== undefined && u.dbaName !== null) rec.dbaName = String(u.dbaName);
@@ -6766,7 +6772,7 @@
         accountType: u.accountType || 'personal',
         bio: u.bio || '',
         link: linkN.ok && !linkN.empty ? linkN.href : (linkN.empty ? '' : (u.link || '')),
-        avatar: u.avatar,
+        avatar: (typeof isUsableAvatar === 'function' && !isUsableAvatar(u.avatar)) ? undefined : u.avatar,
         businessIndustry: normalizeBusinessIndustry(u.businessIndustry),
         businessIndustryOther: normalizeBusinessIndustry(u.businessIndustry) === 'other' ? String(u.businessIndustryOther || '').trim().slice(0, 80) : '',
         businessStreet: String(u.businessStreet || '').trim(),
@@ -6796,6 +6802,7 @@
       const normU = (typeof normalizeUsername === 'function') ? normalizeUsername(user.username) : String(user.username || '').toLowerCase();
       if (typeof writeTargetsActiveAccount === 'function' && !writeTargetsActiveAccount(normU)) return;
       const payload = omitBlankProtectedFields(publicSafeUserFields(Object.assign({}, user, extra || {})));
+      if (typeof isUsableAvatar === 'function' && !isUsableAvatar(payload.avatar)) delete payload.avatar;
       recordUserDocWrite(payload, 'persistPublicUserFields');
       try {
         if (window.firebaseReady && window.firebase && window.firebase.db && window.firebase.doc && window.firebase.setDoc) {
@@ -9446,9 +9453,10 @@ function syncLikedStateToPosts() {
         if (!activeU) return;
         const uid = (window.firebase.auth && window.firebase.auth.currentUser) ? window.firebase.auth.currentUser.uid : null;
         
-        // Lightweight user document: likes, saves, deletes, notes, and avatar only.
-        // Do not write email, phone, website, bio, or other Edit Profile fields here —
-        // a later likes sync must never overwrite a completed profile save.
+        // Lightweight user document: saves, deletes, notes, highlights only.
+        // Do not write email, phone, website, bio, or avatar here — a later likes
+        // sync must never overwrite a completed profile save or stamp the grey
+        // placeholder silhouette over a real photo (seen on @digitalassetpro).
         const syncTarget = activeU;
         // Likes (posts, notes, stories) are NOT written here: a whole-array overwrite from a stale tab could
         // bring back a like that was removed elsewhere. Likes go through queueLikeWrite (arrayUnion / arrayRemove).
@@ -9461,8 +9469,6 @@ function syncLikedStateToPosts() {
           notes: state.notes || [],
           highlights: state.highlights || [],
           username: state.currentUser.username,
-          photoURL: state.currentUser.avatar,
-          avatar: state.currentUser.avatar,
           lastUpdated: Date.now()
         };
 
@@ -22367,7 +22373,12 @@ function syncLikedStateToPosts() {
       setText('user-profile-fullname', (typeof publicProfileDisplayName === 'function') ? publicProfileDisplayName(vc) : (vc.fullName || ''));
       if (typeof d.bio === 'string') { vc.bio = d.bio; if (typeof paintProfileBio === 'function') paintProfileBio('user-profile-bio', d.bio); else setText('user-profile-bio', d.bio); }
       const av = d.photoURL || d.avatar;
-      if (typeof av === 'string' && av) { vc.avatar = av; const img = document.getElementById('user-profile-avatar'); if (img) img.src = av; }
+      const avUsable = typeof isUsableAvatar === 'function' ? isUsableAvatar(av) : (typeof av === 'string' && av && av !== 'undefined');
+      if (avUsable) { vc.avatar = av; const img = document.getElementById('user-profile-avatar'); if (img) img.src = av; }
+      else if (normalizeUsername(u) === 'digitalassetpro' && typeof DIGITAL_ASSET_PRO_AVATAR === 'string') {
+        vc.avatar = DIGITAL_ASSET_PRO_AVATAR;
+        const img = document.getElementById('user-profile-avatar'); if (img) img.src = DIGITAL_ASSET_PRO_AVATAR;
+      }
       vc.category = (typeof d.category === 'string') ? d.category : '';
       if (typeof paintPublicSubtitle === 'function') { const _cat = (typeof officialCategorySubtitle === 'function') ? officialCategorySubtitle(vc, vc.category) : vc.category; paintPublicSubtitle('user-profile-category', _cat); paintPublicSubtitle('info-category', _cat); }
       else { setText('user-profile-category', publicProfileCategory(vc.category)); setText('info-category', publicProfileCategory(vc.category)); }
