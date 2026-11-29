@@ -159,20 +159,20 @@ const TESTS = [
             who: (state.currentUser.username || '') + '/' + (state.currentUser.accountType || ''),
             labels: btns.map((b) => b.textContent.trim()),
             bizHidden: biz.classList.contains('hidden') || biz.offsetParent === null,
-            cols4: row.classList.contains('grid-cols-4'),
+            cols: getComputedStyle(row).gridTemplateColumns.trim().split(/\s+/).length,
             afterBizTab
           };
         });
         const isBiz = account.accountType === 'business';
         if (isBiz) {
-          deq(a, r.labels, ['Details', 'Contact Preferences', 'Profile History', 'Business History'], 'Business History is right of Profile History');
+          deq(a, r.labels, ['Details', 'Contact Preferences', 'Profile History', 'Business History', 'Tags'], 'Business History is right of Profile History; Tags is last');
           a.equal(r.bizHidden, false, 'tab shown on a Business account');
-          a.equal(r.cols4, true, 'tab row uses four columns');
+          a.equal(r.cols, 5, 'tab row uses five columns (Tags added last)');
           a.equal(r.afterBizTab.businessPanelShown, true, 'tapping the tab opens the Business History panel');
         } else {
-          deq(a, r.labels, ['Details', 'Contact Preferences', 'Profile History'], 'no Business History on a personal account (' + r.who + ')');
+          deq(a, r.labels, ['Details', 'Contact Preferences', 'Profile History', 'Tags'], 'no Business History on a personal account; Tags is last (' + r.who + ')');
           a.equal(r.bizHidden, true, 'tab hidden on a personal account');
-          a.equal(r.cols4, false, 'tab row keeps three columns');
+          a.equal(r.cols, 4, 'tab row uses four columns (Tags added last)');
           a.equal(r.afterBizTab.businessPanelShown, false, 'forcing the business tab never opens the panel on a personal account');
           a.equal(r.afterBizTab.detailsSelected, 'true', 'falls back to Details');
         }
@@ -395,7 +395,7 @@ const TESTS = [
       }
     },
     {
-      name: 'Business History: the four-tab row fits a 360px phone without clipping labels',
+      name: 'Business History: the five-tab row (with Tags) fits a 360px phone without clipping labels',
       accounts: ['business'],
       covers: BIZ_COVERS,
       async run({ page, h, a }) {
@@ -414,7 +414,7 @@ const TESTS = [
               btns: btns.map((b) => { const r2 = b.getBoundingClientRect(); return { t: b.textContent.trim(), over: b.scrollWidth - b.clientWidth, right: r2.right, h: r2.height }; })
             };
           });
-          a.equal(r.btns.length, 4, 'four tabs');
+          a.equal(r.btns.length, 5, 'five tabs (Tags last)');
           a.ok(r.rowRight <= r.vw + 0.5, 'tab row inside the screen');
           a.ok(r.rowOverflow <= 1, 'tab row does not overflow');
           r.btns.forEach((b) => {

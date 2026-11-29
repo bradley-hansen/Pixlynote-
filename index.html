@@ -1329,6 +1329,7 @@
                       <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/>
                     </svg>
                     <span id="profile-showcase-pill" class="hidden showcase-pill items-center flex-shrink-0 rounded-full font-semibold uppercase tracking-wide text-[10px] px-2 py-0.5" style="display:none;background:#F3F4F6;color:#6B7280;border:1px solid #D1D5DB;line-height:1.2" title="Official Pixlynote Showcase Account">Showcase</span>
+                    <span id="profile-label-pill" class="hidden profile-label-pill items-center flex-shrink-0 rounded-full font-semibold text-[10px] px-2 py-0.5" style="display:none;background:#F3F4F6;color:#4B5563;border:1px solid #D1D5DB;line-height:1.2"></span>
                   </div>
                   <div class="text-[11px] text-neutral-500 font-medium hidden" id="profile-category"></div>
                   <div class="flex flex-wrap items-center justify-center sm:justify-start gap-x-3 gap-y-1 text-[11px] text-neutral-500">
@@ -1668,6 +1669,7 @@
                     <img id="user-profile-associated-avatar" class="hidden w-4 h-4 rounded-full object-cover border border-neutral-200 flex-shrink-0" alt="">
                     <svg id="user-profile-verified-badge" class="hidden w-4 h-4 text-sky-500 fill-current" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>
                     <span id="user-profile-showcase-pill" class="hidden showcase-pill items-center flex-shrink-0 rounded-full font-semibold uppercase tracking-wide text-[10px] px-2 py-0.5" style="display:none;background:#F3F4F6;color:#6B7280;border:1px solid #D1D5DB;line-height:1.2" title="Official Pixlynote Showcase Account">Showcase</span>
+                    <span id="user-profile-label-pill" class="hidden profile-label-pill items-center flex-shrink-0 rounded-full font-semibold text-[10px] px-2 py-0.5" style="display:none;background:#F3F4F6;color:#4B5563;border:1px solid #D1D5DB;line-height:1.2"></span>
                   </div>
                   <div class="text-[11px] text-neutral-500 font-medium hidden" id="user-profile-category"></div>
                 </div>
@@ -2306,6 +2308,7 @@
               <div class="flex items-center gap-0.5 min-w-0">
                 <div class="font-bold text-xs text-neutral-900 group-hover:text-violet-700 group-hover:underline transition truncate" id="modal-post-author">bradley_hansen</div>
                 <span id="modal-post-author-badges" class="inline-flex items-center gap-0.5 flex-shrink-0"></span>
+                <span id="modal-post-author-label" class="inline-flex items-center flex-shrink-0"></span>
                 <span id="modal-post-delegate" class="inline-flex items-center flex-shrink-0"></span>
               </div>
               <div class="text-[10px] text-neutral-400 hidden" id="modal-post-location"></div>
@@ -3980,6 +3983,25 @@
           <button type="button" id="btn-ac-info-tab-contact" onclick="setAccountInfoTab('contact')" class="py-2 px-3 rounded-lg text-xs font-semibold text-neutral-500 hover:text-neutral-900 transition cursor-pointer">Contact Preferences</button>
           <button type="button" id="btn-ac-info-tab-history" onclick="setAccountInfoTab('history')" class="py-2 px-3 rounded-lg text-xs font-semibold text-neutral-500 hover:text-neutral-900 transition cursor-pointer">Profile History</button>
           <button type="button" id="btn-ac-info-tab-business" onclick="setAccountInfoTab('business')" class="hidden py-2 px-3 rounded-lg text-xs font-semibold text-neutral-500 hover:text-neutral-900 transition cursor-pointer">Business History</button>
+          <button type="button" id="btn-ac-info-tab-tags" onclick="setAccountInfoTab('tags')" class="py-2 px-3 rounded-lg text-xs font-semibold text-neutral-500 hover:text-neutral-900 transition cursor-pointer">Tags</button>
+        </div>
+        <div id="ac-info-panel-tags" class="hidden space-y-3">
+          <div class="rounded-2xl border border-neutral-200 bg-white overflow-hidden">
+            <button type="button" id="btn-ac-tags-open-label" onclick="toggleProfileLabelSection()" aria-expanded="false" aria-controls="ac-profile-label-section" class="w-full flex items-center justify-between px-4 py-3 text-left cursor-pointer hover:bg-neutral-50">
+              <span class="text-xs font-bold text-neutral-900">Parody, commentary and fan account</span>
+              <svg id="ac-tags-open-label-chevron" class="w-4 h-4 text-neutral-400 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+            </button>
+            <div id="ac-profile-label-section" class="hidden border-t border-neutral-100 px-4 py-3 space-y-2">
+              <div class="text-[11px] font-bold text-neutral-700">Profile label</div>
+              <div id="ac-profile-label-options" class="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="Profile label">
+                <button type="button" id="btn-ac-profile-label-none" data-label="" onclick="saveProfileLabel('')" role="radio" aria-checked="false" class="ac-profile-label-opt py-2 px-2 rounded-xl border text-xs font-semibold cursor-pointer">None</button>
+                <button type="button" id="btn-ac-profile-label-parody" data-label="parody" onclick="saveProfileLabel('parody')" role="radio" aria-checked="false" class="ac-profile-label-opt py-2 px-2 rounded-xl border text-xs font-semibold cursor-pointer">Parody</button>
+                <button type="button" id="btn-ac-profile-label-commentary" data-label="commentary" onclick="saveProfileLabel('commentary')" role="radio" aria-checked="false" class="ac-profile-label-opt py-2 px-2 rounded-xl border text-xs font-semibold cursor-pointer">Commentary</button>
+                <button type="button" id="btn-ac-profile-label-fan" data-label="fan" onclick="saveProfileLabel('fan')" role="radio" aria-checked="false" class="ac-profile-label-opt py-2 px-2 rounded-xl border text-xs font-semibold cursor-pointer">Fan</button>
+              </div>
+              <div id="ac-profile-label-msg" class="hidden text-[11px] font-semibold" role="status" aria-live="polite"></div>
+            </div>
+          </div>
         </div>
         <div id="ac-info-panel-business" class="hidden space-y-3">
           <p class="text-[11px] text-neutral-500 leading-relaxed px-1">Changes you save to your business details in Edit profile, and your Business verification applications, are listed here, newest first. Only you can see this tab. The last 20 changes per item are kept. Tax IDs show only their last 4 digits, and documents show only the file name and size.</p>
@@ -4828,6 +4850,10 @@
             // profile fields into state or localStorage (that fight causes field flicker).
             if (!hasPendingWrites && !recentlyMutatedProfile && !editingProfile) {
               let profileChanged = false;
+              if (d.profileLabel !== undefined && !window._profileLabelSaving && typeof normalizeProfileLabel === 'function') {
+                const pl = normalizeProfileLabel(d.profileLabel);
+                if (pl !== normalizeProfileLabel(state.currentUser.profileLabel)) { state.currentUser.profileLabel = pl; profileChanged = true; }
+              }
               if (typeof mergeStoredProfileFields === 'function') {
                 profileChanged = !!mergeStoredProfileFields(state.currentUser, d, { replace: true, protectContact: true });
                 if (typeof settleBusinessDisplayNameAfterRemote === 'function') {
@@ -15130,7 +15156,7 @@ function syncLikedStateToPosts() {
                 <div>
                   <div class="flex items-center space-x-1">
                     <span class="font-bold text-xs text-neutral-900 cursor-pointer open-author-profile" data-author="${post.author}">${post.author}</span>
-                    ${authorStatusBadgesHtml(post.author)}
+                    ${authorStatusBadgesHtml(post.author)}${typeof profileLabelPillHtml === 'function' ? profileLabelPillHtml(post.author) : ''}
                     ${post.author === state.currentUser.username ? '<span class="text-[10px] text-neutral-400 font-medium">• You</span>' : ''}
                     ${typeof privilegedDelegateBadgeHtml === 'function' ? privilegedDelegateBadgeHtml(post) : ''}
                   </div>
@@ -16446,7 +16472,7 @@ function syncLikedStateToPosts() {
                     <img src="${avatar}" alt="${n.authorName || n.author}" class="w-full h-full object-cover" onerror="this.src=BRADLEY_AVATAR_IMAGE">
                   </div>
                   <div>
-                    <div class="flex items-center gap-0.5 min-w-0"><div class="font-bold text-xs text-neutral-900 truncate">${n.authorName || state.currentUser.fullName}</div>${authorStatusBadgesHtml(n.author || state.currentUser.username)}${typeof privilegedDelegateBadgeHtml === 'function' ? privilegedDelegateBadgeHtml(n) : ''}</div>
+                    <div class="flex items-center gap-0.5 min-w-0"><div class="font-bold text-xs text-neutral-900 truncate">${n.authorName || state.currentUser.fullName}</div>${authorStatusBadgesHtml(n.author || state.currentUser.username)}${typeof profileLabelPillHtml === 'function' ? profileLabelPillHtml(n.author || state.currentUser.username) : ''}${typeof privilegedDelegateBadgeHtml === 'function' ? privilegedDelegateBadgeHtml(n) : ''}</div>
                     <div class="text-[10px] text-neutral-400">@${n.author || state.currentUser.username} · ${formatPixlyTimestamp(n, n.time || 'Just now')}</div>
                     ${typeof closeFriendsLabelHtml === 'function' ? closeFriendsLabelHtml(n) : ''}
                   </div>
@@ -17346,6 +17372,7 @@ function syncLikedStateToPosts() {
             username: u,
             fullName: String(d.fullName || u),
             dbaName: (d.dbaName !== undefined && d.dbaName !== null) ? String(d.dbaName) : '',
+            profileLabel: (typeof normalizeProfileLabel === 'function') ? normalizeProfileLabel(d.profileLabel) : '',
             bio: String(d.bio || ''),
             avatar: d.avatar || d.photoURL || '',
             category: String(d.category || ''),
@@ -17964,6 +17991,7 @@ function syncLikedStateToPosts() {
       document.getElementById('modal-post-img').src = post.image;
       document.getElementById('modal-post-author').textContent = post.author;
       if (typeof paintAuthorBadgeMount === 'function') paintAuthorBadgeMount('modal-post-author-badges', post.author);
+      { const lEl = document.getElementById('modal-post-author-label'); if (lEl) lEl.innerHTML = (typeof profileLabelPillHtml === 'function') ? profileLabelPillHtml(post.author) : ''; }
       { const dEl = document.getElementById('modal-post-delegate'); if (dEl) dEl.innerHTML = (typeof privilegedDelegateBadgeHtml === 'function') ? privilegedDelegateBadgeHtml(post) : ''; }
       const locEl = document.getElementById('modal-post-location');
       if (locEl) {
@@ -22720,10 +22748,12 @@ function syncLikedStateToPosts() {
         verificationStatus: '',
         governmentBadgeColor: '',
         businessVerificationStatus: '',
-        businessVerificationLegacyExempt: false
+        businessVerificationLegacyExempt: false,
+        profileLabel: ''
       };
       function assign(d) {
         if (!d) return;
+        if (d.profileLabel !== undefined) flags.profileLabel = d.profileLabel || '';
         if (d.isVerified !== undefined) flags.isVerified = d.isVerified === true;
         if (d.isPlus !== undefined) flags.isPlus = d.isPlus === true;
         if (d.isBusinessPlus !== undefined) flags.isBusinessPlus = d.isBusinessPlus === true;
@@ -22795,6 +22825,7 @@ function syncLikedStateToPosts() {
     }
     function paintStatusBadgesForUser(user, svgIds, assocIds) {
       if (typeof paintShowcaseForUser === 'function') paintShowcaseForUser(user, svgIds);
+      if (typeof paintProfileLabelForUser === 'function') paintProfileLabelForUser(user, svgIds);
       const showOfficial = typeof isGovOrOrgBadgeShown === 'function' && isGovOrOrgBadgeShown(user);
       const showGreen = !showOfficial && isBusinessPlusShown(user);
       const showBlue = !showOfficial && !showGreen && typeof isViewedCreatorCheckmarkShown === 'function' && isViewedCreatorCheckmarkShown(user);
@@ -23978,7 +24009,7 @@ function syncLikedStateToPosts() {
               <div class="flex items-center space-x-2.5">
                 <img src="${creator.avatar}" alt="${creator.username}" class="w-8 h-8 rounded-full object-cover border border-neutral-200 flex-shrink-0">
                 <div>
-                  <div class="flex items-center gap-0.5 min-w-0"><div class="font-bold text-xs text-neutral-900 truncate">${n.authorName || creator.fullName}</div>${authorStatusBadgesHtml(creator.username)}</div>
+                  <div class="flex items-center gap-0.5 min-w-0"><div class="font-bold text-xs text-neutral-900 truncate">${n.authorName || creator.fullName}</div>${authorStatusBadgesHtml(creator.username)}${typeof profileLabelPillHtml === 'function' ? profileLabelPillHtml(creator.username) : ''}</div>
                   <div class="text-[10px] text-neutral-400">@${creator.username} · ${formatPixlyTimestamp(n, n.time || 'Just now')}</div>
                   ${typeof closeFriendsLabelHtml === 'function' ? closeFriendsLabelHtml(n) : ''}
                 </div>
@@ -25805,14 +25836,23 @@ function syncLikedStateToPosts() {
     function setAccountInfoTab(tab) {
       // Business History is only for Business accounts (and @pixlynote); anyone else lands on Details.
       const showBiz = businessHistoryTabAllowed();
-      if (tab !== 'contact' && tab !== 'history' && !(tab === 'business' && showBiz)) tab = 'details';
-      // Four tabs on a Business account: tighter padding so the row still fits a 360px phone.
-      const pad = showBiz ? 'py-2 px-1' : 'py-2 px-2';
-      const on = pad + ' rounded-lg text-[11px] leading-tight font-bold bg-white text-neutral-900 shadow-2xs transition cursor-pointer';
-      const off = pad + ' rounded-lg text-[11px] leading-tight font-semibold text-neutral-500 hover:text-neutral-900 transition cursor-pointer';
+      if (tab !== 'contact' && tab !== 'history' && tab !== 'tags' && !(tab === 'business' && showBiz)) tab = 'details';
+      // Tags is last on every account: four tabs (personal) or five (Business). Tighter padding and smaller
+      // text on five so the row still fits a 360px phone.
+      const pad = showBiz ? 'py-2 px-1 text-[10px]' : 'py-2 px-1 text-[11px]';
+      const on = pad + ' rounded-lg leading-tight font-bold bg-white text-neutral-900 shadow-2xs transition cursor-pointer';
+      const off = pad + ' rounded-lg leading-tight font-semibold text-neutral-500 hover:text-neutral-900 transition cursor-pointer';
       const row = document.getElementById('ac-info-tab-row');
-      if (row) { row.classList.toggle('grid-cols-4', showBiz); row.classList.toggle('grid-cols-3', !showBiz); }
-      ['details', 'contact', 'history', 'business'].forEach(t => {
+      if (row) {
+        row.classList.remove('grid-cols-3');
+        row.classList.toggle('grid-cols-5', showBiz);
+        row.classList.toggle('grid-cols-4', !showBiz);
+        // Five tabs: Contact Preferences gets a little more room and the short Tags label a little less.
+        row.style.gridTemplateColumns = showBiz
+          ? 'minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.7fr)'
+          : 'repeat(4, minmax(0, 1fr))';
+      }
+      ['details', 'contact', 'history', 'business', 'tags'].forEach(t => {
         const b = document.getElementById('btn-ac-info-tab-' + t);
         if (b) {
           b.className = ((t === tab) ? on : off) + ((t === 'business' && !showBiz) ? ' hidden' : '');
@@ -25825,8 +25865,138 @@ function syncLikedStateToPosts() {
       if (tab === 'contact') renderContactPrefsPanel();
       if (tab === 'history') { renderProfileHistoryPanel(); loadProfileHistory(); }
       if (tab === 'business') { renderBusinessHistoryPanel(); loadProfileHistory(); }
+      if (tab === 'tags') renderProfileLabelPanel();
     }
     window.setAccountInfoTab = setAccountInfoTab;
+
+    // ---- Account Info > Tags: Profile label (None, Parody, Commentary, Fan) ----
+    // Stored as users/{u}.profileLabel ('' = none). Shown as a plain grey pill next to the account name on the
+    // profile header, feed posts and notes, the Explore post pop-up and the profile Notes tab.
+    var PROFILE_LABEL_TEXT = { fan: 'Fan account', parody: 'Parody', commentary: 'Commentary' };
+    var PROFILE_LABEL_SAVE_TIMEOUT_MS = 12000;
+    function normalizeProfileLabel(v) {
+      const k = String(v == null ? '' : v).trim().toLowerCase();
+      return Object.prototype.hasOwnProperty.call(PROFILE_LABEL_TEXT, k) ? k : '';
+    }
+    window.normalizeProfileLabel = normalizeProfileLabel;
+    function profileLabelTextFor(creator) {
+      const flags = (typeof lookupCreatorFlags === 'function') ? lookupCreatorFlags(creator) : (creator || {});
+      const k = normalizeProfileLabel(flags && flags.profileLabel);
+      return k ? PROFILE_LABEL_TEXT[k] : '';
+    }
+    window.profileLabelTextFor = profileLabelTextFor;
+    function profileLabelPillHtml(creator) {
+      const k = normalizeProfileLabel(((typeof lookupCreatorFlags === 'function') ? lookupCreatorFlags(creator) : (creator || {})).profileLabel);
+      if (!k) return '';
+      return '<span class="profile-label-pill inline-flex items-center flex-shrink-0 rounded-full font-semibold text-[10px] px-1.5 py-0.5 ml-1 whitespace-nowrap" style="background:#F3F4F6;color:#4B5563;border:1px solid #D1D5DB;line-height:1.2" data-profile-label="' + k + '">' + PROFILE_LABEL_TEXT[k] + '</span>';
+    }
+    window.profileLabelPillHtml = profileLabelPillHtml;
+    // Profile headers: <x>-verified-badge has a sibling <x>-label-pill.
+    function paintProfileLabelForUser(user, svgIds) {
+      const text = profileLabelTextFor(user);
+      const k = normalizeProfileLabel(((typeof lookupCreatorFlags === 'function') ? lookupCreatorFlags(user) : (user || {})).profileLabel);
+      (svgIds || []).forEach(function (id) {
+        const base = String(id || '').replace(/-verified-badge$/, '');
+        if (!base || base === id) return;
+        const pill = document.getElementById(base + '-label-pill');
+        if (!pill) return;
+        pill.textContent = text;
+        pill.setAttribute('data-profile-label', k);
+        pill.classList.toggle('hidden', !text);
+        pill.style.display = text ? 'inline-flex' : 'none';
+      });
+    }
+    window.paintProfileLabelForUser = paintProfileLabelForUser;
+    function paintProfileLabelChoices(selected, saving) {
+      const cur = normalizeProfileLabel(selected);
+      document.querySelectorAll('#ac-profile-label-options .ac-profile-label-opt').forEach(function (b) {
+        const on = normalizeProfileLabel(b.getAttribute('data-label')) === cur;
+        b.setAttribute('aria-checked', on ? 'true' : 'false');
+        b.disabled = !!saving;
+        b.className = 'ac-profile-label-opt py-2 px-2 rounded-xl border text-xs font-semibold cursor-pointer disabled:opacity-60 disabled:cursor-wait '
+          + (on ? 'bg-neutral-900 text-white border-neutral-900' : 'bg-white text-neutral-700 border-neutral-200 hover:border-neutral-400');
+      });
+    }
+    function setProfileLabelMsg(text, kind) {
+      const el = document.getElementById('ac-profile-label-msg');
+      if (!el) return;
+      el.textContent = text || '';
+      el.classList.toggle('hidden', !text);
+      el.classList.toggle('text-rose-600', kind === 'error');
+      el.classList.toggle('text-emerald-700', kind === 'ok');
+      el.classList.toggle('text-neutral-500', kind !== 'error' && kind !== 'ok');
+      el.setAttribute('data-kind', kind || '');
+    }
+    function renderProfileLabelPanel() {
+      const sec = document.getElementById('ac-profile-label-section');
+      const btn = document.getElementById('btn-ac-tags-open-label');
+      const chev = document.getElementById('ac-tags-open-label-chevron');
+      const open = !!window._profileLabelSectionOpen;
+      if (sec) sec.classList.toggle('hidden', !open);
+      if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (chev) chev.style.transform = open ? 'rotate(90deg)' : '';
+      if (!window._profileLabelSaving) {
+        paintProfileLabelChoices(state.currentUser && state.currentUser.profileLabel, false);
+        setProfileLabelMsg('', '');
+      }
+    }
+    window.renderProfileLabelPanel = renderProfileLabelPanel;
+    function toggleProfileLabelSection() {
+      window._profileLabelSectionOpen = !window._profileLabelSectionOpen;
+      renderProfileLabelPanel();
+    }
+    window.toggleProfileLabelSection = toggleProfileLabelSection;
+    function refreshProfileLabelSurfaces() {
+      try { if (typeof paintStatusBadgesForUser === 'function' && state.currentUser) paintStatusBadgesForUser(state.currentUser, ['profile-verified-badge'], ['profile-associated-avatar']); } catch (e) {}
+      try { if (typeof renderProfile === 'function') renderProfile(); } catch (e) {}
+      try { if (typeof renderFeed === 'function') renderFeed(); } catch (e) {}
+      try { if (typeof renderNotes === 'function') renderNotes(); } catch (e) {}
+    }
+    async function saveProfileLabel(value) {
+      const next = normalizeProfileLabel(value);
+      const curU = normalizeUsername((state.currentUser && state.currentUser.username) || '');
+      const fail = function (msg) {
+        paintProfileLabelChoices(state.currentUser && state.currentUser.profileLabel, false);
+        setProfileLabelMsg(msg, 'error');
+        if (typeof showToast === 'function') showToast(msg);
+        return false;
+      };
+      if (!state.isLoggedIn || !curU || curU === 'guest') return fail('Profile label not saved. Sign in and try again.');
+      if (window._profileLabelSaving) return false;
+      if (typeof privilegedActionBlocked === 'function' && privilegedActionBlocked()) return fail('Profile label not saved. This session is read-only.');
+      const fb = window.firebase;
+      if (!(window.firebaseReady && fb && fb.db && fb.doc && fb.setDoc)) return fail('Profile label not saved. Check your connection and try again.');
+      window._profileLabelSaving = true;
+      paintProfileLabelChoices(state.currentUser.profileLabel, true);
+      setProfileLabelMsg('Saving…', '');
+      let ok = false;
+      let timer = null;
+      try {
+        await Promise.race([
+          fb.setDoc(fb.doc(fb.db, 'users', curU), { profileLabel: next }, { merge: true }),
+          new Promise(function (_, reject) { timer = setTimeout(function () { reject(new Error('timeout')); }, PROFILE_LABEL_SAVE_TIMEOUT_MS); })
+        ]);
+        ok = true;
+      } catch (e) {
+        ok = false;
+      } finally {
+        if (timer) clearTimeout(timer);
+        window._profileLabelSaving = false;
+      }
+      // The account may have switched while the write was in flight: never paint another account's label.
+      if (normalizeUsername((state.currentUser && state.currentUser.username) || '') !== curU) return ok;
+      if (!ok) return fail('Profile label not saved. Check your connection and try again.');
+      state.currentUser.profileLabel = next;
+      if (window._remoteUserProfilesCache && window._remoteUserProfilesCache[curU]) window._remoteUserProfilesCache[curU].profileLabel = next;
+      const dirRec = window._exploreUserDir && window._exploreUserDir.users && window._exploreUserDir.users.get && window._exploreUserDir.users.get(curU);
+      if (dirRec) dirRec.profileLabel = next;
+      paintProfileLabelChoices(next, false);
+      setProfileLabelMsg('Saved', 'ok');
+      if (typeof showToast === 'function') showToast('Profile label saved');
+      refreshProfileLabelSurfaces();
+      return true;
+    }
+    window.saveProfileLabel = saveProfileLabel;
 
     // ---- Account standing card (Account Info > Details) ----
     // Reads users/{u} (tosAcceptedAt, deactivated, deactivationReason, scheduledDeletionAt) and the owner-only
@@ -39922,7 +40092,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       return '<article class="bg-white border border-neutral-200 rounded-xl overflow-hidden shadow-xs post-card promoted-note-card cursor-pointer" data-promo-key="' + promoEsc(rec.key) + '" data-promo-author="' + promoEsc(rec.author) + '" data-note-id="' + promoEsc(n.id) + '" onclick="openNoteDetailModal(\'' + idJs + '\')">'
         + '<div class="p-3.5 flex items-center space-x-2.5">'
         + '<div class="w-9 h-9 rounded-full overflow-hidden border border-neutral-200 flex-shrink-0"><img src="' + promoEsc(avatar) + '" alt="' + author + '" class="w-full h-full object-cover"></div>'
-        + '<div><div class="flex items-center space-x-1"><span class="font-bold text-xs text-neutral-900">' + author + '</span>' + ((typeof authorStatusBadgesHtml === 'function') ? authorStatusBadgesHtml(n.author) : '') + '</div>'
+        + '<div><div class="flex items-center space-x-1"><span class="font-bold text-xs text-neutral-900">' + author + '</span>' + ((typeof authorStatusBadgesHtml === 'function') ? authorStatusBadgesHtml(n.author) : '') + ((typeof profileLabelPillHtml === 'function') ? profileLabelPillHtml(n.author) : '') + '</div>'
         + '<div class="promoted-label text-[10px] font-semibold text-neutral-500 tracking-wide">Promoted</div></div></div>'
         + '<p class="px-3.5 pb-3.5 text-sm text-neutral-900 leading-relaxed whitespace-pre-line">' + promoEsc(n.text) + '</p>'
         + (rec.promotionTier === 'cta' && rec.ctaLabel && rec.ctaUrl ? promotedCtaHtml({ __promoKey: rec.key }) : '')
