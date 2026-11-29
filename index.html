@@ -38716,13 +38716,16 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
           if (e.target && e.target.closest && e.target.closest('#btn-ac-assoc-clear-pick')) clearAssociateInviteUser(true);
         });
       }
-      document.addEventListener('click', (e) => {
-        const picker = document.getElementById('ac-assoc-invite-picker');
-        if (picker && !picker.contains(e.target)) {
-          const list = document.getElementById('ac-assoc-user-list');
-          if (list) list.classList.add('hidden');
-        }
-      });
+      if (!document.documentElement.dataset.assocPickerOutsideWired) {
+        document.documentElement.dataset.assocPickerOutsideWired = '1';
+        document.addEventListener('click', (e) => {
+          const picker = document.getElementById('ac-assoc-invite-picker');
+          if (picker && !picker.contains(e.target)) {
+            const list = document.getElementById('ac-assoc-user-list');
+            if (list) list.classList.add('hidden');
+          }
+        });
+      }
       const assocLeaveBtn = document.getElementById('btn-ac-leave-associated-business');
       if (assocLeaveBtn && !assocLeaveBtn.dataset.wired) {
         assocLeaveBtn.dataset.wired = '1';
