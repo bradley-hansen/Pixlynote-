@@ -37178,6 +37178,19 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
     window.resetAssociateInvitePicker = resetAssociateInvitePicker;
     function handleAssociateInviteTap() {
       const sel = window._assocInviteSelected;
+      if (!(sel && sel.username) && typeof isBusinessAccount === 'function' && isBusinessAccount(state.currentUser)) {
+        const inp = document.getElementById('ac-associate-username-input');
+        const typed = !!(inp && String(inp.value || '').trim());
+        const ds = associateDirectoryState();
+        if (typed && ds !== 'ready') {
+          if (typeof showToast === 'function') {
+            showToast(ds === 'error'
+              ? 'Could not load accounts, so no invite was sent. Try again.'
+              : 'Still loading accounts. No invite was sent; try again in a moment.');
+          }
+          return Promise.resolve(false);
+        }
+      }
       return inviteBusinessAssociate(sel && sel.username ? sel.username : '');
     }
     window.handleAssociateInviteTap = handleAssociateInviteTap;

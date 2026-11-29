@@ -322,7 +322,7 @@ module.exports = {
           const msgs = await t();
           const st = await storeState(page, 'ava_photo');
           a.ok(r === false, 'Invite does not succeed while the directory failed');
-          a.ok(msgs.some((m) => /could not load accounts, so no invite was sent/i.test(m)), 'Direct invite explains nothing was sent: ' + JSON.stringify(msgs));
+          a.ok(msgs.filter((m) => /could not load accounts, so no invite was sent/i.test(m)).length === 2, 'Invite tap and direct invite both explain nothing was sent: ' + JSON.stringify(msgs));
           a.ok(!msgs.some((m) => /invite sent/i.test(m)), 'No success toast');
           a.ok(!st.pending && st.notifWrites === 0, 'Nothing pending, nothing written');
 
