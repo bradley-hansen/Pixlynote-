@@ -8,6 +8,9 @@
  */
 
 const VERIFY_CODE = '123456';
+const { installPixlyMockFirestore, uninstallPixlyMockFirestore } = require('../helpers/mock-firestore');
+const getSelf = (list, me) => (list || []).some((g) => g && normalizeU(g.username) === me);
+const normalizeU = (u) => String(u || '').trim().toLowerCase().replace(/^@/, '');
 
 // page.click with a short timeout that names the control when it cannot be tapped (hidden, covered, disabled).
 function tapper(page) {
@@ -250,16 +253,23 @@ module.exports = {
       }
     },
     {
-      name: 'Account Center Associate by taps (business): the tab shows, Invite sends a pending invite, empty and own usernames are refused',
+      name: 'Account Center Associate by taps (business): the tab shows, Invite with nothing picked or own username is refused, tapping a searched account and Invite sends a pending invite',
       accounts: ['business'],
       covers: ['listener:#btn-ac-tab-associate:click', 'listener:#btn-ac-invite-associate:click', 'el:#btn-ac-tab-associate', 'el:#btn-ac-invite-associate', 'el:#ac-associate-username-input'],
       async run({ page, h, a }) {
         const tap = tapper(page);
         const me = await page.evaluate(() => normalizeUsername(state.currentUser.username));
-        const target = await page.evaluate((me) => collectKnownUsernames().find((u) => u !== me && !getBusinessAssociatesList(me).some((g) => normalizeUsername(g.username) === u)) || '', me);
+        const target = await page.evaluate((me) => {
+          const dir = window._exploreUserDir && window._exploreUserDir.users;
+          const names = dir ? Array.from(dir.keys()) : [];
+          return names.find((u) => u !== me && !(dir.get(u) || {}).deactivated && !shouldHideAuthorEverywhere(u) && !getBusinessAssociatesList(me).some((g) => normalizeUsername(g.username) === u)) || '';
+        }, me);
         const before = await page.evaluate((me) => JSON.stringify(getBusinessAssociatesList(me)), me);
+        await page.evaluate(() => { if (window._exploreUserDir) window._exploreUserDir.at = Date.now(); });
+        await page.evaluate(installPixlyMockFirestore, {});
         const t = await toasts(page);
         try {
+          a.ok(!!target, 'A listed account exists to invite');
           await openAcYourAccount(page, h);
           a.ok(await h.isVisible(page, '#btn-ac-tab-associate'), 'A business account sees the Associate tab');
           await tap('#btn-ac-tab-associate');
@@ -269,14 +279,19 @@ module.exports = {
           await tap('#btn-ac-invite-associate');
           await page.waitForTimeout(150);
           await page.fill('#ac-associate-username-input', me);
+          await page.waitForTimeout(250);
+          const selfRow = await page.$('#ac-assoc-user-list .ac-assoc-user-row[data-username="' + me + '"]');
+          a.ok(!selfRow, 'Own account is not offered in the search');
           await tap('#btn-ac-invite-associate');
           await page.waitForTimeout(150);
           let msgs = await t.read();
-          a.ok(msgs.some((m) => /enter a username/i.test(m)), 'Empty username is refused: ' + JSON.stringify(msgs));
-          a.ok(msgs.some((m) => /cannot associate your business with itself/i.test(m)), 'Own username is refused');
+          a.ok(msgs.filter((m) => /tap the account you want to invite/i.test(m)).length >= 2, 'Nothing picked is refused: ' + JSON.stringify(msgs));
+          a.ok(!getSelf(await page.evaluate((me) => getBusinessAssociatesList(me), me), me), 'Own username is never invited');
           await page.fill('#ac-associate-username-input', target);
+          await page.waitForTimeout(300);
+          await tap('#ac-assoc-user-list .ac-assoc-user-row[data-username="' + target + '"]');
           await tap('#btn-ac-invite-associate');
-          await page.waitForTimeout(250);
+          await page.waitForTimeout(300);
           msgs = await t.read();
           const list = await page.evaluate((me) => getBusinessAssociatesList(me), me);
           a.ok(list.some((g) => String(g.username || '').toLowerCase().replace(/^@/, '') === target && g.status === 'pending'), 'A pending invite to @' + target + ' is listed');
@@ -284,6 +299,7 @@ module.exports = {
           a.equal(await page.inputValue('#ac-associate-username-input'), '', 'The box is cleared');
         } finally {
           await t.restore();
+          await page.evaluate(uninstallPixlyMockFirestore).catch(() => {});
           await page.evaluate(({ me, before }) => { try { saveBusinessAssociatesList(me, JSON.parse(before)); } catch (e) {} }, { me, before });
           await closeAc(page);
         }

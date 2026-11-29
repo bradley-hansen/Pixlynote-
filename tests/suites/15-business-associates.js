@@ -1,6 +1,7 @@
 'use strict';
 
 const { ALL_ACCOUNT_KEYS } = require('../helpers/harness');
+const { installPixlyMockFirestore, uninstallPixlyMockFirestore } = require('../helpers/mock-firestore');
 
 module.exports = {
   name: 'Business associates',
@@ -11,15 +12,27 @@ module.exports = {
       covers: ['el:#btn-ac-tab-associate', 'el:#ac-view-associate', 'el:#ac-associate-username-input', 'el:#btn-ac-invite-associate', 'el:#btn-ac-leave-associated-business'],
       async run(ctx) {
         const { page, a } = ctx;
-        const r = await page.evaluate(() => {
+        // Invites now go only to a real account from the users directory, and only after the
+        // notification write succeeds (to-do #18), so the invitee is listed and Firestore is the in-page mock.
+        await page.evaluate(() => {
+          const dir = window._exploreUserDir || { users: new Map(), notes: [] };
+          if (!(dir.users && typeof dir.users.set === 'function')) dir.users = new Map();
+          dir.users.set('invitee_reg_user', { username: 'invitee_reg_user', fullName: 'Invitee Reg User', dbaName: '', avatar: '', accountType: 'personal', deactivated: false, following: [], likedPostIds: [], likedNoteIds: [], deletedNoteIds: new Set(), followersCount: 0, followingCount: 0, lastUpdated: 0 });
+          dir.at = Date.now();
+          window._exploreUserDir = dir;
+        });
+        await page.evaluate(installPixlyMockFirestore, {});
+        let r;
+        try {
+        r = await page.evaluate(async () => {
           const me = (state.currentUser && state.currentUser.username) || '';
           const isBiz = typeof isBusinessAccount === 'function' && isBusinessAccount(state.currentUser);
           const toasts = [];
           const prevToast = window.showToast;
           window.showToast = (msg) => { toasts.push(String(msg || '')); };
           if (typeof inviteBusinessAssociate === 'function') {
-            inviteBusinessAssociate(me);
-            inviteBusinessAssociate('invitee_reg_user');
+            await inviteBusinessAssociate(me);
+            await inviteBusinessAssociate('invitee_reg_user');
           }
           window.showToast = prevToast;
           if (typeof openAccountCenterModal === 'function') openAccountCenterModal();
@@ -33,6 +46,9 @@ module.exports = {
           const selfInvited = list.some((g) => g && g.username === me);
           return { isBiz, toasts, title, panelText, hasInviteBtn: !!inviteBtn, invited, selfInvited, panelHidden: !panel || panel.classList.contains('hidden') };
         });
+        } finally {
+          await page.evaluate(uninstallPixlyMockFirestore).catch(() => {});
+        }
         if (r.isBiz) {
           a.ok(/Associate an account/i.test(r.title + r.panelText), 'Business Account Center item is labeled Associate an account');
           a.ok(/personal or business/i.test(r.panelText), 'Invite copy allows a personal or business invitee');

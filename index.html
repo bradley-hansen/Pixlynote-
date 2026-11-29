@@ -694,6 +694,8 @@
     .pixly-delegate-badge img { width: 14px; height: 14px; border-radius: 9999px; object-fit: cover; }
     #privileged-readonly-banner .priv-banner-btn { margin-left: 6px; padding: 2px 8px; border-radius: 9999px; background: #fff; color: #3730a3; font-weight: 800; font-size: 10px; cursor: pointer; }
     #ac-priv-user-list { box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12); }
+    #ac-assoc-user-list { box-shadow: 0 8px 24px rgba(15, 23, 42, 0.10); -webkit-overflow-scrolling: touch; }
+    #ac-assoc-user-list .ac-assoc-user-row { min-height: 44px; }
   </style>
   <script async src="https://js.stripe.com/v3/buy-button.js"></script>
 </head>
@@ -4456,9 +4458,13 @@
           <p class="text-[11px] text-amber-900/80 leading-relaxed">
             Invite a personal or business account to associate with <span id="ac-assoc-owner-handle" class="font-bold">@account</span>. They must accept from their notifications. An account can be associated with only one business at a time, and a business cannot associate with itself.
           </p>
-          <div class="flex items-center space-x-2 pt-1">
-            <input type="text" id="ac-associate-username-input" placeholder="Enter @username" class="flex-1 px-3 py-2 text-xs rounded-xl border border-amber-200 bg-white focus:outline-none focus:ring-2 focus:ring-amber-400">
-            <button type="button" id="btn-ac-invite-associate" class="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition cursor-pointer flex-shrink-0">
+          <div class="flex items-start space-x-2 pt-1">
+            <div class="relative flex-1 min-w-0" id="ac-assoc-invite-picker">
+              <div id="ac-assoc-selected-chip" class="hidden items-center gap-2 px-2 py-1.5 rounded-xl bg-white border-2 border-amber-400" style="display: none;"></div>
+              <input type="text" id="ac-associate-username-input" placeholder="Search name or @username" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-autocomplete="list" aria-controls="ac-assoc-user-list" class="w-full px-3 py-2 text-xs rounded-xl border border-amber-200 bg-white focus:outline-none focus:ring-2 focus:ring-amber-400">
+              <div id="ac-assoc-user-list" class="hidden mt-1 max-h-64 overflow-y-auto rounded-xl border border-amber-100 bg-white" role="listbox" aria-label="Matching accounts"></div>
+            </div>
+            <button type="button" id="btn-ac-invite-associate" class="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition cursor-pointer flex-shrink-0 disabled:opacity-60 disabled:cursor-wait">
               Invite
             </button>
           </div>
@@ -8352,11 +8358,16 @@ function saveAccountLikes(username) {
     }
     window.loadAccountDms = loadAccountDms;
 
-    function addNotificationForUser(targetUsername, notif) {
-      if (!targetUsername || !notif) return Promise.resolve();
+    // opts.strict (association invite): resolves true only when the notification was written to Firestore
+    // (or an identical one is already there). No local-only fallback, so a caller never reports a send that
+    // did not reach the other account. Without opts the behavior is unchanged.
+    function addNotificationForUser(targetUsername, notif, opts) {
+      const strict = !!(opts && opts.strict);
+      if (!targetUsername || !notif) return Promise.resolve(strict ? false : undefined);
       const cleanTarget = normalizeUsername(targetUsername);
       const curU = normalizeUsername(state.currentUser && state.currentUser.username ? state.currentUser.username : '');
-      if (!cleanTarget || cleanTarget === curU) return Promise.resolve();
+      if (!cleanTarget || cleanTarget === curU) return Promise.resolve(strict ? false : undefined);
+      let delivered = false;
 
       const sanitizedNotif = {};
       Object.keys(notif).forEach(k => {
@@ -8392,6 +8403,7 @@ function saveAccountLikes(username) {
               tx.set(ref, { notifications: list }, { merge: true });
               return list;
             });
+            delivered = true;
             if (!notifs) return;
           } catch(e) {
             console.warn('addNotificationForUser Firestore write notice:', e);
@@ -8399,6 +8411,7 @@ function saveAccountLikes(username) {
           }
         }
         if (!notifs) {
+          if (strict) return;
           let list = [];
           try {
             const raw = localStorage.getItem('pixly_notifications_' + cleanTarget);
@@ -8418,6 +8431,7 @@ function saveAccountLikes(username) {
           renderNotifications(true);
         }
       }).catch(() => {});
+      if (strict) return window._notifWriteQueue.then(() => delivered, () => delivered);
       return window._notifWriteQueue;
     }
     window.addNotificationForUser = addNotificationForUser;
@@ -25472,7 +25486,11 @@ function syncLikedStateToPosts() {
         if (iconEl) iconEl.classList.add('hidden');
         if (titleEl) titleEl.textContent = (typeof isBusinessAccount === 'function' && isBusinessAccount(state.currentUser)) ? 'Associate an account' : 'Business association';
         if (subEl) subEl.textContent = '@' + curU;
+        if (typeof resetAssociateInvitePicker === 'function') resetAssociateInvitePicker();
         if (typeof renderAssociateView === 'function') renderAssociateView();
+        if (typeof loadExploreUserDirectory === 'function' && typeof isBusinessAccount === 'function' && isBusinessAccount(state.currentUser)) {
+          try { Promise.resolve(loadExploreUserDirectory()).catch(function () {}); } catch (e) {}
+        }
       }
       if (viewName === 'main' && typeof updateAssociateTabVisibility === 'function') updateAssociateTabVisibility();
     }
@@ -30435,10 +30453,7 @@ function syncLikedStateToPosts() {
         bind('btn-ac-tab-privileged-access', 'click', () => setAccountCenterView('privilegedAccess'));
         bind('btn-ac-tab-associate', 'click', () => setAccountCenterView('associate'));
         bind('btn-ac-tab-verification', 'click', () => { if (typeof openVerificationAndBadges === 'function') openVerificationAndBadges(); });
-        bind('btn-ac-invite-associate', 'click', () => {
-          const inp = document.getElementById('ac-associate-username-input');
-          if (typeof inviteBusinessAssociate === 'function') inviteBusinessAssociate(inp ? inp.value : '');
-        });
+        // Invite is wired once in wirePrivilegedAndSwitchModals (a second listener here sent the invite twice).
         bind('btn-ac-leave-associated-business', 'click', () => {
           if (typeof leaveAssociatedBusiness === 'function') leaveAssociatedBusiness();
         });
@@ -36989,48 +37004,258 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
         + '<button type="button" class="notif-assoc-decline px-2.5 py-1 rounded-lg bg-neutral-200 hover:bg-neutral-300 text-neutral-700 text-[10px] font-bold transition cursor-pointer" data-idx="' + idx + '">Decline</button>'
         + '</div>';
     }
+    // --- Associate an account: live user search (to-do #18) ---
+    // Results come only from the public users directory (loadExploreUserDirectory) with the same matching
+    // as Explore account search. Invite goes only to an account the business tapped in this list.
+    var ASSOC_SEARCH_WAIT_MS = 15000;
+    function associateDirectoryState() {
+      const dir = window._exploreUserDir;
+      if (dir && dir.users && typeof dir.users.get === 'function') return 'ready';
+      if (window._exploreUserDirLastFail) return 'error';
+      return 'loading';
+    }
+    window.associateDirectoryState = associateDirectoryState;
+    function associateCandidateAllowed(rec, curU) {
+      if (!rec || !rec.username) return false;
+      const u = normalizeUsername(rec.username);
+      if (!u || u === curU) return false;
+      if (rec.deactivated === true) return false;
+      if (typeof shouldHideAuthorEverywhere === 'function' && shouldHideAuthorEverywhere(u)) return false;
+      return true;
+    }
+    function searchAssociateInviteCandidates(query) {
+      const q = String(query || '').trim();
+      if (!q || !q.replace(/^@+/, '').trim()) return [];
+      if (typeof getExploreAccounts !== 'function') return null;
+      const list = getExploreAccounts(q.toLowerCase());
+      if (list === null) return null;
+      const curU = normalizeUsername((state.currentUser && state.currentUser.username) || '');
+      return list.filter(c => associateCandidateAllowed(c, curU));
+    }
+    window.searchAssociateInviteCandidates = searchAssociateInviteCandidates;
+    function lookupAssociateInviteUser(username) {
+      const u = normalizeUsername(username || '');
+      const dir = window._exploreUserDir && window._exploreUserDir.users;
+      if (!u || !dir || typeof dir.get !== 'function') return null;
+      const rec = dir.get(u);
+      const curU = normalizeUsername((state.currentUser && state.currentUser.username) || '');
+      if (!associateCandidateAllowed(rec, curU)) return null;
+      return rec;
+    }
+    window.lookupAssociateInviteUser = lookupAssociateInviteUser;
+    function associateDisplayName(c) {
+      const pub = (typeof publicProfileDisplayName === 'function') ? publicProfileDisplayName(c) : '';
+      return pub || (c && c.fullName) || (c && c.username) || '';
+    }
+    function associateAvatarSrc(c) {
+      // Display only: a real photo, or the neutral placeholder. Never stored anywhere.
+      if (typeof exploreAccountAvatar === 'function') return exploreAccountAvatar(c || {});
+      return (typeof NEUTRAL_BLANK_AVATAR !== 'undefined') ? NEUTRAL_BLANK_AVATAR : '';
+    }
+    function paintAssociateInviteList(query) {
+      const list = document.getElementById('ac-assoc-user-list');
+      if (!list) return;
+      const q = String(query || '').trim();
+      const esc = (typeof exploreEsc === 'function') ? exploreEsc : escapeHtml;
+      if (!q || !q.replace(/^@+/, '').trim()) {
+        list.classList.add('hidden');
+        list.innerHTML = '';
+        list.removeAttribute('data-state');
+        return;
+      }
+      const results = searchAssociateInviteCandidates(q);
+      const msg = (stateName, text) => {
+        list.setAttribute('data-state', stateName);
+        list.innerHTML = '<div class="ac-assoc-list-msg px-3 py-3 text-[11px] ' + (stateName === 'error' ? 'text-rose-600 font-semibold' : 'text-neutral-500') + '">' + esc(text) + '</div>';
+        list.classList.remove('hidden');
+      };
+      if (results === null) {
+        if (associateDirectoryState() === 'error' || window._assocSearchTimedOut) {
+          msg('error', 'Could not load accounts right now. Check your connection and try again.');
+        } else {
+          msg('loading', 'Searching accounts\u2026');
+        }
+        return;
+      }
+      if (!results.length) {
+        msg('empty', 'No accounts found matching "' + q + '"');
+        return;
+      }
+      list.setAttribute('data-state', 'results');
+      list.innerHTML = results.slice(0, 20).map(c => {
+        const u = normalizeUsername(c.username);
+        const name = associateDisplayName(c);
+        return '<button type="button" role="option" class="ac-assoc-user-row w-full flex items-center gap-2 px-2.5 py-2 text-left hover:bg-amber-50 active:bg-amber-100 cursor-pointer" data-username="' + esc(u) + '">'
+          + '<div class="w-8 h-8 rounded-full overflow-hidden flex-shrink-0 border border-amber-100 bg-neutral-100"><img src="' + associateAvatarSrc(c) + '" alt="" class="ac-assoc-row-avatar w-full h-full object-cover"></div>'
+          + '<div class="min-w-0 flex-1">'
+          + '<div class="ac-assoc-row-name font-bold text-xs text-neutral-900 truncate">' + esc(name) + '</div>'
+          + '<div class="ac-assoc-row-handle text-[11px] text-neutral-500 truncate">@' + esc(u) + '</div>'
+          + '</div></button>';
+      }).join('');
+      list.classList.remove('hidden');
+    }
+    window.paintAssociateInviteList = paintAssociateInviteList;
+    function filterAssociateInviteUsers(query) {
+      if (window._assocInviteSelected) clearAssociateInviteUser(false);
+      const q = String(query || '');
+      const token = (window._assocSearchToken = (window._assocSearchToken || 0) + 1);
+      clearTimeout(window._assocSearchDebounce);
+      clearTimeout(window._assocSearchPoll);
+      window._assocSearchTimedOut = false;
+      const started = Date.now();
+      const repaint = function () {
+        if (token !== window._assocSearchToken || window._assocInviteSelected) return;
+        paintAssociateInviteList(q);
+      };
+      const waitForDirectory = function () {
+        if (token !== window._assocSearchToken || window._assocInviteSelected) return;
+        if (associateDirectoryState() !== 'loading' || !q.trim()) { repaint(); return; }
+        if (Date.now() - started >= ASSOC_SEARCH_WAIT_MS) { window._assocSearchTimedOut = true; repaint(); return; }
+        window._assocSearchPoll = setTimeout(waitForDirectory, 600);
+      };
+      window._assocSearchDebounce = setTimeout(function () {
+        repaint();
+        if (!q.trim()) return;
+        if (typeof loadExploreUserDirectory === 'function') {
+          Promise.resolve(loadExploreUserDirectory()).then(function () { repaint(); waitForDirectory(); }, function () { repaint(); });
+        } else {
+          waitForDirectory();
+        }
+      }, 120);
+    }
+    window.filterAssociateInviteUsers = filterAssociateInviteUsers;
+    function selectAssociateInviteUser(username) {
+      const rec = lookupAssociateInviteUser(username);
+      if (!rec) {
+        if (typeof showToast === 'function') showToast('That account is not available to invite');
+        return false;
+      }
+      const u = normalizeUsername(rec.username);
+      window._assocInviteSelected = { username: u };
+      clearTimeout(window._assocSearchDebounce);
+      clearTimeout(window._assocSearchPoll);
+      const inp = document.getElementById('ac-associate-username-input');
+      if (inp) { inp.value = ''; inp.classList.add('hidden'); }
+      const list = document.getElementById('ac-assoc-user-list');
+      if (list) { list.classList.add('hidden'); list.innerHTML = ''; list.removeAttribute('data-state'); }
+      const chip = document.getElementById('ac-assoc-selected-chip');
+      if (chip) {
+        const esc = (typeof exploreEsc === 'function') ? exploreEsc : escapeHtml;
+        chip.setAttribute('data-username', u);
+        chip.innerHTML = '<div class="w-8 h-8 rounded-full overflow-hidden flex-shrink-0 border border-amber-200 bg-neutral-100"><img src="' + associateAvatarSrc(rec) + '" alt="" class="ac-assoc-chip-avatar w-full h-full object-cover"></div>'
+          + '<div class="min-w-0 flex-1"><div class="ac-assoc-chip-name font-bold text-xs text-neutral-900 truncate">' + esc(associateDisplayName(rec)) + '</div>'
+          + '<div class="ac-assoc-chip-handle text-[11px] text-amber-800 font-semibold truncate">@' + esc(u) + '</div></div>'
+          + '<button type="button" id="btn-ac-assoc-clear-pick" class="p-1.5 text-neutral-400 hover:text-neutral-700 cursor-pointer flex-shrink-0" aria-label="Clear selected account"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>';
+        chip.classList.remove('hidden');
+        chip.style.display = 'flex';
+      }
+      return true;
+    }
+    window.selectAssociateInviteUser = selectAssociateInviteUser;
+    function clearAssociateInviteUser(focusInput) {
+      window._assocInviteSelected = null;
+      const chip = document.getElementById('ac-assoc-selected-chip');
+      if (chip) { chip.classList.add('hidden'); chip.style.display = 'none'; chip.innerHTML = ''; chip.removeAttribute('data-username'); }
+      const inp = document.getElementById('ac-associate-username-input');
+      if (inp) {
+        inp.classList.remove('hidden');
+        if (focusInput) { inp.value = ''; try { inp.focus(); } catch (e) {} }
+      }
+      const list = document.getElementById('ac-assoc-user-list');
+      if (focusInput && list) { list.classList.add('hidden'); list.innerHTML = ''; list.removeAttribute('data-state'); }
+    }
+    window.clearAssociateInviteUser = clearAssociateInviteUser;
+    function resetAssociateInvitePicker() {
+      clearTimeout(window._assocSearchDebounce);
+      clearTimeout(window._assocSearchPoll);
+      window._assocSearchToken = (window._assocSearchToken || 0) + 1;
+      clearAssociateInviteUser(false);
+      const inp = document.getElementById('ac-associate-username-input');
+      if (inp) inp.value = '';
+      const list = document.getElementById('ac-assoc-user-list');
+      if (list) { list.classList.add('hidden'); list.innerHTML = ''; list.removeAttribute('data-state'); }
+    }
+    window.resetAssociateInvitePicker = resetAssociateInvitePicker;
+    function handleAssociateInviteTap() {
+      const sel = window._assocInviteSelected;
+      return inviteBusinessAssociate(sel && sel.username ? sel.username : '');
+    }
+    window.handleAssociateInviteTap = handleAssociateInviteTap;
     async function inviteBusinessAssociate(rawUsername) {
       const curU = normalizeUsername((state.currentUser && state.currentUser.username) || '');
       const targetU = normalizeUsername(rawUsername);
       if (!isBusinessAccount(state.currentUser)) {
         if (typeof showToast === 'function') showToast('Only a business account can send this invite.');
-        return;
+        return false;
       }
       if (!targetU) {
-        if (typeof showToast === 'function') showToast('Enter a username to invite');
-        return;
+        if (typeof showToast === 'function') showToast('Type a name, then tap the account you want to invite');
+        return false;
       }
       if (targetU === curU) {
         if (typeof showToast === 'function') showToast('You cannot associate your business with itself');
-        return;
+        return false;
       }
       const list = getBusinessAssociatesList(curU);
       const existing = list.find(g => normalizeUsername(g.username) === targetU && g.status !== 'left' && g.status !== 'declined' && g.status !== 'removed');
       if (existing) {
         if (typeof showToast === 'function') showToast(existing.status === 'accepted' ? ('@' + targetU + ' is already associated') : ('Invite already pending for @' + targetU));
-        return;
+        return false;
       }
-      list.unshift({ username: targetU, status: 'pending', invitedAt: Date.now() });
-      saveBusinessAssociatesList(curU, list);
-      if (typeof addNotificationForUser === 'function') {
-        await addNotificationForUser(targetU, {
-          id: Date.now() + Math.floor(Math.random() * 1000),
-          type: 'business_associate_invite',
-          status: 'pending',
-          fromUser: curU,
-          fromFullName: (state.currentUser && state.currentUser.fullName) || curU,
-          fromAvatar: (state.currentUser && state.currentUser.avatar) || '',
-          fromAccountType: 'business',
-          text: 'invited you to associate with their business.',
-          time: 'Just now',
-          timestamp: Date.now(),
-          read: false
-        });
+      // Only a real, currently listed account can be invited.
+      const dirState = associateDirectoryState();
+      if (dirState !== 'ready') {
+        if (typeof showToast === 'function') {
+          showToast(dirState === 'error'
+            ? 'Could not load accounts, so no invite was sent. Try again.'
+            : 'Still loading accounts. No invite was sent; try again in a moment.');
+        }
+        return false;
       }
-      const inp = document.getElementById('ac-associate-username-input');
-      if (inp) inp.value = '';
+      if (!lookupAssociateInviteUser(targetU)) {
+        if (typeof showToast === 'function') showToast('@' + targetU + ' was not found. No invite was sent.');
+        return false;
+      }
+      if (window._assocInviteBusy) return false;
+      window._assocInviteBusy = true;
+      const btn = document.getElementById('btn-ac-invite-associate');
+      if (btn) btn.disabled = true;
+      let delivered = false;
+      try {
+        if (typeof addNotificationForUser === 'function') {
+          delivered = (await addNotificationForUser(targetU, {
+            id: Date.now() + Math.floor(Math.random() * 1000),
+            type: 'business_associate_invite',
+            status: 'pending',
+            fromUser: curU,
+            fromFullName: (state.currentUser && state.currentUser.fullName) || curU,
+            fromAvatar: (state.currentUser && state.currentUser.avatar) || '',
+            fromAccountType: 'business',
+            text: 'invited you to associate with their business.',
+            time: 'Just now',
+            timestamp: Date.now(),
+            read: false
+          }, { strict: true })) === true;
+        }
+      } catch (e) {
+        delivered = false;
+      } finally {
+        window._assocInviteBusy = false;
+        if (btn) btn.disabled = false;
+      }
+      if (!delivered) {
+        if (typeof showToast === 'function') showToast('Invite not sent to @' + targetU + '. Check your connection and try again.');
+        return false;
+      }
+      const fresh = getBusinessAssociatesList(curU);
+      if (!fresh.some(g => normalizeUsername(g.username) === targetU && g.status === 'pending')) {
+        fresh.unshift({ username: targetU, status: 'pending', invitedAt: Date.now() });
+      }
+      saveBusinessAssociatesList(curU, fresh);
+      if (typeof resetAssociateInvitePicker === 'function') resetAssociateInvitePicker();
       if (typeof showToast === 'function') showToast('Association invite sent to @' + targetU + ' ✓');
       renderAssociateView();
+      return true;
     }
     async function removeBusinessAssociate(rawTarget) {
       const curU = normalizeUsername((state.currentUser && state.currentUser.username) || '');
@@ -38443,10 +38668,48 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       if (assocInviteBtn && !assocInviteBtn.dataset.wired) {
         assocInviteBtn.dataset.wired = '1';
         assocInviteBtn.addEventListener('click', () => {
-          const inp = document.getElementById('ac-associate-username-input');
-          if (typeof inviteBusinessAssociate === 'function') inviteBusinessAssociate(inp ? inp.value : '');
+          if (typeof handleAssociateInviteTap === 'function') handleAssociateInviteTap();
         });
       }
+      const assocInp = document.getElementById('ac-associate-username-input');
+      if (assocInp && !assocInp.dataset.wired) {
+        assocInp.dataset.wired = '1';
+        assocInp.addEventListener('input', () => filterAssociateInviteUsers(assocInp.value));
+        assocInp.addEventListener('focus', () => { if (String(assocInp.value || '').trim()) filterAssociateInviteUsers(assocInp.value); });
+        assocInp.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') {
+            const list = document.getElementById('ac-assoc-user-list');
+            if (list) list.classList.add('hidden');
+          }
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            const first = document.querySelector('#ac-assoc-user-list .ac-assoc-user-row');
+            if (first && first.getAttribute('data-username')) selectAssociateInviteUser(first.getAttribute('data-username'));
+          }
+        });
+      }
+      const assocList = document.getElementById('ac-assoc-user-list');
+      if (assocList && !assocList.dataset.wired) {
+        assocList.dataset.wired = '1';
+        assocList.addEventListener('click', (e) => {
+          const row = e.target && e.target.closest ? e.target.closest('.ac-assoc-user-row') : null;
+          if (row && row.getAttribute('data-username')) selectAssociateInviteUser(row.getAttribute('data-username'));
+        });
+      }
+      const assocChip = document.getElementById('ac-assoc-selected-chip');
+      if (assocChip && !assocChip.dataset.wired) {
+        assocChip.dataset.wired = '1';
+        assocChip.addEventListener('click', (e) => {
+          if (e.target && e.target.closest && e.target.closest('#btn-ac-assoc-clear-pick')) clearAssociateInviteUser(true);
+        });
+      }
+      document.addEventListener('click', (e) => {
+        const picker = document.getElementById('ac-assoc-invite-picker');
+        if (picker && !picker.contains(e.target)) {
+          const list = document.getElementById('ac-assoc-user-list');
+          if (list) list.classList.add('hidden');
+        }
+      });
       const assocLeaveBtn = document.getElementById('btn-ac-leave-associated-business');
       if (assocLeaveBtn && !assocLeaveBtn.dataset.wired) {
         assocLeaveBtn.dataset.wired = '1';
