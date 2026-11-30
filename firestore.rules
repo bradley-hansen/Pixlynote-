@@ -17,7 +17,14 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
-    function realUser() { return signedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous'; }
+    // Two-factor sign-in (to-do #3): pxtfa is set on the account by the Worker when 2FA is on; pxmfa is in a session
+    // that proved a code, backup code or passkey (Worker-minted custom token). A 2FA account signed in with only
+    // its password counts as not signed in, so it can read and write nothing that needs an account. Accounts
+    // without 2FA have no pxtfa claim and are treated exactly as before.
+    function secondFactorOk() {
+      return request.auth.token.get('pxtfa', false) != true || request.auth.token.get('pxmfa', false) == true;
+    }
+    function realUser() { return signedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous' && secondFactorOk(); }
     function userPath(u) { return /databases/$(database)/documents/users/$(u); }
     function uidIndexPath() { return /databases/$(database)/documents/uidIndex/$(request.auth.uid); }
     function ownsUser(u) {
@@ -497,7 +504,7 @@ service cloud.firestore {
       allow create, update: if realUser() && request.auth.uid == uid
         && request.resource.data.keys().hasOnly(['username', 'updatedAt'])
         && ownsUser(request.resource.data.username);
-      allow delete: if (signedIn() && request.auth.uid == uid) || isAdmin();
+      allow delete: if (realUser() && request.auth.uid == uid) || isAdmin();
     }
 
     // contactIndex/{sha256 of the normalized email or phone} = { usernames: [...] } for "already taken"
@@ -599,6 +606,10 @@ service cloud.firestore {
     match /{path=**}/billing/{recordId} {
       allow read: if isAdmin();
     }
+    // Two-factor and passkey secrets: the Worker (service account) only. No client, not even the owner or @pixlynote.
+    match /authFactors/{uid} {
+      allow read, write: if false;
+    }
     match /noteViews/{noteId} {
       allow read: if true;
       allow create, update: if request.resource.data.keys().hasOnly(['views']) && plusOneView();
@@ -607,7 +618,7 @@ service cloud.firestore {
     match /{collection}/{document=**} {
       // Admin tools only. posts/ and users/ have their own rules above (the admin bypass of private content is
       // a separate decision: adminSeesPrivate()).
-      allow read, write: if isAdmin() && !(collection in ['posts', 'users', 'promoteSettings']);
+      allow read, write: if isAdmin() && !(collection in ['posts', 'users', 'promoteSettings']) && collection != 'authFactors';
     }
   }
 }
