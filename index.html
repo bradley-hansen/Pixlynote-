@@ -30139,6 +30139,20 @@ function syncLikedStateToPosts() {
       if (!stillMe()) return 'stale';
       const failMsg = `Couldn't reactivate @${u}. It was disabled after 3 years without a login and stays hidden until this saves. Check your connection and sign in again.`;
       if (!lastLoginSaved) { showToast(failMsg); return 'failed'; }
+      // Do not trust the save result alone: read lastLoginAt back and lift the hold only when the stored value is a
+      // valid time after the hold began (the same rule the sweep uses), so the sweep cannot disable it again.
+      let storedLast = 0;
+      try {
+        const ps = await fb.getDoc(fb.doc(fb.db, 'users', u, 'private', 'account'));
+        const pd = (ps && ps.exists()) ? (ps.data() || {}) : {};
+        storedLast = Number(pd.lastLoginAt);
+      } catch (e) { storedLast = 0; }
+      const heldAt = Number(d.deactivatedAt) || 0;
+      if (!(Number.isFinite(storedLast) && storedLast > 0 && storedLast > heldAt && storedLast <= Date.now() + 5 * 60 * 1000)) {
+        if (stillMe()) showToast(failMsg);
+        return 'failed';
+      }
+      if (!stillMe()) return 'stale';
       const now = Date.now();
       try {
         await fb.setDoc(fb.doc(fb.db, 'users', u), {

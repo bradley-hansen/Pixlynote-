@@ -34,6 +34,9 @@ async function prep(page, account, seed) {
     try { window.pixlyTos.hideHold(); } catch (e) {}
     try { window.pixlyTos.hide(); } catch (e) {}
   });
+  // The page is shared across suites: make sure an earlier test's recordLastLoginAt stub did not leak in.
+  const real = await page.evaluate(() => typeof window.recordLastLoginAt === 'function' && /LAST_LOGIN_THROTTLE_MS/.test(String(window.recordLastLoginAt)));
+  if (!real) throw new Error('recordLastLoginAt is stubbed by an earlier test (leaked); suite 86 needs the real one');
   await page.evaluate(installPixlyMockFirestore, seed);
   await page.evaluate((u) => {
     localStorage.setItem('pixly_tos_consent_' + u, JSON.stringify({ tosAcceptedAt: 1764000000000, tosVersion: '2026-11-28' }));
@@ -135,6 +138,46 @@ module.exports = {
           a.ok(!(await page.evaluate((u) => window.__pfs.writes.some((w) => w.path === 'users/' + u && w.data && w.data.deactivated === false), u)), 'No restore write');
           a.ok(!(await toasts(page)).some((m) => /active again/.test(m)), 'Never says active again');
         } finally { await cleanup(page, h, account); }
+      }
+    },
+    {
+      name: 'Inactivity FAIL SAFE: a lastLoginAt save that reports success but stored nothing new, or a failed read-back, never lifts the hold or says active again',
+      accounts: ['personal'],
+      covers: ['handler:restoreInactivityHoldAfterLogin'],
+      async run(ctx) {
+        const { page, a, account, h } = ctx;
+        const u = account.username;
+        const old = YEAR4_AGO();
+        const noRestore = async (label) => {
+          a.ok(await waitFor(page, () => (window.__t86toasts || []).some((m) => /Couldn't reactivate/.test(m)), null, 8000), label + ': error message: ' + JSON.stringify(await toasts(page)));
+          const d = await mockDoc(page, 'users/' + u);
+          a.ok(d.deactivated === true && d.deactivationReason === 'inactivity', label + ': still disabled');
+          a.ok(!(await page.evaluate((u) => window.__pfs.writes.some((w) => w.path === 'users/' + u && w.data && w.data.deactivated === false), u)), label + ': no restore write');
+          a.ok(!(await toasts(page)).some((m) => /active again/.test(m)), label + ': never says active again');
+        };
+        try {
+          // 1. recordLastLoginAt claims success but nothing was written (stored value is still 4 years old).
+          await prep(page, account, { ['users/' + u]: held(u), ['users/' + u + '/private/account']: { lastLoginAt: old } });
+          await page.evaluate(() => { window.__t86realRecord = window.recordLastLoginAt; window.recordLastLoginAt = () => Promise.resolve(true); });
+          await login(page, account);
+          await noRestore('Claimed save');
+          a.equal((await mockDoc(page, 'users/' + u + '/private/account')).lastLoginAt, old, 'Stored lastLoginAt unchanged');
+          await page.evaluate(() => { window.recordLastLoginAt = window.__t86realRecord; });
+          await cleanup(page, h, account);
+          // 2. lastLoginAt saves, but reading it back fails.
+          await prep(page, account, { ['users/' + u]: held(u), ['users/' + u + '/private/account']: { lastLoginAt: old } });
+          await page.evaluate((u) => {
+            const fb = window.firebase; const orig = fb.getDoc;
+            fb.getDoc = function (r) { if (r && r.path === 'users/' + u + '/private/account') { const e = new Error('unavailable'); e.code = 'unavailable'; return Promise.reject(e); } return orig.apply(this, arguments); };
+          }, u);
+          const t0 = Date.now();
+          await login(page, account);
+          await noRestore('Failed read-back');
+          a.ok((await mockDoc(page, 'users/' + u + '/private/account')).lastLoginAt >= t0, 'lastLoginAt itself was saved');
+        } finally {
+          await page.evaluate(() => { if (window.__t86realRecord) { window.recordLastLoginAt = window.__t86realRecord; delete window.__t86realRecord; } });
+          await cleanup(page, h, account);
+        }
       }
     },
     {
