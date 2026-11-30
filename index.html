@@ -10257,13 +10257,36 @@ function syncLikedStateToPosts() {
         if (window._followSyncCache && window._followSyncCache.user === me) window._followSyncCache.map[t] = !!nowFollowing;
         if (window._pendingEdgeWrites && window._pendingEdgeWrites[me]) delete window._pendingEdgeWrites[me][t];
         if (nowFollowing) {
-          setDoc(ref, { username: me, fullName: (state.currentUser && state.currentUser.fullName) || me, followedAt: Date.now() }).catch(() => {});
+          setDoc(ref, { username: me, fullName: (state.currentUser && state.currentUser.fullName) || me, followedAt: Date.now() }).catch((err) => {
+            // Refused by the database (for example, a block between the two accounts): never leave "Connected" showing.
+            if (err && err.code === 'permission-denied') revertRefusedFollow(me, t);
+          });
         } else {
           deleteDoc(ref).catch(() => {});
         }
       } catch(e) { console.warn('Follow edge write notice:', e); }
     }
     window.writeFollowEdgeToCloud = writeFollowEdgeToCloud;
+
+    function revertRefusedFollow(me, t) {
+      try {
+        if (normalizeUsername((state.currentUser && state.currentUser.username) || '') !== me) return false;
+        const ts = Date.now();
+        const r = markFollowingEntryOff(state.following || [], t, ts);
+        if (!r.changed) return false;
+        state.following = r.next;
+        try { localStorage.setItem('pixly_following_' + me, JSON.stringify(state.following)); } catch (e) {}
+        if (typeof recordLocalFollowOverride === 'function') recordLocalFollowOverride(me, t, false, null);
+        if (window._followSyncCache && window._followSyncCache.user === me) window._followSyncCache.map[t] = false;
+        if (state.currentUser && typeof getFollowingDisplayCount === 'function') state.currentUser.followingCount = String(getFollowingDisplayCount());
+        if (typeof persistState === 'function') persistState();
+        if (state.viewedCreator && typeof updateCreatorFollowButton === 'function') updateCreatorFollowButton(state.viewedCreator);
+        if (typeof refreshConnectionsUi === 'function') refreshConnectionsUi();
+        if (typeof showToast === 'function') showToast('Could not connect with @' + t + '.');
+        return true;
+      } catch (e) { return false; }
+    }
+    window.revertRefusedFollow = revertRefusedFollow;
 
     function flushPendingFollowEdges(username) {
       try {
@@ -10357,6 +10380,175 @@ function syncLikedStateToPosts() {
     }
     window.disconnectFollowerSide = disconnectFollowerSide;
 
+    // --- Block severs the connection both ways (to-do #15) ---
+    // UI "Connections" of X = users/{X}/followers/*; UI "Connected" of X = X's following list
+    // (users/{X}/content/profile.following). When ME blocks T, all four references go:
+    //   T from my Connections  -> delete users/{me}/followers/{t}
+    //   T from my Connected    -> my following entry for T switched off (isFollowing: false, same as Disconnect)
+    //   me from T's Connections -> delete users/{t}/followers/{me}
+    //   me from T's Connected   -> T's following entry for me switched off. If T's profile is private to me (or the
+    //                              write is refused) a marker users/{t}/severedConnections/{me} is written instead and
+    //                              T's own app switches the entry off on its next load (applyIncomingConnectionSevers).
+    // Nothing here re-creates an edge, so Unblock never restores the old connection.
+    function markFollowingEntryOff(list, who, ts) {
+      const w = normalizeUsername(who || '');
+      let changed = false;
+      const next = (Array.isArray(list) ? list : []).map(function (x) {
+        if (x && x.username && normalizeUsername(x.username) === w && x.isFollowing !== false) {
+          changed = true;
+          return Object.assign({}, x, { isFollowing: false, explicit: true, updatedAt: ts });
+        }
+        return x;
+      });
+      return { next: next, changed: changed };
+    }
+    window.markFollowingEntryOff = markFollowingEntryOff;
+
+    // This device's copies (lists, counts, cached Connections) match at once.
+    function severConnectionsLocally(me, t, ts) {
+      try {
+        const active = (state.following || []).some(function (f) { return f && f.username && normalizeUsername(f.username) === t && f.isFollowing !== false; });
+        if (active && typeof applyLocalFollowToggle === 'function') applyLocalFollowToggle(t, false);
+        const mine = markFollowingEntryOff(state.following || [], t, ts);
+        if (mine.changed) {
+          state.following = mine.next;
+          try { localStorage.setItem('pixly_following_' + me, JSON.stringify(state.following)); } catch (e) {}
+        }
+        if (state.currentUser && typeof getFollowingDisplayCount === 'function') state.currentUser.followingCount = String(getFollowingDisplayCount());
+      } catch (e) {}
+      // T out of my Connections (cached list + state)
+      try {
+        const raw = JSON.parse(localStorage.getItem('pixly_followers_' + me) || 'null');
+        const base = Array.isArray(raw) ? raw : (typeof getDefaultFollowersForUser === 'function' ? (getDefaultFollowersForUser(me) || []) : []);
+        const kept = base.filter(function (f) { return normalizeUsername((f && (f.username || f)) || '') !== t; });
+        localStorage.setItem('pixly_followers_' + me, JSON.stringify(kept));
+        if (state.currentUser) state.currentUser.followersCount = String(typeof cleanConnectionsList === 'function' ? cleanConnectionsList(kept, me).length : kept.length);
+      } catch (e) {}
+      try { if (Array.isArray(state.followers)) state.followers = state.followers.filter(function (f) { return normalizeUsername((f && f.username) || '') !== t; }); } catch (e) {}
+      // me out of T's Connections / Connected caches on this device
+      try {
+        const tf = JSON.parse(localStorage.getItem('pixly_followers_' + t) || 'null');
+        if (Array.isArray(tf)) localStorage.setItem('pixly_followers_' + t, JSON.stringify(tf.filter(function (f) { return normalizeUsername((f && f.username) || '') !== me; })));
+      } catch (e) {}
+      try {
+        const tg = JSON.parse(localStorage.getItem('pixly_following_' + t) || 'null');
+        if (Array.isArray(tg)) {
+          const r = markFollowingEntryOff(tg, me, ts);
+          if (r.changed) localStorage.setItem('pixly_following_' + t, JSON.stringify(r.next));
+        }
+      } catch (e) {}
+    }
+
+    // Resolves { ok: true, steps } only after all four cloud changes succeeded; { ok: false, step, error } on the
+    // first one that failed; { ok: true, local: true } when this page has no Firebase at all (device-only mode).
+    async function severConnectionsForBlock(meU, targetU) {
+      const me = normalizeUsername(meU || ''), t = normalizeUsername(targetU || '');
+      if (!me || me === 'guest' || !t || t === me) return { ok: false, step: 'input', error: 'invalid' };
+      const ts = Date.now();
+      const fb = window.firebase;
+      if (!fb) { severConnectionsLocally(me, t, ts); return { ok: true, local: true }; }
+      if (!window.firebaseReady || !fb.db || typeof fb.doc !== 'function' || typeof fb.deleteDoc !== 'function'
+          || typeof fb.runTransaction !== 'function' || typeof fb.setDoc !== 'function') {
+        return { ok: false, step: 'connect', error: 'offline' };
+      }
+      severConnectionsLocally(me, t, ts);
+      const db = fb.db, doc = fb.doc, deleteDoc = fb.deleteDoc, runTransaction = fb.runTransaction, setDoc = fb.setDoc;
+      const steps = {};
+      const fail = function (step, err) {
+        console.warn('Block: could not update ' + step + ':', err);
+        return { ok: false, step: step, error: (err && (err.code || err.message)) || 'write-failed', steps: steps };
+      };
+      const switchOff = function (owner, who) {
+        return runTransaction(db, async function (tx) {
+          const ref = doc(db, 'users', owner, 'content', 'profile');
+          const snap = await tx.get(ref);
+          if (!snap || !snap.exists()) return 'no-list';
+          const data = snap.data() || {};
+          if (!Array.isArray(data.following)) return 'no-list';
+          const r = markFollowingEntryOff(data.following, who, ts);
+          if (!r.changed) return 'none';
+          tx.set(ref, { following: r.next }, { merge: true });
+          return 'removed';
+        });
+      };
+      // 1) me out of T's Connected. First, because on a private account my read access rests on the edge removed in 3.
+      let marker = false;
+      try {
+        steps.theirConnected = await switchOff(t, me);
+        // No following list in the new place yet (older account): their app applies the marker on its next load.
+        if (steps.theirConnected === 'no-list') marker = true;
+      } catch (e) { marker = true; }
+      if (marker) {
+        try {
+          await setDoc(doc(db, 'users', t, 'severedConnections', me), { username: me, at: ts });
+          steps.theirConnected = 'queued';
+        } catch (e2) { return fail('theirConnected', e2); }
+      }
+      // 2) T out of my Connected
+      try { steps.myConnected = await switchOff(me, t); } catch (e) { return fail('myConnected', e); }
+      // 3) me out of T's Connections
+      try { await deleteDoc(doc(db, 'users', t, 'followers', me)); steps.theirConnections = 'removed'; } catch (e) { return fail('theirConnections', e); }
+      // 4) T out of my Connections
+      try { await deleteDoc(doc(db, 'users', me, 'followers', t)); steps.myConnections = 'removed'; } catch (e) { return fail('myConnections', e); }
+      return { ok: true, steps: steps };
+    }
+    window.severConnectionsForBlock = severConnectionsForBlock;
+
+    // The other side of a block: someone who blocked me left users/{me}/severedConnections/{them} because they could
+    // not edit my (private) following list. Switch their entry off in my Connected list, then remove the marker.
+    async function applyIncomingConnectionSevers(meU) {
+      const me = normalizeUsername(meU || (state.currentUser && state.currentUser.username) || '');
+      const fb = window.firebase;
+      if (!me || me === 'guest' || !fb || !window.firebaseReady || !fb.db || typeof fb.getDocs !== 'function'
+          || typeof fb.collection !== 'function' || typeof fb.runTransaction !== 'function' || typeof fb.deleteDoc !== 'function') return [];
+      const db = fb.db, doc = fb.doc;
+      let qs = null;
+      try { qs = await fb.getDocs(fb.collection(db, 'users', me, 'severedConnections')); } catch (e) { return []; }
+      const items = [];
+      if (qs) qs.forEach(function (d) {
+        const v = (d && d.data && d.data()) || {};
+        const n = normalizeUsername(v.username || d.id || '');
+        if (n && n !== me) items.push({ id: d.id, who: n });
+      });
+      const done = [];
+      for (const it of items) {
+        const ts = Date.now();
+        const local = markFollowingEntryOff(state.following || [], it.who, ts);
+        if (local.changed) {
+          state.following = local.next;
+          try { localStorage.setItem('pixly_following_' + me, JSON.stringify(state.following)); } catch (e) {}
+        }
+        try {
+          window._explicitUnfollowTargets = window._explicitUnfollowTargets || {};
+          window._explicitUnfollowTargets[me] = window._explicitUnfollowTargets[me] || {};
+          window._explicitUnfollowTargets[me][it.who] = ts;
+          if (window._followSyncCache && window._followSyncCache.user === me) window._followSyncCache.map[it.who] = false;
+          if (typeof recordLocalFollowOverride === 'function') recordLocalFollowOverride(me, it.who, false, null);
+        } catch (e) {}
+        try {
+          await fb.runTransaction(db, async function (tx) {
+            const ref = doc(db, 'users', me, 'content', 'profile');
+            const snap = await tx.get(ref);
+            if (!snap || !snap.exists()) return;
+            const cur = (snap.data() || {}).following;
+            const r = markFollowingEntryOff(cur, it.who, ts);
+            if (r.changed) tx.set(ref, { following: r.next }, { merge: true });
+          });
+          await fb.deleteDoc(doc(db, 'users', me, 'severedConnections', it.id));
+          done.push(it.who);
+        } catch (e) { console.warn('Connection marker notice:', e); }
+      }
+      if (items.length) {
+        try { if (state.currentUser && typeof getFollowingDisplayCount === 'function') state.currentUser.followingCount = String(getFollowingDisplayCount()); } catch (e) {}
+        // Also saves the switched-off entry for an older account whose following list is not in content/profile yet.
+        try { if (typeof persistState === 'function') persistState(); } catch (e) {}
+        try { if (typeof refreshConnectionsUi === 'function') refreshConnectionsUi(); } catch (e) {}
+        try { if (typeof renderStories === 'function') renderStories(); } catch (e) {}
+      }
+      return done;
+    }
+    window.applyIncomingConnectionSevers = applyIncomingConnectionSevers;
+
     // Self-heal once per session: my active Connected entries must each have their edge doc
     // users/{them}/followers/{me}; edges on MY Connections whose owner no longer lists me are stale and removed.
     async function reconcileMyConnectionEdges() {
@@ -10367,6 +10559,8 @@ function syncLikedStateToPosts() {
         window._connReconciledFor = me;
         const { db, doc, getDoc, getDocs, collection, setDoc, deleteDoc } = window.firebase;
         const report = { added: [], removedStale: [] };
+        // A block that severed me first (my entry for them goes off), so the loop below does not re-add their edge.
+        try { await applyIncomingConnectionSevers(me); } catch (eSev) {}
         const active = getActiveConnectedEntries(state.following || [], me);
         for (const f of active.slice(0, 200)) {
           const t = normalizeUsername(f.username);
@@ -12521,7 +12715,8 @@ function syncLikedStateToPosts() {
         const u = normalizeUsername(f.username);
         if (!u || u === curU) return;
         if (typeof isConnectionDeactivated === 'function' && isConnectionDeactivated(u)) return;
-        if (typeof shouldHideAuthorEverywhere === 'function' && shouldHideAuthorEverywhere(u)) return;
+        // Muted connections stay connected, but their stories are not in the bar (#15).
+        if (typeof shouldHideAuthorInFeedExplore === 'function' && shouldHideAuthorInFeedExplore(u)) return;
         const dirRec = dir ? dir.get(u) : null;
         const cacheRec = window._remoteUserProfilesCache && window._remoteUserProfilesCache[u];
         const avatar = (dirRec && dirRec.avatar) || (cacheRec && (cacheRec.avatar || cacheRec.photoURL)) || (typeof connAvatar === 'function' ? connAvatar(f) : f.avatar) || NEUTRAL_BLANK_AVATAR;
@@ -12852,19 +13047,35 @@ function syncLikedStateToPosts() {
         localStorage.setItem(PRIVACY_LS[kind] + owner, JSON.stringify(users));
       } catch (e) {}
     }
+    // Resolves { ok: true } once the list is saved to the account, { ok: false, error } when the save failed
+    // (never swallowed), or { ok: true, local: true } when this page has no Firebase at all (device-only mode).
+    // Firebase present but not ready counts as a failure: the list was NOT saved to the account.
     function persistPrivacyList(kind) {
       const owner = privacyOwner();
-      if (!owner) return;
+      if (!owner) return Promise.resolve({ ok: false, error: 'not-signed-in' });
       const users = uniqueNormUsers(_privacyLists[kind] || []);
       _privacyLists[kind] = users;
       writePrivacyLs(kind, owner, users);
       const fb = window.firebase;
       const col = PRIVACY_COL[kind];
-      if (fb && fb.db && typeof fb.setDoc === 'function' && typeof fb.doc === 'function' && col) {
+      let cloud = null;
+      if (!fb) {
+        cloud = Promise.resolve({ ok: true, local: true });
+      } else if ((kind !== 'closeFriends' && !window.firebaseReady) || !fb.db || typeof fb.setDoc !== 'function' || typeof fb.doc !== 'function' || !col) {
+        cloud = Promise.resolve({ ok: false, error: 'offline' });
+      } else {
         try {
-          const p = fb.setDoc(fb.doc(fb.db, col, owner), { users: users, updatedAt: Date.now() }, { merge: true });
-          if (p && typeof p.catch === 'function') p.catch(function () {});
-        } catch (e) {}
+          cloud = Promise.resolve(fb.setDoc(fb.doc(fb.db, col, owner), { users: users, updatedAt: Date.now() }, { merge: true }))
+            .then(function () { return { ok: true }; }, function (err) {
+              console.warn('Privacy list save failed (' + kind + '):', err);
+              return { ok: false, error: (err && (err.code || err.message)) || 'write-failed' };
+            });
+        } catch (e) {
+          console.warn('Privacy list save failed (' + kind + '):', e);
+          cloud = Promise.resolve({ ok: false, error: (e && (e.code || e.message)) || 'write-failed' });
+        }
+      }
+      if (fb && fb.db && typeof fb.setDoc === 'function' && typeof fb.doc === 'function' && col) {
         // Close friends: write a per-member edge so a viewer can check only their own membership,
         // without reading the full list.
         if (kind === 'closeFriends' && typeof fb.deleteDoc === 'function') {
@@ -12890,6 +13101,7 @@ function syncLikedStateToPosts() {
           });
         }
       }
+      return cloud;
     }
     function loadPrivacyLists() {
       const owner = privacyOwner();
@@ -12956,18 +13168,81 @@ function syncLikedStateToPosts() {
     function toggleCloseFriend(username) { return togglePrivacyUser('closeFriends', username); }
     function getCloseFriends() { ensurePrivacyListsLoaded(); return (_privacyLists.closeFriends || []).slice(); }
 
-    function isBlocked(username) { return listHas('blocks', username); }
-    function blockUser(username) {
-      if (typeof privilegedActionBlocked === 'function' && privilegedActionBlocked()) return;
-      const n = privacyNorm(username);
-      const ok = togglePrivacyUser('blocks', username, true);
-      return ok || isBlocked(n);
+    // Block / Mute (to-do #15). The list changes on this device at once (their content hides right away), then every
+    // cloud write is awaited. The result is { ok: true } only when everything was saved; on any failure the local list
+    // change is undone and { ok: false, error } comes back, so no screen claims a block or mute that did not happen.
+    // { ok: true, local: true } = this page has no Firebase at all (device-only mode): saved on this device only.
+    // Blocking also severs the connection both ways (severConnectionsForBlock). Unblocking only removes the list
+    // entry; it never restores the connection. Muting and unmuting touch only the mutes list: no disconnect and no
+    // notification to the other account.
+    const _privacyBusy = Object.create(null);
+    function setPrivacyListMember(kind, n, want) {
+      const cur = _privacyLists[kind] || [];
+      const has = cur.indexOf(n) !== -1;
+      if (want && !has) _privacyLists[kind] = cur.concat([n]);
+      else if (!want && has) _privacyLists[kind] = cur.filter(function (u) { return u !== n; });
+      else return false;
+      writePrivacyLs(kind, privacyOwner(), uniqueNormUsers(_privacyLists[kind]));
+      schedulePrivacyRerender();
+      return true;
     }
-    function unblockUser(username) { togglePrivacyUser('blocks', username, false); return !isBlocked(username); }
+    async function changePrivacyMembership(kind, username, want) {
+      if (typeof privilegedActionBlocked === 'function' && privilegedActionBlocked()) return { ok: false, error: 'not-allowed' };
+      ensurePrivacyListsLoaded();
+      const n = privacyNorm(username);
+      const me = privacyOwner();
+      if (!n || !me || me === 'guest' || n === me) return { ok: false, error: 'invalid' };
+      const key = kind + ':' + n;
+      if (_privacyBusy[key]) return { ok: false, error: 'busy' };
+      _privacyBusy[key] = true;
+      let changedLocal = false;
+      try {
+        changedLocal = setPrivacyListMember(kind, n, want);
+        let sever = { ok: true };
+        if (kind === 'blocks' && want) sever = await severConnectionsForBlock(me, n);
+        if (!sever || !sever.ok) {
+          if (changedLocal && privacyOwner() === me) setPrivacyListMember(kind, n, !want);
+          return { ok: false, error: (sever && sever.error) || 'write-failed', step: sever && sever.step };
+        }
+        const saved = await persistPrivacyList(kind);
+        if (!saved || !saved.ok) {
+          if (changedLocal && privacyOwner() === me) { setPrivacyListMember(kind, n, !want); }
+          return { ok: false, error: (saved && saved.error) || 'write-failed', step: 'list' };
+        }
+        if (kind === 'blocks' && want) {
+          // Save the switched-off Connected entry with the rest of this account's state (same as Disconnect does).
+          try { if (typeof persistState === 'function') persistState(); } catch (e) {}
+        }
+        try { if (kind === 'blocks' && typeof refreshConnectionsUi === 'function') refreshConnectionsUi(); } catch (e) {}
+        return { ok: true, local: !!(saved.local || sever.local), steps: sever.steps };
+      } catch (e) {
+        console.warn('Privacy list change failed:', e);
+        if (changedLocal && privacyOwner() === me) setPrivacyListMember(kind, n, !want);
+        return { ok: false, error: (e && (e.code || e.message)) || 'failed' };
+      } finally {
+        _privacyBusy[key] = false;
+      }
+    }
+    window.changePrivacyMembership = changePrivacyMembership;
+    function privacyChangeToast(kind, want, n, res) {
+      if (!res || res.error === 'busy' || res.error === 'not-allowed') return;
+      const verb = kind === 'blocks' ? (want ? 'block' : 'unblock') : (want ? 'mute' : 'unmute');
+      if (!res.ok) { privacyToast('Could not ' + verb + ' @' + n + '. Please try again.'); return; }
+      const Verb = verb.charAt(0).toUpperCase() + verb.slice(1) + (verb === 'mute' || verb === 'unmute' ? 'd' : 'ed');
+      if (res.local) { privacyToast(Verb + ' @' + n + ' on this device only. It was not saved to your account.'); return; }
+      if (kind === 'blocks' && want) privacyToast('Blocked @' + n + '. You are no longer connected and will not see their content.');
+      else if (kind === 'mutes' && want) privacyToast('Muted @' + n + '. Their posts, replies and notes are hidden from your feed, search and notifications.');
+      else privacyToast(Verb + ' @' + n);
+    }
+    window.privacyChangeToast = privacyChangeToast;
+
+    function isBlocked(username) { return listHas('blocks', username); }
+    function blockUser(username) { return changePrivacyMembership('blocks', username, true); }
+    function unblockUser(username) { return changePrivacyMembership('blocks', username, false); }
 
     function isMuted(username) { return listHas('mutes', username); }
-    function muteUser(username) { return togglePrivacyUser('mutes', username, true); }
-    function unmuteUser(username) { togglePrivacyUser('mutes', username, false); return !isMuted(username); }
+    function muteUser(username) { return changePrivacyMembership('mutes', username, true); }
+    function unmuteUser(username) { return changePrivacyMembership('mutes', username, false); }
 
     function isCloseFriendsAudience(item) {
       if (!item) return false;
@@ -13676,7 +13951,8 @@ function syncLikedStateToPosts() {
     function isCommentVisibleToViewer(c) {
       if (!c) return false;
       const u = c.user || c.username || c.author;
-      return !shouldHideAuthorEverywhere(u);
+      // Blocked and muted accounts' comments and replies are hidden (mute hides replies too, #15).
+      return !shouldHideAuthorInFeedExplore(u);
     }
     function currentComposerAudience(toggleId) {
       const el = document.getElementById(toggleId);
@@ -13891,31 +14167,49 @@ function syncLikedStateToPosts() {
     function renderBlockedListView() {
       const qEl = document.getElementById('ac-blocked-search');
       const q = qEl ? qEl.value.trim().toLowerCase().replace(/^@/, '') : '';
+      const after = function (kind, want, u) {
+        return function (res) {
+          privacyChangeToast(kind, want, u, res);
+          renderBlockedListView();
+          renderPrivacyAndSafetyView();
+        };
+      };
       paintSimpleAddSuggestions('ac-blocked-suggestions', q, _privacyLists.blocks || [], function (u) {
-        blockUser(u);
+        const p = blockUser(u);
         if (qEl) qEl.value = '';
         renderBlockedListView();
         renderPrivacyAndSafetyView();
+        Promise.resolve(p).then(after('blocks', true, u));
       });
       renderManagedUserList('ac-blocked-users-list', _privacyLists.blocks || [], 'You have not blocked anyone.', 'Unblock', function (u) {
-        unblockUser(u);
+        const p = unblockUser(u);
         renderBlockedListView();
         renderPrivacyAndSafetyView();
+        Promise.resolve(p).then(after('blocks', false, u));
       });
     }
     function renderMutedListView() {
       const qEl = document.getElementById('ac-muted-search');
       const q = qEl ? qEl.value.trim().toLowerCase().replace(/^@/, '') : '';
+      const after = function (want, u) {
+        return function (res) {
+          privacyChangeToast('mutes', want, u, res);
+          renderMutedListView();
+          renderPrivacyAndSafetyView();
+        };
+      };
       paintSimpleAddSuggestions('ac-muted-suggestions', q, _privacyLists.mutes || [], function (u) {
-        muteUser(u);
+        const p = muteUser(u);
         if (qEl) qEl.value = '';
         renderMutedListView();
         renderPrivacyAndSafetyView();
+        Promise.resolve(p).then(after(true, u));
       });
       renderManagedUserList('ac-muted-users-list', _privacyLists.mutes || [], 'You have not muted anyone.', 'Unmute', function (u) {
-        unmuteUser(u);
+        const p = unmuteUser(u);
         renderMutedListView();
         renderPrivacyAndSafetyView();
+        Promise.resolve(p).then(after(false, u));
       });
     }
     function paintSimpleAddSuggestions(id, q, already, onAdd) {
@@ -14080,30 +14374,30 @@ function syncLikedStateToPosts() {
       e.stopPropagation();
       const n = viewedProfileUsername();
       if (!n) return;
-      if (isBlocked(n)) {
-        unblockUser(n);
-        if (typeof showToast === 'function') showToast('Unblocked @' + n);
-      } else {
-        blockUser(n);
-        if (typeof showToast === 'function') showToast('Blocked @' + n + '. You will no longer see their content.');
-      }
+      const want = !isBlocked(n);
+      const p = want ? blockUser(n) : unblockUser(n);
       hideProfileMenus();
       if (state.viewedCreator && typeof updateCreatorFollowButton === 'function') updateCreatorFollowButton(state.viewedCreator);
+      return Promise.resolve(p).then(function (res) {
+        privacyChangeToast('blocks', want, n, res);
+        if (state.viewedCreator && typeof updateCreatorFollowButton === 'function') updateCreatorFollowButton(state.viewedCreator);
+        return res;
+      });
     }
     function onMenuMuteClick(e) {
       e.preventDefault();
       e.stopPropagation();
       const n = viewedProfileUsername();
       if (!n) return;
-      if (isMuted(n)) {
-        unmuteUser(n);
-        if (typeof showToast === 'function') showToast('Unmuted @' + n);
-      } else {
-        muteUser(n);
-        if (typeof showToast === 'function') showToast('Muted @' + n + '. Their posts are hidden from Feed and Explore.');
-      }
+      const want = !isMuted(n);
+      const p = want ? muteUser(n) : unmuteUser(n);
       hideProfileMenus();
       if (state.viewedCreator && typeof updateCreatorFollowButton === 'function') updateCreatorFollowButton(state.viewedCreator);
+      return Promise.resolve(p).then(function (res) {
+        privacyChangeToast('mutes', want, n, res);
+        if (state.viewedCreator && typeof updateCreatorFollowButton === 'function') updateCreatorFollowButton(state.viewedCreator);
+        return res;
+      });
     }
 
     function findContentByKindId(kind, id) {
@@ -17775,10 +18069,11 @@ function syncLikedStateToPosts() {
     function renderExploreAccounts(q, filterQuery, container) {
       const viewer = exploreViewer();
       let list = getExploreAccounts(q);
-      if (Array.isArray(list) && typeof shouldHideAuthorEverywhere === 'function') {
+      if (Array.isArray(list) && typeof shouldHideAuthorInFeedExplore === 'function') {
+        // Blocked and muted accounts stay out of search results (#15).
         list = list.filter(function(a) {
           const u = (a && (a.username || a.user || a.handle)) ? (a.username || a.user || a.handle) : a;
-          return !shouldHideAuthorEverywhere(u);
+          return !shouldHideAuthorInFeedExplore(u);
         });
       }
       if (list === null) {
@@ -17917,7 +18212,7 @@ function syncLikedStateToPosts() {
           if (!moreReal && real.length < EXPLORE_MIN_REAL) {
             const realIds = new Set(real.map(p => String(p.id)));
             const filler = (state.explorePosts || [])
-              .filter(p => p && !realIds.has(String(p.id)) && exploreNorm(p.author) !== viewer && exploreMatchesPost(p, q))
+              .filter(p => p && !realIds.has(String(p.id)) && exploreNorm(p.author) !== viewer && !isExploreAuthorHidden(p.author) && exploreMatchesPost(p, q))
               .slice(0, Math.max(0, EXPLORE_PAGE_SIZE - real.length));
             if (filler.length) {
               html += exploreSectionLabel('Suggested', real.length ? 'Sample posts while Pixlynote grows' : 'Sample posts · no community posts yet', true)
@@ -17947,7 +18242,7 @@ function syncLikedStateToPosts() {
           } else if (realN.length < EXPLORE_MIN_REAL) {
             const ids = new Set(realN.map(n => String(n.id)));
             const fillerN = (state.exploreNotes || [])
-              .filter(n => n && !ids.has(String(n.id)) && exploreMatchesNote(n, q))
+              .filter(n => n && !ids.has(String(n.id)) && !(n.author && exploreNorm(n.author) !== viewer && isExploreAuthorHidden(n.author)) && exploreMatchesNote(n, q))
               .slice(0, Math.max(0, EXPLORE_PAGE_SIZE - realN.length));
             if (fillerN.length) {
               html += exploreSectionLabel('Suggested', realN.length ? 'Sample notes while Pixlynote grows' : 'Sample notes · no community notes yet', false)
@@ -27600,6 +27895,9 @@ function syncLikedStateToPosts() {
       (Array.isArray(src) ? src : []).forEach(function (n) {
         if (!n) return;
         if (n.type === 'connect_request') return;
+        // Notifications from a blocked or muted account are hidden (#15).
+        const from = n.fromUser || n.user || n.username || '';
+        if (from && typeof shouldHideAuthorInFeedExplore === 'function' && shouldHideAuthorInFeedExplore(from)) return;
         list.push(n);
       });
       return list;
