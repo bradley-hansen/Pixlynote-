@@ -30,7 +30,7 @@ const sa = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const signers = {}; // kid -> private key
 const published = new Set(); // kids in Google's key list right now
 const accounts = {}; // uid -> admin lookup record
-const calls = { jwks: 0, keyed: 0, admin: 0 };
+const calls = { jwks: 0, keyed: 0, admin: 0, stripe: 0 };
 let jwksDown = false, adminDown = false;
 function addKey(kid, publish) {
   const k = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -55,6 +55,10 @@ globalThis.fetch = async (url, opts) => {
     const ids = JSON.parse(opts.body).localId || [];
     const users = ids.map((id) => accounts[id]).filter(Boolean);
     return new Response(JSON.stringify(users.length ? { users } : {}), { status: 200 });
+  }
+  if (u.startsWith('https://api.stripe.com/')) {
+    calls.stripe++;
+    return new Response(JSON.stringify({ id: 'cs_test_sess', url: 'https://checkout.stripe.com/c/pay/cs_test_sess', livemode: false }), { status: 200 });
   }
   if (u.startsWith('https://')) throw new Error('unexpected network call in test: ' + u.split('?')[0]);
   return realFetch(url, opts);
@@ -212,4 +216,63 @@ test('2FA session fails safely: Google keys or the account lookup unreachable ->
   const af = await realFetch(`${FS}/v1/projects/${PROJECT}/databases/(default)/documents/authFactors/${uid}`, { headers: { Authorization: 'Bearer owner' } });
   assert.equal(af.status, 404, 'no authFactors written while it was down');
   assert.ok(isStatusOk(await call('/2fa/status', { idToken: mint(uid, { kid: 'k3' }) })), 'works again once Google answers');
+});
+
+// Promote checkout used the same broken check (sign_in_required for everyone); it now uses the same token check.
+async function promoteSeed(name) {
+  const uid = await makeUser(name);
+  await fsPut('posts/pp_' + name, { id: 'pp_' + name, author: name, authorPrivate: false, caption: 'mine' });
+  return uid;
+}
+const promoEnv = () => Object.assign({}, env, { STRIPE_SECRET_KEY: 'sk_test_fake', STRIPE_WEBHOOK_SECRET: 'whsec_test_fake' });
+async function checkout(name, idToken, e) {
+  const req = new Request('https://worker.test/promote/checkout', { method: 'POST', headers: { Origin: ORIGIN, 'Content-Type': 'application/json', 'CF-Connecting-IP': '203.0.113.8' }, body: JSON.stringify({ username: name, kind: 'post', id: 'pp_' + name, amount: 5, idToken }) });
+  const res = await mod.default.fetch(req, e || promoEnv());
+  return { status: res.status, body: await res.json() };
+}
+
+test('Promote checkout (production path): a fresh login gets a Stripe Checkout URL without the referrer-restricted web key', async () => {
+  freshGuard();
+  const uid = await promoteSeed('promo_fresh');
+  const k = calls.keyed, st = calls.stripe;
+  const r = await checkout('promo_fresh', mint(uid));
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.match(r.body.url, /^https:\/\/checkout\.stripe\.com\//);
+  assert.equal(calls.stripe, st + 1, 'one checkout session');
+  assert.equal(calls.keyed, k, 'no accounts:lookup?key= call');
+});
+
+test('Promote checkout: bad, expired, forged or another account\'s tokens never create a checkout (401 sign_in_required / 403 not_owner)', async () => {
+  freshGuard();
+  const uid = await promoteSeed('promo_bad');
+  const other = await makeUser('promo_other');
+  const t = now();
+  const st = calls.stripe;
+  for (const [label, tok] of Object.entries({ expired: mint(uid, { claims: { iat: t - 7200, exp: t - 3600 } }), 'bad signature': mint(uid, { badSig: true }), 'wrong audience': mint(uid, { claims: { aud: 'x' } }), 'alg none': mint(uid, { alg: 'none' }), garbage: 'x'.repeat(40), empty: '' })) {
+    const r = await checkout('promo_bad', tok);
+    assert.equal(r.status, 401, label + ' ' + JSON.stringify(r.body)); assert.equal(r.body.error, 'sign_in_required'); assert.ok(!r.body.url);
+  }
+  const r = await checkout('promo_bad', mint(other));
+  assert.equal(r.status, 403, 'another account'); assert.equal(r.body.error, 'not_owner');
+  assert.equal(calls.stripe, st, 'no checkout session created');
+});
+
+test('Promote checkout fails safely: Google keys or the account lookup unreachable -> 503, no checkout, no URL', async () => {
+  freshGuard();
+  const uid = await promoteSeed('promo_down');
+  addKey('k4');
+  const st = calls.stripe;
+  jwksDown = true;
+  try {
+    const r = await checkout('promo_down', mint(uid, { kid: 'k4' }));
+    assert.equal(r.status, 503, JSON.stringify(r.body)); assert.equal(r.body.error, 'auth_unavailable'); assert.ok(!r.body.url);
+  } finally { jwksDown = false; }
+  adminDown = true;
+  try {
+    const r = await checkout('promo_down', mint(uid));
+    assert.equal(r.status, 503); assert.ok(!r.body.url);
+  } finally { adminDown = false; }
+  assert.equal(calls.stripe, st, 'no checkout session created while down');
+  const ok = await checkout('promo_down', mint(uid, { kid: 'k4' }));
+  assert.equal(ok.status, 200, 'works again once Google answers ' + JSON.stringify(ok.body));
 });

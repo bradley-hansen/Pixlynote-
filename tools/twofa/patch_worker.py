@@ -7,6 +7,7 @@ Adds tools/twofa/twofa_module.js and these POST routes (Origin-checked like ever
   /2fa/status /2fa/setup /2fa/enable /2fa/verify /2fa/disable
   /passkey/register/options /passkey/register/verify /passkey/remove /passkey/login/options /passkey/login/verify
   /google/login
+/promote/checkout uses the same ID token check (tfaVerifyIdToken).
 /health gains two_factor and passkeys. Needs no new secret: it uses FIREBASE_SA_JSON (already bound).
 Optional plain variables: PASSKEY_RP_ID (default pixlynote.com), PASSKEY_ORIGINS (default the pixlynote.com origins).
 Nothing is deployed by this script.
@@ -49,6 +50,10 @@ def main():
         '      if (path === "/passkey/login/verify") return handlePasskeyLoginVerify(req, env, cors, body);\n'
         '      if (path === "/google/login") return handleGoogleLogin(req, env, cors, body);\n'
         '      if (path === "/") {\n        if (env.LEGACY_EMAIL !== "on")')
+    # Promote checkout had the same broken check (accounts:lookup with the referrer-restricted web key -> 403 from the
+    # Worker -> sign_in_required for everyone). Same shared token check; nothing else in Promote changes.
+    rep('  const uid = await verifyFirebaseIdToken(env, body.idToken);\n  if (!uid) return json({ ok: false, error: "sign_in_required" }, 401, cors);',
+        '  let uid = "";\n  try { uid = await tfaVerifyIdToken(env, body.idToken); } catch (e) { return json({ ok: false, error: "auth_unavailable" }, 503, cors); }\n  if (!uid) return json({ ok: false, error: "sign_in_required" }, 401, cors);')
     rep('return json({ ok: true, signup_verify: true,',
         'return json({ ok: true, two_factor: tfaAdminReady(env), passkeys: tfaAdminReady(env), signup_verify: true,')
     open(sys.argv[2], "w", encoding="utf-8").write(src)
