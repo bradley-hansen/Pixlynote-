@@ -57,6 +57,8 @@ async function prep(page, account, seed) {
   await page.evaluate((u) => {
     localStorage.removeItem('pixly_tos_consent_' + u);
     window._pixlyLastLoginWrite = {};
+    // Keep the real recordLastLoginAt so cleanup can undo the stubs some tests install (the page is shared with later suites).
+    if (!window.__t81origRecordLastLoginAt) window.__t81origRecordLastLoginAt = window.recordLastLoginAt;
   }, account.username);
 }
 
@@ -67,6 +69,7 @@ async function cleanup(page, h, account) {
     try { if (typeof cancelAccountDeactivation === 'function') cancelAccountDeactivation(u); } catch (e) {}
     localStorage.setItem('pixly_tos_consent_' + u, JSON.stringify({ tosAcceptedAt: 1764000000000, tosVersion: '2026-11-23' }));
     document.querySelectorAll('[inert]').forEach((el) => el.removeAttribute('inert'));
+    if (window.__t81origRecordLastLoginAt) window.recordLastLoginAt = window.__t81origRecordLastLoginAt;
   }, account.username);
   await page.evaluate(uninstallPixlyMockFirestore);
   await page.setViewportSize({ width: 390, height: 844 });
