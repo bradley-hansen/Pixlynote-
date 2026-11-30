@@ -646,6 +646,7 @@
     body.privileged-read-only .explore-account-follow,
     body.privileged-read-only #btn-user-profile-follow,
     body.privileged-read-only #btn-user-profile-connect,
+    stripe-buy-button[data-stripe-unavailable] { display: none !important; }
     body.privileged-read-only #pixly-stripe-buy-btn,
     body.privileged-read-only #pixly-stripe-business-buy-btn,
     body.privileged-read-only stripe-buy-button,
@@ -36709,8 +36710,91 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
     // clearly ended, or Stripe says canceled / unpaid / incomplete_expired.
     // past_due keeps Plus (Stripe is still retrying). Network errors never downgrade.
     // At most every 6 hours, unless opts.force (after a billing-portal visit or modal reopen after one).
-    const STRIPE_BILLING_PORTAL_URL = 'https://billing.stripe.com/p/login/test_8x29AT6WvgHZ5Dc7QggQE00';
+    let STRIPE_BILLING_PORTAL_URL = 'https://billing.stripe.com/p/login/test_8x29AT6WvgHZ5Dc7QggQE00';
     window.STRIPE_BILLING_PORTAL_URL = STRIPE_BILLING_PORTAL_URL;
+
+    // Stripe public config (to-do #2). The Worker says which Stripe mode it runs in (test unless Bradley sets
+    // STRIPE_MODE=live) and which public values go with it: publishable key, the two buy button ids and the portal link.
+    // - A complete, self-consistent answer is applied (in test mode it equals the values below, so nothing changes).
+    // - An explicit "misconfigured" answer hides the buy buttons and says payments are unavailable (nothing is charged).
+    // - No answer (offline, old Worker, unexpected shape) keeps the last good config, else the built-in test values.
+    const STRIPE_PUBLIC_CACHE_KEY = 'pixly_stripe_public_config';
+    let _stripePublicConfigAt = 0, _stripePublicConfigPromise = null;
+    function stripePublicConfigValid(c) {
+      if (!c || c.ok !== true || (c.mode !== 'test' && c.mode !== 'live')) return false;
+      const live = c.mode === 'live';
+      const pk = typeof c.publishableKey === 'string' && /^pk_(live|test)_[A-Za-z0-9]+$/.test(c.publishableKey) && c.publishableKey.startsWith(live ? 'pk_live_' : 'pk_test_');
+      const btn = (v) => typeof v === 'string' && /^buy_btn_[A-Za-z0-9]+$/.test(v);
+      const portal = typeof c.portalUrl === 'string' && /^https:\/\/billing\.stripe\.com\/p\/login\/[A-Za-z0-9_]+$/.test(c.portalUrl) && (!live || !/\/login\/test_/.test(c.portalUrl));
+      return pk && btn(c.plusBuyButtonId) && btn(c.businessBuyButtonId) && portal;
+    }
+    function setStripePaymentsUnavailable(on) {
+      ['pixly-stripe-buy-btn', 'pixly-stripe-business-buy-btn'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        if (on) el.setAttribute('data-stripe-unavailable', '1'); else el.removeAttribute('data-stripe-unavailable');
+      });
+      const note = document.getElementById('stripe-payments-unavailable');
+      if (note) note.classList.toggle('hidden', !on);
+      window._stripePaymentsUnavailable = !!on;
+    }
+    function applyStripePublicConfig(c) {
+      if (!stripePublicConfigValid(c)) return false;
+      [['pixly-stripe-buy-btn', c.plusBuyButtonId, 'plus'], ['pixly-stripe-business-buy-btn', c.businessBuyButtonId, 'business']].forEach(([id, btnId, kind]) => {
+        const el = document.getElementById(id);
+        if (!el || (el.getAttribute('buy-button-id') === btnId && el.getAttribute('publishable-key') === c.publishableKey)) return;
+        // Stripe's element reads its ids once, so swap in a fresh one with the same id, classes and stamps.
+        const fresh = document.createElement('stripe-buy-button');
+        Array.from(el.attributes).forEach((a) => { if (a.name !== 'data-checkout-wired') fresh.setAttribute(a.name, a.value); });
+        fresh.setAttribute('buy-button-id', btnId);
+        fresh.setAttribute('publishable-key', c.publishableKey);
+        el.replaceWith(fresh);
+        try { wireStripeBuyButton(fresh, kind); stampStripeBuyButton(fresh); } catch (e) {}
+      });
+      STRIPE_BILLING_PORTAL_URL = c.portalUrl;
+      window.STRIPE_BILLING_PORTAL_URL = c.portalUrl;
+      const portal = document.getElementById('btn-stripe-billing-portal');
+      if (portal) portal.setAttribute('href', c.portalUrl);
+      setStripePaymentsUnavailable(false);
+      window._stripePublicMode = c.mode;
+      return true;
+    }
+    async function loadStripePublicConfig(force) {
+      if (!force && _stripePublicConfigPromise) return _stripePublicConfigPromise;
+      if (!force && _stripePublicConfigAt && Date.now() - _stripePublicConfigAt < 10 * 60 * 1000) return window._stripePublicConfigState || 'kept';
+      _stripePublicConfigPromise = (async () => {
+        let data = null;
+        try {
+          const ctl = (typeof AbortController === 'function') ? new AbortController() : null;
+          const timer = ctl ? setTimeout(() => ctl.abort(), 8000) : null;
+          const res = await fetch(PIXLYNOTE_API_ENDPOINT + '/stripe/config', ctl ? { signal: ctl.signal } : undefined);
+          if (timer) clearTimeout(timer);
+          data = await res.json().catch(() => null);
+        } catch (e) { data = null; }
+        let result;
+        if (stripePublicConfigValid(data)) {
+          applyStripePublicConfig(data);
+          try { localStorage.setItem(STRIPE_PUBLIC_CACHE_KEY, JSON.stringify(data)); } catch (e) {}
+          result = 'applied';
+        } else if (data && data.ok === false && typeof data.mode === 'string' && (data.error === 'stripe_misconfigured' || data.error === 'stripe_not_configured')) {
+          try { localStorage.removeItem(STRIPE_PUBLIC_CACHE_KEY); } catch (e) {}
+          setStripePaymentsUnavailable(true);
+          result = 'unavailable';
+        } else {
+          let cached = null;
+          try { cached = JSON.parse(localStorage.getItem(STRIPE_PUBLIC_CACHE_KEY) || 'null'); } catch (e) { cached = null; }
+          result = applyStripePublicConfig(cached) ? 'cached' : 'builtin';
+        }
+        _stripePublicConfigAt = Date.now();
+        window._stripePublicConfigState = result;
+        return result;
+      })();
+      try { return await _stripePublicConfigPromise; } finally { _stripePublicConfigPromise = null; }
+    }
+    window.loadStripePublicConfig = loadStripePublicConfig;
+    window.stripePublicConfigValid = stripePublicConfigValid;
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { loadStripePublicConfig(); });
+    else setTimeout(() => { loadStripePublicConfig(); }, 0);
     const STRIPE_CANCEL_AT_PERIOD_END_PATH = '/cancel-subscription-at-period-end';
 
     function normalizeStripePeriodEndSeconds(raw) {
@@ -39253,6 +39337,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       wireStripeBuyButton(bizBuyBtn, 'business');
       stampStripeBuyButton(buyBtn);
       stampStripeBuyButton(bizBuyBtn);
+      if (typeof loadStripePublicConfig === 'function') loadStripePublicConfig();
       const forced = (typeof maybeForceRecheckAfterPortalVisit === 'function') && maybeForceRecheckAfterPortalVisit();
       if (forced) { try { clearStripePortalVisit(); } catch (e) {} }
       else if (typeof recheckCurrentMembership === 'function') recheckCurrentMembership({ force: false });
@@ -40837,6 +40922,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
           </a>
         </div>
 
+        <p id="stripe-payments-unavailable" class="hidden mb-2 text-[11px] font-medium rounded-lg px-3 py-2 bg-amber-50 text-amber-800 border border-amber-100">Payments are unavailable right now. Nothing was charged. Please try again later.</p>
         <stripe-buy-button
           id="pixly-stripe-buy-btn"
           buy-button-id="buy_btn_1UbNOvFSVMbdmupThAC2iczu"
