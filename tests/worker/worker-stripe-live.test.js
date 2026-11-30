@@ -41,7 +41,7 @@ const FILE = build();
 const PUB = (() => { // the test-mode public values index.html ships with
   const h = fs.readFileSync(INDEX, 'utf8');
   return { pk: h.match(/id="pixly-stripe-buy-btn"\s+buy-button-id="(buy_btn_\w+)"\s+publishable-key="(pk_test_\w+)"/)[2], plus: h.match(/id="pixly-stripe-buy-btn"\s+buy-button-id="(buy_btn_\w+)"/)[1],
-    biz: h.match(/id="pixly-stripe-business-buy-btn"\s+buy-button-id="(buy_btn_\w+)"/)[1], portal: h.match(/const STRIPE_BILLING_PORTAL_URL = '([^']+)'/)[1],
+    biz: h.match(/id="pixly-stripe-business-buy-btn"\s+buy-button-id="(buy_btn_\w+)"/)[1], portal: h.match(/(?:const|let) STRIPE_BILLING_PORTAL_URL = '([^']+)'/)[1],
     testPrice: fs.readFileSync(FILE || BASE || INDEX, 'utf8').match(/DEFAULT_PLUS_PRICES = "(price_\w+)"/)?.[1] || '' };
 })();
 

@@ -41,7 +41,7 @@ if index_path:
     html = open(index_path, encoding="utf-8").read()
     m = re.search(r'id="pixly-stripe-buy-btn"\s+buy-button-id="(buy_btn_[A-Za-z0-9]+)"\s+publishable-key="(pk_test_[A-Za-z0-9]+)"', html)
     b = re.search(r'id="pixly-stripe-business-buy-btn"\s+buy-button-id="(buy_btn_[A-Za-z0-9]+)"', html)
-    p = re.search(r"const STRIPE_BILLING_PORTAL_URL = '(https://billing\.stripe\.com/p/login/test_[A-Za-z0-9]+)'", html)
+    p = re.search(r"(?:const|let) STRIPE_BILLING_PORTAL_URL = '(https://billing\.stripe\.com/p/login/test_[A-Za-z0-9]+)'", html)
     if not (m and b and p):
         raise SystemExit("could not read the test Stripe public values from index.html")
     pub = {"pk": m.group(2), "plus": m.group(1), "biz": b.group(1), "portal": p.group(1)}
