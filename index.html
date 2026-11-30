@@ -5750,7 +5750,7 @@
       // ---- per-user Firebase Auth ----
       function authSecret(pw) { return 'pixlynote_v1:' + String(pw || ''); }
       function makeAuthEmail(username) {
-        var slug = normU(username).replace(/[^a-z0-9_.]/g, '').slice(0, 30) || 'user';
+        var slug = normU(username).replace(/[^a-z0-9_.-]/g, '').slice(0, 30) || 'user';
         var bytes = new Uint8Array(6);
         try { window.crypto.getRandomValues(bytes); } catch (e) { for (var i = 0; i < 6; i++) bytes[i] = Math.floor(Math.random() * 256); }
         var rnd = Array.from(bytes).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
@@ -8807,7 +8807,7 @@ function saveAccountLikes(username) {
       if (!text) return;
       const curU = (state.currentUser && state.currentUser.username ? state.currentUser.username : 'bradley_hansen').toLowerCase().replace(/^@/, '');
       const curAvatar = (state.currentUser && state.currentUser.avatar) || getPostAuthorAvatar({ author: curU });
-      const matches = text.match(/@([a-zA-Z0-9_]+)/g);
+      const matches = text.match(/@[a-zA-Z0-9_]+(?:-[a-zA-Z0-9_]+)*/g);
       if (!matches) return;
       const seen = new Set();
       matches.forEach(m => {
@@ -10036,7 +10036,7 @@ function syncLikedStateToPosts() {
         : String((state.currentUser && state.currentUser.username) || '').toLowerCase().replace(/^@/, '');
       if (!me) return '';
       const raw = item.likeDelegates[me] || item.likeDelegates[String(me)] || '';
-      return String(raw || '').toLowerCase().replace(/^@/, '').replace(/[^a-z0-9_.]/g, '');
+      return String(raw || '').toLowerCase().replace(/^@/, '').replace(/[^a-z0-9_.-]/g, '');
     }
     window.likedIdsNewestFirst = likedIdsNewestFirst;
     window.applyRemoteLikeOrder = applyRemoteLikeOrder;
@@ -17865,7 +17865,7 @@ function syncLikedStateToPosts() {
     if (window._exploreLastQuery === undefined) window._exploreLastQuery = '';
 
     function exploreNorm(u) { return String(u == null ? '' : u).trim().toLowerCase().replace(/^@/, ''); }
-    function exploreSafeUser(u) { return exploreNorm(u).replace(/[^a-z0-9_.]/g, ''); }
+    function exploreSafeUser(u) { return exploreNorm(u).replace(/[^a-z0-9_.-]/g, ''); }
     function exploreEsc(s) {
       return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
@@ -26241,6 +26241,15 @@ function syncLikedStateToPosts() {
     }
     window.findEmailOwner = findEmailOwner;
 
+    // A hyphen must not make a look-alike of a built-in account (login treats "bradley-hansen" as bradley_hansen).
+    function isProtectedHyphenLookalike(username) {
+      const u = String(username || '').trim().replace(/^@/, '').toLowerCase();
+      if (u.indexOf('-') === -1) return false;
+      const flat = u.replace(/[^a-z0-9]/g, '');
+      return flat === 'bradleyhansen' || flat === 'pixlynote' || flat === 'pixly' || flat === 'digitalassetpro';
+    }
+    window.isProtectedHyphenLookalike = isProtectedHyphenLookalike;
+
     function findUsernameOwner(username, excludeUsername = '') {
       const targetU = (username || '').trim().replace(/^@/, '').toLowerCase();
       if (!targetU) return null;
@@ -32872,11 +32881,17 @@ function syncLikedStateToPosts() {
           if (u.length > 30) {
             return { status: 'invalid', valid: false, badgeText: '✕ Invalid', message: 'Username must be 30 characters or less' };
           }
-          if (!/^[a-zA-Z0-9_.]+$/.test(u)) {
-            return { status: 'invalid', valid: false, badgeText: '✕ Invalid', message: 'Use only letters, numbers, underscores (_), or periods (.)' };
+          if (!/^[a-zA-Z0-9_.-]+$/.test(u)) {
+            return { status: 'invalid', valid: false, badgeText: '✕ Invalid', message: 'Use only letters, numbers, underscores (_), periods (.), or hyphens (-)' };
           }
           if (/^\.|\.\.|\.$/.test(u)) {
             return { status: 'invalid', valid: false, badgeText: '✕ Invalid', message: 'Username cannot start/end with a period or contain ..' };
+          }
+          if (/^-|--|-$/.test(u)) {
+            return { status: 'invalid', valid: false, badgeText: '✕ Invalid', message: 'Username cannot start/end with a hyphen or contain --' };
+          }
+          if (typeof isProtectedHyphenLookalike === 'function' && isProtectedHyphenLookalike(u)) {
+            return { status: 'invalid', valid: false, badgeText: '✕ Taken', message: 'This username is already taken' };
           }
           if (typeof findUsernameOwner === 'function') {
             const existingOwner = findUsernameOwner(u);
@@ -33550,13 +33565,13 @@ function syncLikedStateToPosts() {
           if (username && newUNorm !== oldUNorm) {
             if (oldUNorm === 'bradley_hansen' || oldUNorm === 'pixlynote' || oldUNorm === 'digitalassetpro') {
               errors.push({ field: 'username', message: "This account's username can't be changed.", focusId: 'edit-profile-username' });
-            } else if (newUNorm.length < 3 || newUNorm.length > 30 || !/^[a-z0-9_.]+$/.test(newUNorm) || /^\.|\.\.|\.$/.test(newUNorm)) {
+            } else if (newUNorm.length < 3 || newUNorm.length > 30 || !/^[a-z0-9_.-]+$/.test(newUNorm) || /^\.|\.\.|\.$/.test(newUNorm) || /^-|--|-$/.test(newUNorm)) {
               errors.push({
                 field: 'username',
-                message: 'Usernames are 3–30 characters: letters, numbers, _ or . (no leading, trailing or double periods)',
+                message: 'Usernames are 3–30 characters: letters, numbers, _, . or - (no leading, trailing or double periods or hyphens)',
                 focusId: 'edit-profile-username'
               });
-            } else if (typeof findUsernameOwner === 'function' && findUsernameOwner(newUNorm, oldUNorm)) {
+            } else if ((typeof isProtectedHyphenLookalike === 'function' && isProtectedHyphenLookalike(newUNorm)) || (typeof findUsernameOwner === 'function' && findUsernameOwner(newUNorm, oldUNorm))) {
               errors.push({ field: 'username', message: '@' + newUNorm + ' is already taken', focusId: 'edit-profile-username' });
             }
           }
@@ -34332,7 +34347,14 @@ function syncLikedStateToPosts() {
           }
         }
 
+        var SIGNUP_SAVE_TIMEOUT_MS = 15000;
+        // One sign-up at a time: a second tap while the first is still creating the account does nothing.
         async function handleCompleteSignUp(skipStep2 = false) {
+          if (window._signupBusy) return;
+          window._signupBusy = true;
+          try { return await completeSignUpOnce(skipStep2); } finally { window._signupBusy = false; }
+        }
+        async function completeSignUpOnce(skipStep2) {
           if (typeof isSignupContactVerified === 'function' && !isSignupContactVerified()) {
             showToast('Please verify your email or phone before creating an account');
             return;
@@ -34482,6 +34504,77 @@ function syncLikedStateToPosts() {
             tosVersion: tosVersion
           };
 
+          // Save the account doc in the cloud first and wait for the answer. If it fails, nothing is kept on this
+          // device, no success is shown and nobody is signed in, so the person can simply try again (fails safe).
+          if (window.firebaseReady && window.firebase && window.firebase.db) {
+            const fb = window.firebase;
+            const { db, doc, setDoc } = fb;
+            const signupDoc = {
+              username: u.toLowerCase(),
+              fullName: fullName,
+              businessName: newAccount.businessName || '',
+              personalName: newAccount.personalName || '',
+              dbaName: newAccount.dbaName || '',
+              email: em,
+              phone: phone,
+              accountType: accountType,
+              avatar: newAccount.avatar || '',
+              photoURL: newAccount.avatar || '',
+              isVerified: false,
+              isPlus: false,
+              subscriptionStatus: 'inactive',
+              bio: newAccount.bio || '',
+              link: newAccount.link || '',
+              businessIndustry: newAccount.businessIndustry || '',
+              businessIndustryOther: newAccount.businessIndustryOther || '',
+              tosAcceptedAt: tosAcceptedAt,
+              tosVersion: tosVersion,
+              createdAt: Date.now(),
+              lastUpdated: Date.now()
+            };
+            if (authInfo) {
+              // Firebase Auth holds the password; no password hash is stored in Firestore.
+              signupDoc.uid = authInfo.uid;
+              signupDoc.authEmail = authInfo.authEmail;
+            } else {
+              // Legacy path (Firebase Auth not loaded): same as before the lockdown.
+              signupDoc.passwordHash = await hashPassword(pw);
+            }
+            let saveErr = null;
+            let timer = null;
+            try {
+              await Promise.race([
+                setDoc(doc(db, 'users', u.toLowerCase()), (typeof stripSensitiveVerificationFields === 'function' ? stripSensitiveVerificationFields(signupDoc) : signupDoc), { merge: true }),
+                new Promise(function (_, reject) { timer = setTimeout(function () { reject(Object.assign(new Error('timeout'), { code: 'timeout' })); }, Number(window.__signupSaveTimeoutMs) || SIGNUP_SAVE_TIMEOUT_MS); })
+              ]);
+            } catch (e) {
+              saveErr = e || new Error('failed');
+            } finally {
+              if (timer) clearTimeout(timer);
+            }
+            if (saveErr) {
+              const timedOut = String(saveErr.code || '') === 'timeout';
+              try {
+                const cu = fb.auth && fb.auth.currentUser;
+                if (authInfo && cu && cu.uid === authInfo.uid) {
+                  // A refused write never landed, so drop the new sign-in user. After a timeout the write may still land,
+                  // so keep that user (they can log in once it does) and only sign out here.
+                  if (!timedOut && typeof cu.delete === 'function') { try { await cu.delete(); } catch (eDel) {} }
+                  if (typeof fb.signOut === 'function') { try { await fb.signOut(fb.auth); } catch (eOut) {} }
+                }
+              } catch (eUndo) {}
+              window._pixlyAuthUsername = '';
+              showToast(timedOut
+                ? 'Could not confirm your account was created. Check your connection, then try logging in or signing up again.'
+                : 'Could not create your account right now. Please try again.');
+              return;
+            }
+            if (authInfo && window.pixlyGuard) window.pixlyGuard.linkUidIndex(u.toLowerCase());
+            if (em && typeof window.sendPixlynoteEmail === 'function') {
+              window.sendPixlynoteEmail('welcome', { to: em, username: u.toLowerCase() }).catch(() => {});
+            }
+          }
+
           // Save into global in-memory account directory
           window._pixlyAccounts = window._pixlyAccounts || {};
           if (!window._pixlyAccounts['digitalassetpro']) {
@@ -34541,52 +34634,6 @@ function syncLikedStateToPosts() {
             localStorage.setItem('pixlynote_user_' + u.toLowerCase(), JSON.stringify(lightNewAcc));
             sessionStorage.setItem('pixly_accounts', JSON.stringify(lightAccts));
             sessionStorage.setItem('pixly_account_' + u.toLowerCase(), JSON.stringify(lightNewAcc));
-
-            if (window.firebaseReady && window.firebase && window.firebase.db) {
-              try {
-                const { db, doc, setDoc } = window.firebase;
-                const signupDoc = {
-                  username: u.toLowerCase(),
-                  fullName: fullName,
-                  businessName: newAccount.businessName || '',
-                  personalName: newAccount.personalName || '',
-                  dbaName: newAccount.dbaName || '',
-                  email: em,
-                  phone: phone,
-                  accountType: accountType,
-                  avatar: newAccount.avatar || '',
-                  photoURL: newAccount.avatar || '',
-                  isVerified: false,
-                  isPlus: false,
-                  subscriptionStatus: 'inactive',
-                  bio: newAccount.bio || '',
-                  link: newAccount.link || '',
-                  businessIndustry: newAccount.businessIndustry || '',
-                  businessIndustryOther: newAccount.businessIndustryOther || '',
-                  tosAcceptedAt: tosAcceptedAt,
-                  tosVersion: tosVersion,
-                  createdAt: Date.now(),
-                  lastUpdated: Date.now()
-                };
-                if (authInfo) {
-                  // Firebase Auth holds the password; no password hash is stored in Firestore.
-                  signupDoc.uid = authInfo.uid;
-                  signupDoc.authEmail = authInfo.authEmail;
-                } else {
-                  // Legacy path (Firebase Auth not loaded): same as before the lockdown.
-                  signupDoc.passwordHash = pwHash;
-                }
-                setDoc(doc(db, 'users', u.toLowerCase()), (typeof stripSensitiveVerificationFields === 'function' ? stripSensitiveVerificationFields(signupDoc) : signupDoc), { merge: true }).then(() => {
-                  if (authInfo && window.pixlyGuard) window.pixlyGuard.linkUidIndex(u.toLowerCase());
-                  if (em && typeof window.sendPixlynoteEmail === 'function') {
-                    window.sendPixlynoteEmail('welcome', { to: em, username: u.toLowerCase() }).catch(() => {});
-                  }
-                }).catch(() => {
-                  // The account doc (with its consent) did not save: forget the local proof so the next login asks again.
-                  if (window.pixlyTos) window.pixlyTos.forgetLocal(u.toLowerCase());
-                });
-              } catch(e) {}
-            }
 
           } catch(err) {}
 
@@ -39322,7 +39369,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
     // Small "by @delegate" chip with the delegate's avatar, for posts, notes, comments and likes made by a delegate.
     function privilegedDelegateBadgeHtml(itemOrName) {
       const raw = (itemOrName && typeof itemOrName === 'object') ? itemOrName.delegatedBy : itemOrName;
-      const u = String(raw || '').toLowerCase().replace(/^@/, '').replace(/[^a-z0-9_.]/g, '');
+      const u = String(raw || '').toLowerCase().replace(/^@/, '').replace(/[^a-z0-9_.-]/g, '');
       if (!u) return '';
       const esc = (typeof escapeHtml === 'function') ? escapeHtml : function (x) { return String(x); };
       return '<span class="pixly-delegate-badge" title="Done by @' + esc(u) + ' with Privileged Access" data-delegate="' + esc(u) + '">'
@@ -39334,7 +39381,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
     // still uses privilegedLikeDelegatesHtml for the "Liked for @x · by @handle" message.
     function privilegedDelegateAvatarOnlyHtml(itemOrName) {
       const raw = (itemOrName && typeof itemOrName === 'object') ? itemOrName.delegatedBy : itemOrName;
-      const u = String(raw || '').toLowerCase().replace(/^@/, '').replace(/[^a-z0-9_.]/g, '');
+      const u = String(raw || '').toLowerCase().replace(/^@/, '').replace(/[^a-z0-9_.-]/g, '');
       if (!u) return '';
       const esc = (typeof escapeHtml === 'function') ? escapeHtml : function (x) { return String(x); };
       const label = 'Done by @' + esc(u) + ' with Privileged Access';
@@ -40128,7 +40175,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       function vault(u) {
         if (vaults[u]) return vaults[u];
         const fb = window.firebase;
-        const name = 'pixly-owner-' + u.replace(/[^a-z0-9_]/g, '_');
+        const name = 'pixly-owner-' + u.replace(/[^a-z0-9_-]/g, '_');
         let app = null;
         try { app = fb.getApp ? fb.getApp(name) : null; } catch (e) { app = null; }
         if (!app) app = fb.initializeApp(fb.firebaseConfig, name);
@@ -41820,7 +41867,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
         status: BILLING_STATUS[d.status] ? d.status : 'pending',
         createdAt: billingMs(d.createdAt), livemode: d.livemode === true,
         note: String(d.note || '').slice(0, 140),
-        delegatedBy: String(d.delegatedBy || '').toLowerCase().replace(/[^a-z0-9_.]/g, '').slice(0, 40)
+        delegatedBy: String(d.delegatedBy || '').toLowerCase().replace(/[^a-z0-9_.-]/g, '').slice(0, 40)
       };
     }
     window.normalizeBillingRecord = normalizeBillingRecord;
@@ -42206,7 +42253,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
         const s = await fb.getDoc(fb.doc(fb.db, 'promoteSettings', 'exempt'));
         const d = s && typeof s.exists === 'function' && s.exists() ? (s.data() || {}) : {};
         _apExempt = (Array.isArray(d.usernames) ? d.usernames : []).map(function (u) { return String(u || '').toLowerCase().replace(/^@/, ''); })
-          .filter(function (u, i, a) { return /^[a-z0-9_.]{3,30}$/.test(u) && a.indexOf(u) === i; }).sort();
+          .filter(function (u, i, a) { return /^[a-z0-9_.-]{3,30}$/.test(u) && a.indexOf(u) === i; }).sort();
         apMsg('admin-promote-exempt-msg', '', true);
       } catch (e) { apMsg('admin-promote-exempt-msg', 'Couldn\u2019t load the free list. Try again.', false); }
       paintAdminPromoteExempt();
@@ -42231,7 +42278,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       if (apBlockedWrite() || _apSaving) return false;
       const input = document.getElementById('admin-promote-exempt-input');
       const u = String(input ? input.value : '').trim().toLowerCase().replace(/^@/, '');
-      if (!/^[a-z0-9_.]{3,30}$/.test(u)) { apMsg('admin-promote-exempt-msg', 'Enter a username like @name.', false); return false; }
+      if (!/^[a-z0-9_.-]{3,30}$/.test(u)) { apMsg('admin-promote-exempt-msg', 'Enter a username like @name.', false); return false; }
       if (_apExempt.indexOf(u) !== -1) { apMsg('admin-promote-exempt-msg', '@' + u + ' is already on the free list.', false); return false; }
       if (_apExempt.length >= 200) { apMsg('admin-promote-exempt-msg', 'The free list is full (200 accounts).', false); return false; }
       const fb = apFb(['doc', 'getDoc']);
