@@ -100,6 +100,9 @@ function installPixlyMockFirestore(seed) {
     else if (opts && opts.merge && cur) store.docs[r.path] = mergeDeep(cur, resolved);
     else store.docs[r.path] = resolved;
     store.writes.push({ kind, path: r.path, data: plainForLog(clone(data)) });
+    // Opt-in (store.syncSnapshots = true): like real Firestore, listeners get the local snapshot of a write
+    // synchronously, before the write's promise resolves. Off by default.
+    if (store.syncSnapshots) emit();
   };
   const api = {
     db: { __mock: true },

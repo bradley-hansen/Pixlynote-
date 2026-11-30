@@ -279,7 +279,7 @@ module.exports = {
             const fromDap = compactAssociatedBusinessAvatarRef(biz, (typeof DIGITAL_ASSET_PRO_AVATAR === 'string') ? DIGITAL_ASSET_PRO_AVATAR : '');
             const fromInviteeSnap = compactAssociatedBusinessAvatarRef(biz, inviteeAv);
             state.notifications = [{
-              id: 85001,
+              id: 85011, // a new invite after leaving (a new invite always has a new id; 85001 was already accepted above)
               type: 'business_associate_invite',
               status: 'pending',
               fromUser: biz,

@@ -29230,6 +29230,7 @@ function syncLikedStateToPosts() {
                 <div class="text-[10px] text-neutral-400 font-medium">${formatPixlyTimestamp(n, (typeof n.time === 'string' && !/^\d{10,}$/.test(String(n.time).trim())) ? n.time : 'Just now')}${storyLabel ? ` • <span class="notif-story-label">${storyLabel}</span>` : ''}</div>
                 ${n.type === 'privileged_access_invite' ? privilegedInviteActionsHtml(n, idx) : ''}
                 ${n.type === 'business_associate_invite' && n.status !== 'accepted' && n.status !== 'declined' && typeof associateInviteActionsHtml === 'function' ? associateInviteActionsHtml(n, idx) : ''}
+                ${n.type === 'business_associate_invite' && (n.status === 'accepted' || n.status === 'declined') ? `<div class="pt-1 text-[10px] font-bold ${n.status === 'accepted' ? 'text-emerald-700' : 'text-neutral-500'} notif-assoc-resolved" data-status="${n.status}">${n.status === 'accepted' ? 'Accepted' : 'Declined'}</div>` : ''}
                 ${n.type === 'connect_request' && typeof getIncomingConnectRequests === 'function' && getIncomingConnectRequests().some(r => r.username === normalizeUsername(u)) ? `
                   <div class="flex items-center space-x-2 pt-1.5">
                     <button type="button" class="notif-connreq-approve px-2.5 py-1 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[10px] font-bold transition cursor-pointer" data-username="${escapeHtml(normalizeUsername(u))}">Approve</button>
@@ -39090,12 +39091,92 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       if (typeof renderFeed === 'function') renderFeed();
       if (typeof updateAssociateTabVisibility === 'function') updateAssociateTabVisibility();
     }
+    // Resolve the tapped invite. data-idx is an index into the DISPLAY list (notificationsForDisplay adds a connect-request
+    // row and hides blocked/muted authors), so map it back like the Privileged Access invite does; only ever act on a
+    // business_associate_invite.
+    function resolveBusinessAssociateInvite(idx) {
+      const list = Array.isArray(state.notifications) ? state.notifications : [];
+      const display = (typeof notificationsForDisplay === 'function') ? notificationsForDisplay(list) : list;
+      const isInvite = (n) => !!(n && n.type === 'business_associate_invite');
+      const fromDisplay = display[idx];
+      if (isInvite(fromDisplay)) {
+        const k = makeNotificationKey(fromDisplay);
+        return list.find((n) => isInvite(n) && makeNotificationKey(n) === k) || fromDisplay;
+      }
+      return null;
+    }
+    // One strict write to the account's own doc: the invite row (status + read + text) merged into the CURRENT cloud list,
+    // plus associatedBusiness on accept. Both land or neither does. Returns true only when the write committed.
+    async function persistBusinessAssociateInviteResponse(curU, inviteKey, patch, localInvite, extra) {
+      const fb = window.firebase;
+      if (!(window.firebaseReady && fb && fb.db && fb.doc)) return true; // device-only mode: nothing to write remotely
+      const apply = (remote) => {
+        const out = (Array.isArray(remote) ? remote : []).map((n) => (n && makeNotificationKey(n) === inviteKey) ? Object.assign({}, n, patch) : n);
+        if (!out.some((n) => n && makeNotificationKey(n) === inviteKey)) out.unshift(Object.assign({}, localInvite, patch));
+        return (typeof compactNotificationList === 'function') ? compactNotificationList(out) : out;
+      };
+      // Already answered in the cloud (a second tap, or another device)? Then write nothing and report that status.
+      const resolvedIn = (remote) => {
+        const r = (Array.isArray(remote) ? remote : []).find((n) => n && makeNotificationKey(n) === inviteKey);
+        return (r && (r.status === 'accepted' || r.status === 'declined')) ? r.status : '';
+      };
+      let already = '';
+      try {
+        const ref = fb.doc(fb.db, 'users', curU);
+        if (fb.runTransaction) {
+          await fb.runTransaction(fb.db, async (tx) => {
+            const snap = await tx.get(ref);
+            const remote = (snap.exists() && Array.isArray((snap.data() || {}).notifications)) ? snap.data().notifications : [];
+            already = resolvedIn(remote);
+            if (already) return;
+            tx.set(ref, Object.assign({ notifications: apply(remote) }, extra || {}), { merge: true });
+          });
+        } else {
+          const snap = await fb.getDoc(ref);
+          const remote = (snap.exists() && Array.isArray((snap.data() || {}).notifications)) ? snap.data().notifications : [];
+          already = resolvedIn(remote);
+          if (!already) await fb.setDoc(ref, Object.assign({ notifications: apply(remote) }, extra || {}), { merge: true });
+        }
+        if (!already) window._lastLocalNotificationsWriteTs = Date.now();
+        return already ? { ok: true, already } : true;
+      } catch (e) {
+        return false;
+      }
+    }
+    // Put the committed change on whatever list is current now (a live snapshot may have replaced state.notifications
+    // while the write was in flight), and on the object that was tapped.
+    function applyBusinessAssociateInvitePatch(inviteKey, patch, tapped) {
+      if (!Array.isArray(state.notifications)) state.notifications = [];
+      Object.assign(tapped, patch);
+      const live = state.notifications.find((n) => n && makeNotificationKey(n) === inviteKey);
+      if (live) Object.assign(live, patch);
+      else state.notifications.unshift(Object.assign({}, tapped));
+    }
     async function respondToBusinessAssociateInvite(idx, accept) {
-      const notif = state.notifications && state.notifications[idx];
+      const notif = resolveBusinessAssociateInvite(idx);
       if (!notif) return;
+      if (notif.status === 'accepted' || notif.status === 'declined') {
+        if (typeof renderNotifications === 'function') renderNotifications(true);
+        return;
+      }
+      if (window._assocRespondBusy) return; // one response at a time (a double tap must not save or notify twice)
+      window._assocRespondBusy = true;
+      // Accept / Decline are disabled while the call is in flight.
+      document.querySelectorAll('.notif-assoc-accept, .notif-assoc-decline').forEach((btn) => {
+        btn.disabled = true; btn.setAttribute('aria-busy', 'true'); btn.classList.add('opacity-50', 'pointer-events-none');
+      });
+      try {
+        await respondToBusinessAssociateInviteOnce(notif, accept);
+      } finally {
+        window._assocRespondBusy = false;
+        if (typeof renderNotifications === 'function') renderNotifications(true);
+      }
+    }
+    async function respondToBusinessAssociateInviteOnce(notif, accept) {
       const curU = normalizeUsername((state.currentUser && state.currentUser.username) || '');
       const bizU = normalizeUsername(notif.fromUser);
-      notif.read = true;
+      const inviteKey = makeNotificationKey(notif);
+      if (!curU || !bizU || !inviteKey) return;
       if (accept) {
         if (associateInviteBlockedByExisting(notif)) {
           const cur = getAssociatedBusiness(curU);
@@ -39112,22 +39193,22 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
             : '',
           acceptedAt: Date.now()
         };
-        let assocSaved = true;
-        if (window.firebaseReady && window.firebase && window.firebase.db) {
-          try {
-            const { db, doc, setDoc } = window.firebase;
-            await setDoc(doc(db, 'users', curU), { associatedBusiness: assoc }, { merge: true });
-          } catch (e) {
-            assocSaved = false;
-          }
-        }
-        if (!assocSaved) {
+        const patch = { status: 'accepted', read: true, text: 'You accepted the invitation to associate with @' + bizU + '.' };
+        const saved = await persistBusinessAssociateInviteResponse(curU, inviteKey, patch, notif, { associatedBusiness: assoc });
+        if (!saved) {
           if (typeof showToast === 'function') showToast('Could not accept the invitation. Check your connection and try again.');
           if (typeof renderNotifications === 'function') renderNotifications(true);
           return;
         }
-        notif.status = 'accepted';
-        notif.text = 'You accepted the invitation to associate with @' + bizU + '.';
+        if (saved && saved.already) {
+          // Answered before (second tap or another device): show that answer; save, notify and toast nothing new.
+          const st = saved.already;
+          applyBusinessAssociateInvitePatch(inviteKey, { status: st, read: true, text: 'You ' + st + ' the invitation to associate with @' + bizU + '.' }, notif);
+          safeLocalStorageSet('pixly_notifications_' + curU, JSON.stringify(state.notifications)); // this device only; the cloud already has it
+          if (typeof renderNotifications === 'function') renderNotifications(true);
+          return;
+        }
+        applyBusinessAssociateInvitePatch(inviteKey, patch, notif);
         saveAssociatedBusiness(curU, assoc);
         const list = getBusinessAssociatesList(bizU);
         const next = list.some(g => normalizeUsername(g.username) === curU)
@@ -39172,8 +39253,22 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
         }
         if (typeof showToast === 'function') showToast('You are now associated with @' + bizU + ' ✓');
       } else {
-        notif.status = 'declined';
-        notif.text = 'You declined the invitation to associate with @' + bizU + '.';
+        const patch = { status: 'declined', read: true, text: 'You declined the invitation to associate with @' + bizU + '.' };
+        const saved = await persistBusinessAssociateInviteResponse(curU, inviteKey, patch, notif, null);
+        if (!saved) {
+          if (typeof showToast === 'function') showToast('Could not decline the invitation. Check your connection and try again.');
+          if (typeof renderNotifications === 'function') renderNotifications(true);
+          return;
+        }
+        if (saved && saved.already) {
+          // Answered before (second tap or another device): show that answer; save, notify and toast nothing new.
+          const st = saved.already;
+          applyBusinessAssociateInvitePatch(inviteKey, { status: st, read: true, text: 'You ' + st + ' the invitation to associate with @' + bizU + '.' }, notif);
+          safeLocalStorageSet('pixly_notifications_' + curU, JSON.stringify(state.notifications)); // this device only; the cloud already has it
+          if (typeof renderNotifications === 'function') renderNotifications(true);
+          return;
+        }
+        applyBusinessAssociateInvitePatch(inviteKey, patch, notif);
         if (window.firebaseReady && window.firebase && window.firebase.db) {
           try {
             const { db, doc, getDoc, setDoc } = window.firebase;
@@ -39187,7 +39282,8 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
         }
         if (typeof showToast === 'function') showToast('Declined the business association invite');
       }
-      if (typeof saveAccountNotifications === 'function') saveAccountNotifications(curU, true);
+      // Keep this device's copy in step (the cloud row was already written above).
+      if (typeof saveAccountNotifications === 'function') saveAccountNotifications(curU);
       if (typeof renderNotifications === 'function') renderNotifications(true);
       if (typeof renderAssociateView === 'function') renderAssociateView();
       if (typeof renderProfile === 'function') renderProfile();
