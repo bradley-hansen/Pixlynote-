@@ -29607,7 +29607,8 @@ function syncLikedStateToPosts() {
       const localDeact = getDeactivationRecord(cleanUsername);
       // Disabled for not accepting the updated Terms: signing in does NOT restore it. The Terms hold screen
       // (pixlyTos.checkAfterLogin) offers Review Terms & Restore; the scheduled deletion is run by the worker.
-      if (localDeact && localDeact.deactivated && localDeact.deactivationReason !== 'terms') {
+      // Inactivity disables are lifted by restoreInactivityHoldAfterLogin once this sign-in's lastLoginAt is saved.
+      if (localDeact && localDeact.deactivated && localDeact.deactivationReason !== 'terms' && localDeact.deactivationReason !== 'inactivity') {
         if (localDeact.scheduledDeletionAt && Date.now() >= localDeact.scheduledDeletionAt) {
           permanentlyDeleteAccount(cleanUsername);
           showToast(`@${cleanUsername} was permanently deleted after 30 days of inactivity.`);
@@ -30071,7 +30072,11 @@ function syncLikedStateToPosts() {
       } catch (e) {}
       // Account standing: record the sign-in time (private doc, owner-only) unless this is a privileged read-only view.
       if (!(loginOpts && (loginOpts.privilegedReadOnly || loginOpts.restorePrivileged)) && !state.privilegedReadOnly) {
-        try { recordLastLoginAt(cleanUsername); } catch (eLl) {}
+        try {
+          // "Logging in keeps your account active": once this sign-in's lastLoginAt is saved, lift a 3-year
+          // inactivity disable (deactivationReason 'inactivity', set by the nightly sweep).
+          Promise.resolve(recordLastLoginAt(cleanUsername)).then((ok) => restoreInactivityHoldAfterLogin(cleanUsername, ok, loginGen)).catch(() => {});
+        } catch (eLl) {}
       }
       // Terms of Service: an account that has never agreed gets the blocking consent modal once.
       try { if (window.pixlyTos) window.pixlyTos.checkAfterLogin(cleanUsername, loginOpts); } catch (eTos) {}
@@ -30111,6 +30116,54 @@ function syncLikedStateToPosts() {
       });
     }
     window.recordLastLoginAt = recordLastLoginAt;
+
+    // 3-year inactivity disable (to-do #14). The nightly worker sweep (tools/inactivity/sweep.js) sets
+    // users/{u} { deactivated: true, deactivationReason: 'inactivity' } with no deletion date. A real sign-in restores it:
+    // only after this sign-in's lastLoginAt was saved (otherwise the sweep would disable it again), and only for an
+    // inactivity hold (Terms holds and self-deactivations keep their own flows). Success is shown only after the write.
+    async function restoreInactivityHoldAfterLogin(username, lastLoginSaved, gen) {
+      const u = String(username || '').trim().toLowerCase().replace(/^@/, '');
+      if (!u) return 'none';
+      const stillMe = () => {
+        const cur = (state.isLoggedIn && state.currentUser && state.currentUser.username) ? String(state.currentUser.username).toLowerCase().replace(/^@/, '') : '';
+        return cur === u && !state.privilegedReadOnly && (gen === undefined || (window._pixlyLoginGen || 0) === gen);
+      };
+      const fb = window.firebase;
+      if (!(window.firebaseReady && fb && fb.db && fb.doc && fb.getDoc && fb.setDoc)) return 'none';
+      let d;
+      try {
+        const snap = await fb.getDoc(fb.doc(fb.db, 'users', u));
+        d = (snap && snap.exists()) ? (snap.data() || {}) : null;
+      } catch (e) { return 'read-failed'; }
+      if (!d || d.deactivated !== true || d.deactivationReason !== 'inactivity') return 'none';
+      if (!stillMe()) return 'stale';
+      const failMsg = `Couldn't reactivate @${u}. It was disabled after 3 years without a login and stays hidden until this saves. Check your connection and sign in again.`;
+      if (!lastLoginSaved) { showToast(failMsg); return 'failed'; }
+      const now = Date.now();
+      try {
+        await fb.setDoc(fb.doc(fb.db, 'users', u), {
+          deactivated: false, deactivatedAt: null, deactivationReason: null, scheduledDeletionAt: null, lastUpdated: now
+        }, { merge: true });
+      } catch (e) {
+        console.warn('Inactivity restore failed:', e);
+        if (stillMe()) showToast(failMsg);
+        return 'failed';
+      }
+      try {
+        const map = getDeactivatedAccountsMap();
+        if (map[u]) { delete map[u]; saveDeactivatedAccountsMap(map); }
+        if (window._pixlyAccounts && window._pixlyAccounts[u]) Object.assign(window._pixlyAccounts[u], { deactivated: false, deactivatedAt: null, scheduledDeletionAt: null, deactivationReason: null });
+      } catch (e) {}
+      if (stillMe()) {
+        showToast(`Welcome back, @${u}! Your account was disabled after 3 years without a login and is active again.`);
+        try {
+          const card = document.getElementById('ac-standing-card');
+          if (card && card.offsetParent && window.pixlyStanding) window.pixlyStanding.refresh();
+        } catch (e) {}
+      }
+      return 'restored';
+    }
+    window.restoreInactivityHoldAfterLogin = restoreInactivityHoldAfterLogin;
 
     function performLogout() {
       try { if (window.pixlyTos) { if (window.pixlyTos.hideHold) window.pixlyTos.hideHold(); window.pixlyTos.hide(); } } catch (eTos) {}
@@ -33413,7 +33466,7 @@ function syncLikedStateToPosts() {
           // Authenticated successfully!
           const targetUsername = isBradley ? 'bradley_hansen' : (isPixlynote ? 'pixlynote' : (matchedAccount ? matchedAccount.username : u));
           const pendingDeactRec = getDeactivationRecord(targetUsername);
-          if (pendingDeactRec && pendingDeactRec.deactivated && pendingDeactRec.deactivationReason !== 'terms') {
+          if (pendingDeactRec && pendingDeactRec.deactivated && pendingDeactRec.deactivationReason !== 'terms' && pendingDeactRec.deactivationReason !== 'inactivity') {
             if (pendingDeactRec.scheduledDeletionAt && Date.now() >= pendingDeactRec.scheduledDeletionAt) {
               permanentlyDeleteAccount(targetUsername);
               showToast(`@${targetUsername} was permanently deleted after 30 days of inactivity.`);
@@ -36355,7 +36408,9 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
         const scheduledDeletionAt = Number(d.scheduledDeletionAt) || (deactivatedAt + PIXLY_DEACTIVATION_WINDOW_MS);
         // Terms-disabled accounts are deleted by the worker (it also cancels Stripe at period end and purges
         // verification records), so the admin drawer only lists them.
-        if (now >= scheduledDeletionAt && d.deactivationReason !== 'terms') {
+        // Inactivity disables (3 years without a login) are never deleted: no deletion date, and signing in restores them.
+        const noDeletion = d.deactivationReason === 'inactivity';
+        if (!noDeletion && now >= scheduledDeletionAt && d.deactivationReason !== 'terms') {
           permanentlyDeleteAccount(u);
           return;
         }
@@ -36364,7 +36419,8 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
           fullName: d.fullName || u,
           accountType: (d.accountType === 'business' || u === 'pixlynote' || u === 'digitalassetpro') ? 'business' : 'personal',
           deactivatedAt,
-          scheduledDeletionAt,
+          scheduledDeletionAt: noDeletion ? 0 : scheduledDeletionAt,
+          noDeletion,
           reason: d.deactivationReason || ''
         });
       };
@@ -36411,7 +36467,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
         }
       }
 
-      const items = Array.from(pendingMap.values()).sort((a, b) => a.scheduledDeletionAt - b.scheduledDeletionAt);
+      const items = Array.from(pendingMap.values()).sort((a, b) => (a.noDeletion - b.noDeletion) || (a.scheduledDeletionAt - b.scheduledDeletionAt));
       if (countEl) countEl.textContent = String(items.length);
 
       if (listEl) {
@@ -36425,7 +36481,8 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
           const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
           const REASONS = {
             terms: { label: 'Terms not accepted', cls: 'bg-amber-100 text-amber-800', verb: 'Disabled' },
-            declined_terms: { label: 'Declined Terms', cls: 'bg-violet-100 text-violet-700', verb: 'Requested' }
+            declined_terms: { label: 'Declined Terms', cls: 'bg-violet-100 text-violet-700', verb: 'Requested' },
+            inactivity: { label: 'No login for 3 years', cls: 'bg-sky-100 text-sky-800', verb: 'Disabled' }
           };
           listEl.innerHTML = cloudNote + items.map(item => {
             const msLeft = Math.max(0, item.scheduledDeletionAt - now);
@@ -36439,9 +36496,13 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
                 <div class="min-w-0 truncate">
                   <div class="flex items-center gap-1 min-w-0"><span class="font-bold text-neutral-900 truncate">@${esc(item.username)}</span><span class="pending-deact-reason flex-shrink-0 text-[8px] font-bold px-1.5 py-0.5 rounded-full ${r.cls}">${esc(r.label)}</span></div>
                   <div class="text-[9px] text-neutral-500">${r.verb} ${esc(reqDate)} · ${item.accountType === 'business' ? 'Business' : 'Personal'}</div>
-                  <div class="pending-deact-date text-[9px] font-semibold text-rose-600">Deletes ${esc(delDate)}</div>
+                  ${item.noDeletion
+                    ? '<div class="pending-deact-date whitespace-normal text-[9px] font-semibold text-sky-700">Not scheduled for deletion · restores when they sign in</div>'
+                    : `<div class="pending-deact-date text-[9px] font-semibold text-rose-600">Deletes ${esc(delDate)}</div>`}
                 </div>
-                <span class="pending-deact-countdown ml-2 flex-shrink-0 text-[9px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700">${overdue ? 'Deletion due' : daysLeft + 'd left'}</span>
+                ${item.noDeletion
+                  ? '<span class="pending-deact-countdown ml-2 flex-shrink-0 text-[9px] font-bold px-2 py-0.5 rounded-full bg-sky-100 text-sky-800">Disabled</span>'
+                  : `<span class="pending-deact-countdown ml-2 flex-shrink-0 text-[9px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700">${overdue ? 'Deletion due' : daysLeft + 'd left'}</span>`}
               </div>
             `;
           }).join('');
