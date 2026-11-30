@@ -62,6 +62,32 @@ service cloud.firestore {
       return realUser() && exists(/databases/$(database)/documents/users/$(owner)/followers/$(myName()));
     }
     function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+    // ---- Block (to-do #15) ----
+    // blocks/{owner}.users lists who owner blocked. While either account blocks the other, neither can create a
+    // Connections edge or a connect request between them, so a sever done by Block cannot be quietly undone.
+    function blockedBy(owner, other) {
+      let p = /databases/$(database)/documents/blocks/$(owner);
+      return exists(p) && get(p).data.get('users', []) is list && get(p).data.get('users', []).hasAny([other]);
+    }
+    function blockedEither(a, b) { return blockedBy(a, b) || blockedBy(b, a); }
+    // Someone else's following list (users/{u}/content/profile.following): the signed-in account may switch off
+    // its OWN entry (isFollowing true -> false) and nothing else. Used when Block removes the blocker from the
+    // other account's Connected list. It can never add, re-activate, or touch anyone else's entry.
+    function severOwnFollowingEntry() {
+      let b = resource.data.get('following', []);
+      let a = request.resource.data.get('following', []);
+      let removed = (b is list && a is list) ? b.removeAll(a) : [];
+      let added = (b is list && a is list) ? a.removeAll(b) : [];
+      return realUser() && myName() != '__none__'
+          && changed().hasAny(['following']) && changed().hasOnly(['following', 'lastUpdated'])
+          && b is list && a is list && a.size() == b.size()
+          && removed.size() == 1 && added.size() == 1
+          && removed[0] is map && added[0] is map
+          && removed[0].get('username', '') == myName()
+          && added[0].get('username', '') == myName()
+          && removed[0].get('isFollowing', true) != false
+          && added[0].get('isFollowing', true) == false;
+    }
     // A view counter that goes up by exactly one (anyone, signed in or not).
     function plusOneView() {
       return request.resource.data.get('views', 0) == (resource == null ? 0 : resource.data.get('views', 0)) + 1;
@@ -393,6 +419,17 @@ service cloud.firestore {
       match /content/{docId} {
         allow read: if isPublicAccount(username) || canActAs(username) || approvedBy(username) || adminSeesPrivate();
         allow write: if canWriteAs(username) || isAdmin() || (delegateMay(username, 'note') && delegateNoteAdd());
+        // Block: the blocker switches off its own entry in this account's following list (Connected).
+        allow update: if docId == 'profile' && myName() != username && severOwnFollowingEntry();
+      }
+      // Block, when the blocker cannot read this (private) account's following list: a marker that the owner's
+      // app applies (switches the blocker's entry off) and then deletes. Only the blocker writes its own marker.
+      match /severedConnections/{other} {
+        allow read, delete: if canWriteAs(username) || isAdmin();
+        allow create, update: if realUser() && other != username && canWriteAs(other)
+          && request.resource.data.keys().hasOnly(['username', 'at'])
+          && request.resource.data.get('username', '') == other
+          && request.resource.data.get('at', 0) is int;
       }
 
       // Connections edges. Public account: the follower writes their own edge.
@@ -402,11 +439,13 @@ service cloud.firestore {
                     || myName() == follower || adminSeesPrivate();
         allow create: if (realUser() && request.resource.data.username == follower
                           && ((canWriteAs(follower) && isPublicAccount(username)) || canWriteAs(username))
-                          && notShowcase(follower))
+                          && notShowcase(follower)
+                          && !blockedEither(username, follower))
                       || isAdmin();
         allow update: if (realUser() && request.resource.data.username == follower
                           && (canWriteAs(username) || canWriteAs(follower))
-                          && notShowcase(follower))
+                          && notShowcase(follower)
+                          && !blockedEither(username, follower))
                       || isAdmin();
         allow delete: if canWriteAs(username) || canWriteAs(follower) || isAdmin();
       }
@@ -417,7 +456,8 @@ service cloud.firestore {
         allow create, update: if canWriteAs(requester) && requester != username
           && request.resource.data.username == requester
           && request.resource.data.keys().hasOnly(['username', 'fullName', 'avatar', 'requestedAt'])
-          && notShowcase(requester);
+          && notShowcase(requester)
+          && !blockedEither(username, requester);
         allow delete: if canWriteAs(username) || canWriteAs(requester) || isAdmin();
       }
     }
