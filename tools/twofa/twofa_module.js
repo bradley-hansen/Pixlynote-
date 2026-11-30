@@ -1,0 +1,445 @@
+// ---------- Two-factor sign-in (authenticator app, RFC 6238 TOTP) and passkeys (WebAuthn) — to-do #3 ----------
+// Free and standard: no SMS, no paid service.
+// - Secrets live in authFactors/{uid}. Firestore rules deny every client (the owner, delegates and @pixlynote);
+//   only this Worker (service account) reads or writes it. Responses never include a stored secret.
+// - "2FA is on" is the Firebase Auth custom claim pxtfa on the account (set and cleared only here).
+// - A session that proved a code, a backup code or a passkey gets pxmfa in a custom token minted here.
+//   Firestore rules treat a pxtfa account without pxmfa as signed out, so a password alone cannot use it.
+const TFA_ISSUER = "Pixlynote";
+const TFA_STEP = 30, TFA_DIGITS = 6, TFA_WINDOW = 1;
+const TFA_PENDING_TTL = 10 * 60 * 1000, PK_CHALLENGE_TTL = 5 * 60 * 1000;
+const TFA_BACKUP_COUNT = 10, PK_MAX = 10;
+const TFA_B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+const TFA_BACKUP_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
+
+function tfaB32Encode(bytes) {
+  let bits = 0, val = 0, out = "";
+  for (const b of bytes) { val = (val << 8) | b; bits += 8; while (bits >= 5) { out += TFA_B32[(val >>> (bits - 5)) & 31]; bits -= 5; } }
+  if (bits > 0) out += TFA_B32[(val << (5 - bits)) & 31];
+  return out;
+}
+function tfaB32Decode(s) {
+  const clean = String(s || "").toUpperCase().replace(/[^A-Z2-7]/g, "");
+  let bits = 0, val = 0; const out = [];
+  for (const ch of clean) { val = (val << 5) | TFA_B32.indexOf(ch); bits += 5; if (bits >= 8) { out.push((val >>> (bits - 8)) & 255); bits -= 8; } }
+  return new Uint8Array(out);
+}
+function tfaB64uDecode(s) {
+  const t = String(s || "").replace(/-/g, "+").replace(/_/g, "/");
+  const bin = atob(t + "===".slice((t.length + 3) % 4));
+  return Uint8Array.from(bin, c => c.charCodeAt(0));
+}
+function tfaRandom(n) { const a = new Uint8Array(n); crypto.getRandomValues(a); return a; }
+function tfaEq(a, b) {
+  a = String(a); b = String(b);
+  let d = a.length ^ b.length;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) d |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
+  return d === 0;
+}
+function tfaBytesEq(a, b) { if (a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a[i] ^ b[i]; return d === 0; }
+async function tfaHotp(keyBytes, counter) {
+  const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
+  const msg = new Uint8Array(8); let c = counter;
+  for (let i = 7; i >= 0; i--) { msg[i] = c & 255; c = Math.floor(c / 256); }
+  const h = new Uint8Array(await crypto.subtle.sign("HMAC", key, msg));
+  const o = h[h.length - 1] & 15;
+  const bin = ((h[o] & 127) << 24) | (h[o + 1] << 16) | (h[o + 2] << 8) | h[o + 3];
+  return String(bin % 10 ** TFA_DIGITS).padStart(TFA_DIGITS, "0");
+}
+// The matched time step, or -1. A step at or below lastStep is refused, so each code works only once.
+async function tfaTotpMatch(secretB32, code, lastStep) {
+  if (!/^\d{6}$/.test(String(code || ""))) return -1;
+  const key = tfaB32Decode(secretB32);
+  if (key.length < 10) return -1;
+  const t = Math.floor(Date.now() / 1000 / TFA_STEP);
+  for (let d = -TFA_WINDOW; d <= TFA_WINDOW; d++) {
+    const s = t + d;
+    if (s <= Number(lastStep || 0)) continue;
+    if (tfaEq(await tfaHotp(key, s), code)) return s;
+  }
+  return -1;
+}
+const tfaNormBackup = c => String(c || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+async function tfaBackupHash(uid, code) { return sha256("pxbk1:" + uid + ":" + tfaNormBackup(code)); }
+function tfaBackupCodes() {
+  const out = [];
+  while (out.length < TFA_BACKUP_COUNT) {
+    const r = tfaRandom(8); let s = "";
+    for (const b of r) s += TFA_BACKUP_ALPHABET[b % TFA_BACKUP_ALPHABET.length];
+    const code = s.slice(0, 4) + "-" + s.slice(4);
+    if (!out.includes(code)) out.push(code);
+  }
+  return out;
+}
+
+// ---- Firebase Auth: who is calling, the pxtfa claim, custom tokens ----
+function tfaJwtPayload(t) { try { return JSON.parse(new TextDecoder().decode(tfaB64uDecode(String(t).split(".")[1]))); } catch (e) { return {}; } }
+async function tfaCaller(env, body) {
+  const t = typeof body.idToken === "string" ? body.idToken : "";
+  const uid = await verifyFirebaseIdToken(env, t); // accounts:lookup validates the token server-side
+  if (!uid) return null;
+  const c = tfaJwtPayload(t);
+  if (c.sub && c.sub !== uid) return null;
+  if (c.firebase && c.firebase.sign_in_provider === "anonymous") return null;
+  return { uid, mfa: c.pxmfa === true, tfaClaim: c.pxtfa === true };
+}
+function tfaAuthBase(env) {
+  return env.AUTH_EMULATOR_BASE ? env.AUTH_EMULATOR_BASE.replace(/\/+$/, "") + "/identitytoolkit.googleapis.com" : "https://identitytoolkit.googleapis.com";
+}
+async function tfaAdminLookup(env, uid) {
+  const p = env.FIREBASE_PROJECT_ID || "pixlynote";
+  const bearer = env.AUTH_EMULATOR_BASE ? "owner" : await googleAccessToken(env);
+  const r = await fetch(`${tfaAuthBase(env)}/v1/projects/${p}/accounts:lookup`, { method: "POST", headers: { Authorization: "Bearer " + bearer, "Content-Type": "application/json" }, body: JSON.stringify({ localId: [uid] }) });
+  if (!r.ok) return null;
+  const d = await r.json().catch(() => ({}));
+  return d && Array.isArray(d.users) ? d.users[0] || null : null;
+}
+// Sets or clears pxtfa without touching any other custom claim on the account.
+async function tfaSetClaim(env, uid, on) {
+  try {
+    const u = await tfaAdminLookup(env, uid);
+    if (!u) return false;
+    let attrs = {};
+    try { attrs = JSON.parse(u.customAttributes || "{}") || {}; } catch (e) { attrs = {}; }
+    if (on) attrs.pxtfa = true; else delete attrs.pxtfa;
+    return await authAdminUpdate(env, uid, { customAttributes: JSON.stringify(attrs) });
+  } catch (e) { return false; }
+}
+async function tfaCustomToken(env, uid) {
+  const now = Math.floor(Date.now() / 1000);
+  const aud = "https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit";
+  const enc = o => b64url(new TextEncoder().encode(JSON.stringify(o)));
+  const claims = { pxmfa: true };
+  if (env.AUTH_EMULATOR_BASE) {
+    // The Auth emulator accepts unsigned custom tokens (tests only).
+    return enc({ alg: "none", typ: "JWT" }) + "." + enc({ iss: "worker@pixlynote.test", sub: "worker@pixlynote.test", aud, iat: now, exp: now + 300, uid, claims }) + ".";
+  }
+  const sa = JSON.parse(env.FIREBASE_SA_JSON);
+  const unsigned = enc({ alg: "RS256", typ: "JWT" }) + "." + enc({ iss: sa.client_email, sub: sa.client_email, aud, iat: now, exp: now + 300, uid, claims });
+  const pem = String(sa.private_key || "").replace(/-----[^-]+-----/g, "").replace(/\s+/g, "");
+  const der = Uint8Array.from(atob(pem), c => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey("pkcs8", der, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
+  const sig = new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(unsigned)));
+  return unsigned + "." + b64url(sig);
+}
+function tfaAdminReady(env) { return !!(env.FIREBASE_SA_JSON || env.AUTH_EMULATOR_BASE); }
+
+// ---- authFactors/{uid} (service account only), with an updateTime precondition so a code is used once ----
+async function afGet(env, uid) {
+  const p = env.FIREBASE_PROJECT_ID || "pixlynote";
+  const token = await fsAdminToken(env);
+  const r = await fetch(`${fsBase(env)}/v1/projects/${p}/databases/(default)/documents/authFactors/${encodeURIComponent(uid)}`, { headers: { Authorization: "Bearer " + token } });
+  if (r.status === 404) return { f: {}, updateTime: null };
+  if (!r.ok) throw new Error("af_get " + r.status);
+  const d = await r.json();
+  const f = {};
+  for (const [k, v] of Object.entries(d.fields || {})) f[k] = fsVal(v);
+  return { f, updateTime: d.updateTime || null };
+}
+// set: fields to write; del: fields to remove. Uses documents:commit with a precondition (the document must be
+// unchanged since afGet), so a code, backup code or challenge can only be used once even with two requests at once.
+// Returns false when someone else changed the doc first.
+async function afWrite(env, uid, set, del, updateTime, unconditional) {
+  const p = env.FIREBASE_PROJECT_ID || "pixlynote";
+  const token = await fsAdminToken(env);
+  const name = `projects/${p}/databases/(default)/documents/authFactors/${uid}`;
+  const fields = {};
+  for (const [k, v] of Object.entries(set)) fields[k] = firestoreValue(v);
+  const write = { update: { name, fields }, updateMask: { fieldPaths: [...Object.keys(set), ...(del || [])] } };
+  if (!unconditional) write.currentDocument = updateTime ? { updateTime } : { exists: false };
+  const r = await fetch(`${fsBase(env)}/v1/projects/${p}/databases/(default)/documents:commit`, { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: JSON.stringify({ writes: [write] }) });
+  if (r.status === 400 || r.status === 409 || r.status === 412) return false;
+  if (!r.ok) throw new Error("af_write " + r.status);
+  return true;
+}
+function afList(f, k) { try { const v = JSON.parse(f[k] || "[]"); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
+const pkPublic = list => list.map(k => ({ id: k.id, name: k.name, createdAt: k.createdAt, lastUsedAt: k.lastUsedAt || 0 }));
+async function tfaUsernameOf(env, uid) {
+  const idx = await fsGetDocAdmin(env, "uidIndex/" + encodeURIComponent(uid));
+  const u = idx ? String(fsVal(idx.username) || "") : "";
+  if (!USER_RE.test(u)) return "";
+  const doc = await fsGetDocAdmin(env, "users/" + encodeURIComponent(u));
+  return doc && fsVal(doc.uid) === uid ? u : "";
+}
+async function tfaLimit(env, req, uid, kind) {
+  const ip = req.headers.get("CF-Connecting-IP") || "unknown";
+  const guard = env.GUARD.get(env.GUARD.idFromName("global"));
+  const rules = [{ k: `tfa:${kind}:ip:${ip}`, limit: 60, win: 900 }];
+  if (uid) rules.push({ k: `tfa:${kind}:uid:${uid}`, limit: 10, win: 900 });
+  return (await guard.hit(rules)).ok;
+}
+// A password-only session on a 2FA account must not add or remove factors (it could add a passkey and skip 2FA).
+const tfaNeedsMfa = (who, f) => (who.tfaClaim || !!f.totpSecret) && !who.mfa;
+
+async function handleTfaStatus(req, env, cors, body) {
+  if (!tfaAdminReady(env)) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
+  const who = await tfaCaller(env, body);
+  if (!who) return json({ ok: false, error: "unauthorized" }, 401, cors);
+  const { f } = await afGet(env, who.uid);
+  return json({ ok: true, totp: !!f.totpSecret, backupCodesLeft: f.totpSecret ? afList(f, "backup").length : 0, passkeys: pkPublic(afList(f, "passkeys")), sessionVerified: who.mfa }, 200, cors);
+}
+async function handleTfaSetup(req, env, cors, body) {
+  if (!tfaAdminReady(env)) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
+  const who = await tfaCaller(env, body);
+  if (!who) return json({ ok: false, error: "unauthorized" }, 401, cors);
+  if (!(await tfaLimit(env, req, who.uid, "setup"))) return json({ ok: false, error: "rate_limited" }, 429, cors);
+  const username = await tfaUsernameOf(env, who.uid);
+  if (!username) return json({ ok: false, error: "no_account" }, 404, cors);
+  const { f, updateTime } = await afGet(env, who.uid);
+  if (f.totpSecret) return json({ ok: false, error: "already_on" }, 409, cors);
+  const secret = tfaB32Encode(tfaRandom(20));
+  if (!(await afWrite(env, who.uid, { totpPending: secret, totpPendingExp: Date.now() + TFA_PENDING_TTL, username, updatedAt: Date.now() }, [], updateTime))) return json({ ok: false, error: "try_again" }, 409, cors);
+  const label = encodeURIComponent(TFA_ISSUER + ":" + username);
+  return json({ ok: true, secret, otpauth: `otpauth://totp/${label}?secret=${secret}&issuer=${TFA_ISSUER}&algorithm=SHA1&digits=${TFA_DIGITS}&period=${TFA_STEP}` }, 200, cors);
+}
+async function handleTfaEnable(req, env, cors, body) {
+  if (!tfaAdminReady(env)) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
+  const who = await tfaCaller(env, body);
+  if (!who) return json({ ok: false, error: "unauthorized" }, 401, cors);
+  if (!(await tfaLimit(env, req, who.uid, "code"))) return json({ ok: false, error: "rate_limited" }, 429, cors);
+  const { f, updateTime } = await afGet(env, who.uid);
+  if (f.totpSecret) return json({ ok: false, error: "already_on" }, 409, cors);
+  if (!f.totpPending || Number(f.totpPendingExp || 0) < Date.now()) return json({ ok: false, error: "setup_expired" }, 410, cors);
+  const step = await tfaTotpMatch(f.totpPending, body.code, 0);
+  if (step < 0) return json({ ok: false, error: "wrong_code" }, 400, cors);
+  const customToken = await tfaCustomToken(env, who.uid); // before any change, so a signing problem changes nothing
+  const codes = tfaBackupCodes();
+  const hashes = []; for (const c of codes) hashes.push(await tfaBackupHash(who.uid, c));
+  const ok = await afWrite(env, who.uid, { totpSecret: f.totpPending, totpLastStep: step, backup: JSON.stringify(hashes), totpEnabledAt: Date.now(), updatedAt: Date.now() }, ["totpPending", "totpPendingExp"], updateTime);
+  if (!ok) return json({ ok: false, error: "try_again" }, 409, cors);
+  if (!(await tfaSetClaim(env, who.uid, true))) {
+    await afWrite(env, who.uid, { updatedAt: Date.now() }, ["totpSecret", "totpLastStep", "backup", "totpEnabledAt"], null, true).catch(() => {});
+    return json({ ok: false, error: "save_failed" }, 502, cors);
+  }
+  return json({ ok: true, backupCodes: codes, customToken }, 200, cors);
+}
+// A 6-digit code from the app, or one unused backup code. Returns the doc changes that use it up, or null.
+async function tfaCheckSecond(uid, f, body) {
+  const code = String(body.code || "").trim();
+  if (/^\d{6}$/.test(code)) {
+    const step = await tfaTotpMatch(f.totpSecret, code, f.totpLastStep);
+    return step < 0 ? null : { set: { totpLastStep: step }, del: [], backup: false };
+  }
+  const n = tfaNormBackup(body.backupCode || code);
+  if (n.length !== 8) return null;
+  const h = await tfaBackupHash(uid, n);
+  const list = afList(f, "backup");
+  if (!list.some(x => tfaEq(x, h))) return null;
+  return { set: { backup: JSON.stringify(list.filter(x => !tfaEq(x, h))) }, del: [], backup: true, left: list.length - 1 };
+}
+async function handleTfaVerify(req, env, cors, body) {
+  if (!tfaAdminReady(env)) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
+  const who = await tfaCaller(env, body);
+  if (!who) return json({ ok: false, error: "unauthorized" }, 401, cors);
+  if (!(await tfaLimit(env, req, who.uid, "code"))) return json({ ok: false, error: "rate_limited" }, 429, cors);
+  const { f, updateTime } = await afGet(env, who.uid);
+  if (!f.totpSecret) return json({ ok: false, error: "not_on" }, 409, cors);
+  const use = await tfaCheckSecond(who.uid, f, body);
+  if (!use) return json({ ok: false, error: "wrong_code" }, 400, cors);
+  const customToken = await tfaCustomToken(env, who.uid);
+  if (!(await afWrite(env, who.uid, { ...use.set, updatedAt: Date.now() }, use.del, updateTime))) return json({ ok: false, error: "try_again" }, 409, cors);
+  return json({ ok: true, customToken, usedBackupCode: use.backup, backupCodesLeft: use.backup ? use.left : afList(f, "backup").length }, 200, cors);
+}
+async function handleTfaDisable(req, env, cors, body) {
+  if (!tfaAdminReady(env)) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
+  const who = await tfaCaller(env, body);
+  if (!who) return json({ ok: false, error: "unauthorized" }, 401, cors);
+  if (!(await tfaLimit(env, req, who.uid, "code"))) return json({ ok: false, error: "rate_limited" }, 429, cors);
+  const { f, updateTime } = await afGet(env, who.uid);
+  if (!f.totpSecret) return json({ ok: false, error: "not_on" }, 409, cors);
+  const use = await tfaCheckSecond(who.uid, f, body);
+  if (!use) return json({ ok: false, error: "wrong_code" }, 400, cors);
+  const prev = { totpSecret: f.totpSecret, totpLastStep: Number(f.totpLastStep || 0), backup: f.backup || "[]", totpEnabledAt: Number(f.totpEnabledAt || 0) };
+  if (!(await afWrite(env, who.uid, { updatedAt: Date.now() }, ["totpSecret", "totpLastStep", "backup", "totpEnabledAt", "totpPending", "totpPendingExp"], updateTime))) return json({ ok: false, error: "try_again" }, 409, cors);
+  if (!(await tfaSetClaim(env, who.uid, false))) {
+    await afWrite(env, who.uid, { ...prev, updatedAt: Date.now() }, [], null, true).catch(() => {});
+    return json({ ok: false, error: "save_failed" }, 502, cors);
+  }
+  return json({ ok: true }, 200, cors);
+}
+
+// ---- WebAuthn ----
+function pkRp(env) {
+  return {
+    id: String(env.PASSKEY_RP_ID || "pixlynote.com"),
+    origins: String(env.PASSKEY_ORIGINS || "https://pixlynote.com,https://www.pixlynote.com").split(",").map(s => s.trim()).filter(Boolean),
+  };
+}
+// Minimal CBOR (RFC 8949) reader for attestation objects and COSE keys. Returns [value, nextOffset].
+function pkCbor(b, o) {
+  const ib = b[o++], mt = ib >> 5, ai = ib & 31;
+  let n;
+  if (ai < 24) n = ai;
+  else if (ai === 24) n = b[o++];
+  else if (ai === 25) { n = (b[o] << 8) | b[o + 1]; o += 2; }
+  else if (ai === 26) { n = ((b[o] << 24) >>> 0) + ((b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]); o += 4; }
+  else if (ai === 27) { n = 0; for (let i = 0; i < 8; i++) n = n * 256 + b[o + i]; o += 8; }
+  else throw new Error("cbor");
+  if (mt === 0) return [n, o];
+  if (mt === 1) return [-1 - n, o];
+  if (mt === 2) { if (o + n > b.length) throw new Error("cbor"); return [b.slice(o, o + n), o + n]; }
+  if (mt === 3) { if (o + n > b.length) throw new Error("cbor"); return [new TextDecoder().decode(b.slice(o, o + n)), o + n]; }
+  if (mt === 4) { const a = []; for (let i = 0; i < n; i++) { const [v, o2] = pkCbor(b, o); a.push(v); o = o2; } return [a, o]; }
+  if (mt === 5) { const m = {}; for (let i = 0; i < n; i++) { const [k, o2] = pkCbor(b, o); const [v, o3] = pkCbor(b, o2); m[String(k)] = v; o = o3; } return [m, o]; }
+  if (mt === 7) return [ai === 20 ? false : ai === 21 ? true : null, o];
+  throw new Error("cbor");
+}
+function pkAuthData(ad) {
+  if (!(ad instanceof Uint8Array) || ad.length < 37) throw new Error("authdata");
+  const out = { rpIdHash: ad.slice(0, 32), flags: ad[32], signCount: ((ad[33] << 24) >>> 0) + ((ad[34] << 16) | (ad[35] << 8) | ad[36]) };
+  if (ad[32] & 64) {
+    const len = (ad[53] << 8) | ad[54];
+    out.credId = ad.slice(55, 55 + len);
+    const [cose] = pkCbor(ad, 55 + len);
+    out.cose = cose;
+  }
+  return out;
+}
+function pkCoseToJwk(c) {
+  const enc = v => b64url(v);
+  if (c["1"] === 2 && c["3"] === -7 && c["-1"] === 1 && c["-2"] instanceof Uint8Array && c["-3"] instanceof Uint8Array) return { alg: -7, jwk: { kty: "EC", crv: "P-256", x: enc(c["-2"]), y: enc(c["-3"]) } };
+  if (c["1"] === 3 && c["3"] === -257 && c["-1"] instanceof Uint8Array && c["-2"] instanceof Uint8Array) return { alg: -257, jwk: { kty: "RSA", n: enc(c["-1"]), e: enc(c["-2"]), alg: "RS256" } };
+  return null;
+}
+async function pkImport(alg, jwk) {
+  return alg === -7
+    ? crypto.subtle.importKey("jwk", jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"])
+    : crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+}
+// ECDSA signatures from authenticators are DER; WebCrypto wants r||s (32 bytes each).
+function pkDerToRaw(der) {
+  if (der[0] !== 0x30) throw new Error("der");
+  let o = 2; if (der[1] & 0x80) o = 2 + (der[1] & 0x7f);
+  const part = () => { if (der[o] !== 0x02) throw new Error("der"); const len = der[o + 1]; let v = der.slice(o + 2, o + 2 + len); o += 2 + len; while (v.length > 32 && v[0] === 0) v = v.slice(1); const p = new Uint8Array(32); p.set(v, 32 - v.length); return p; };
+  const r = part(), s = part(); const out = new Uint8Array(64); out.set(r, 0); out.set(s, 32); return out;
+}
+async function pkClientData(env, b64, type, challenge) {
+  let cd; try { cd = JSON.parse(new TextDecoder().decode(tfaB64uDecode(b64))); } catch (e) { return "bad_client_data"; }
+  if (!cd || cd.type !== type) return "bad_type";
+  if (typeof cd.challenge !== "string" || !challenge || !tfaEq(cd.challenge, challenge)) return "bad_challenge";
+  if (!pkRp(env).origins.includes(cd.origin) || cd.crossOrigin === true) return "bad_origin";
+  return "";
+}
+async function pkRpHashOk(env, h) { return tfaBytesEq(h, new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(pkRp(env).id)))); }
+
+async function handlePasskeyRegisterOptions(req, env, cors, body) {
+  if (!tfaAdminReady(env)) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
+  const who = await tfaCaller(env, body);
+  if (!who) return json({ ok: false, error: "unauthorized" }, 401, cors);
+  if (!(await tfaLimit(env, req, who.uid, "pkreg"))) return json({ ok: false, error: "rate_limited" }, 429, cors);
+  const username = await tfaUsernameOf(env, who.uid);
+  if (!username) return json({ ok: false, error: "no_account" }, 404, cors);
+  const { f, updateTime } = await afGet(env, who.uid);
+  if (tfaNeedsMfa(who, f)) return json({ ok: false, error: "verify_first" }, 403, cors);
+  const list = afList(f, "passkeys");
+  if (list.length >= PK_MAX) return json({ ok: false, error: "too_many_passkeys" }, 409, cors);
+  const challenge = b64url(tfaRandom(32));
+  if (!(await afWrite(env, who.uid, { regChallenge: challenge, regChallengeExp: Date.now() + PK_CHALLENGE_TTL, username, updatedAt: Date.now() }, [], updateTime))) return json({ ok: false, error: "try_again" }, 409, cors);
+  const rp = pkRp(env);
+  return json({ ok: true, options: {
+    challenge, rp: { id: rp.id, name: "Pixlynote" },
+    user: { id: b64url(new TextEncoder().encode(who.uid)), name: username, displayName: "@" + username },
+    pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+    timeout: 60000, attestation: "none",
+    authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
+    excludeCredentials: list.map(k => ({ type: "public-key", id: k.id })),
+  } }, 200, cors);
+}
+async function handlePasskeyRegisterVerify(req, env, cors, body) {
+  if (!tfaAdminReady(env)) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
+  const who = await tfaCaller(env, body);
+  if (!who) return json({ ok: false, error: "unauthorized" }, 401, cors);
+  if (!(await tfaLimit(env, req, who.uid, "pkreg"))) return json({ ok: false, error: "rate_limited" }, 429, cors);
+  const { f, updateTime } = await afGet(env, who.uid);
+  if (tfaNeedsMfa(who, f)) return json({ ok: false, error: "verify_first" }, 403, cors);
+  const cred = body.credential && typeof body.credential === "object" ? body.credential : {};
+  if (!f.regChallenge || Number(f.regChallengeExp || 0) < Date.now()) return json({ ok: false, error: "challenge_expired" }, 410, cors);
+  const cdErr = await pkClientData(env, cred.clientDataJSON, "webauthn.create", f.regChallenge);
+  if (cdErr) return json({ ok: false, error: cdErr }, 400, cors);
+  let ad, key;
+  try {
+    const [att] = pkCbor(tfaB64uDecode(cred.attestationObject), 0);
+    ad = pkAuthData(att && att.authData);
+    key = ad.cose ? pkCoseToJwk(ad.cose) : null;
+    if (key) await pkImport(key.alg, key.jwk);
+  } catch (e) { return json({ ok: false, error: "bad_attestation" }, 400, cors); }
+  if (!(await pkRpHashOk(env, ad.rpIdHash))) return json({ ok: false, error: "bad_rp" }, 400, cors);
+  if (!(ad.flags & 1) || !(ad.flags & 4)) return json({ ok: false, error: "user_not_verified" }, 400, cors);
+  if (!ad.credId || !key) return json({ ok: false, error: "unsupported_key" }, 400, cors);
+  const id = b64url(ad.credId);
+  if (typeof cred.id !== "string" || cred.id !== id) return json({ ok: false, error: "bad_credential_id" }, 400, cors);
+  const list = afList(f, "passkeys");
+  if (list.some(k => k.id === id)) return json({ ok: false, error: "already_registered" }, 409, cors);
+  if (list.length >= PK_MAX) return json({ ok: false, error: "too_many_passkeys" }, 409, cors);
+  const name = String(body.name || "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 40) || "Passkey";
+  const transports = Array.isArray(cred.transports) ? cred.transports.filter(t => typeof t === "string" && /^[a-z-]{2,20}$/.test(t)).slice(0, 6) : [];
+  list.push({ id, alg: key.alg, jwk: key.jwk, signCount: ad.signCount, name, transports, createdAt: Date.now(), lastUsedAt: 0 });
+  if (!(await afWrite(env, who.uid, { passkeys: JSON.stringify(list), updatedAt: Date.now() }, ["regChallenge", "regChallengeExp"], updateTime))) return json({ ok: false, error: "try_again" }, 409, cors);
+  return json({ ok: true, passkeys: pkPublic(list) }, 200, cors);
+}
+async function handlePasskeyRemove(req, env, cors, body) {
+  if (!tfaAdminReady(env)) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
+  const who = await tfaCaller(env, body);
+  if (!who) return json({ ok: false, error: "unauthorized" }, 401, cors);
+  const { f, updateTime } = await afGet(env, who.uid);
+  if (tfaNeedsMfa(who, f)) return json({ ok: false, error: "verify_first" }, 403, cors);
+  const list = afList(f, "passkeys");
+  const keep = body.all === true ? [] : list.filter(k => k.id !== body.id);
+  if (keep.length === list.length && list.length) return json({ ok: false, error: "not_found" }, 404, cors);
+  if (!(await afWrite(env, who.uid, { passkeys: JSON.stringify(keep), updatedAt: Date.now() }, [], updateTime))) return json({ ok: false, error: "try_again" }, 409, cors);
+  return json({ ok: true, passkeys: pkPublic(keep) }, 200, cors);
+}
+async function pkAccount(env, username) {
+  const u = String(username || "").trim().toLowerCase().replace(/^@/, "");
+  if (!USER_RE.test(u)) return null;
+  const doc = await fsGetDocAdmin(env, "users/" + encodeURIComponent(u));
+  const uid = doc ? String(fsVal(doc.uid) || "") : "";
+  return uid ? { username: u, uid } : null;
+}
+async function handlePasskeyLoginOptions(req, env, cors, body) {
+  if (!tfaAdminReady(env)) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
+  if (!(await tfaLimit(env, req, "", "pklogin"))) return json({ ok: false, error: "rate_limited" }, 429, cors);
+  const acct = await pkAccount(env, body.username);
+  if (!acct) return json({ ok: false, error: "no_passkeys" }, 404, cors);
+  const { f, updateTime } = await afGet(env, acct.uid);
+  const list = afList(f, "passkeys");
+  if (!list.length) return json({ ok: false, error: "no_passkeys" }, 404, cors);
+  const challenge = b64url(tfaRandom(32));
+  if (!(await afWrite(env, acct.uid, { loginChallenge: challenge, loginChallengeExp: Date.now() + PK_CHALLENGE_TTL, updatedAt: Date.now() }, [], updateTime))) return json({ ok: false, error: "try_again" }, 409, cors);
+  return json({ ok: true, options: { challenge, rpId: pkRp(env).id, timeout: 60000, userVerification: "required", allowCredentials: list.map(k => ({ type: "public-key", id: k.id, transports: k.transports || [] })) } }, 200, cors);
+}
+async function handlePasskeyLoginVerify(req, env, cors, body) {
+  if (!tfaAdminReady(env)) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
+  const acct = await pkAccount(env, body.username);
+  if (!acct) return json({ ok: false, error: "passkey_failed" }, 400, cors);
+  if (!(await tfaLimit(env, req, acct.uid, "pklogin"))) return json({ ok: false, error: "rate_limited" }, 429, cors);
+  const { f, updateTime } = await afGet(env, acct.uid);
+  const cred = body.credential && typeof body.credential === "object" ? body.credential : {};
+  if (!f.loginChallenge || Number(f.loginChallengeExp || 0) < Date.now()) return json({ ok: false, error: "challenge_expired" }, 410, cors);
+  const list = afList(f, "passkeys");
+  const pk = list.find(k => k.id === cred.id);
+  if (!pk) return json({ ok: false, error: "passkey_failed" }, 400, cors);
+  const cdErr = await pkClientData(env, cred.clientDataJSON, "webauthn.get", f.loginChallenge);
+  if (cdErr) return json({ ok: false, error: "passkey_failed", reason: cdErr }, 400, cors);
+  let ad, good = false;
+  try {
+    const adBytes = tfaB64uDecode(cred.authenticatorData);
+    ad = pkAuthData(adBytes);
+    const cdHash = new Uint8Array(await crypto.subtle.digest("SHA-256", tfaB64uDecode(cred.clientDataJSON)));
+    const signed = new Uint8Array(adBytes.length + 32); signed.set(adBytes, 0); signed.set(cdHash, adBytes.length);
+    const key = await pkImport(pk.alg, pk.jwk);
+    const sig = tfaB64uDecode(cred.signature);
+    good = pk.alg === -7
+      ? await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, pkDerToRaw(sig), signed)
+      : await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, sig, signed);
+  } catch (e) { good = false; }
+  if (!good) return json({ ok: false, error: "passkey_failed", reason: "bad_signature" }, 400, cors);
+  if (!(await pkRpHashOk(env, ad.rpIdHash))) return json({ ok: false, error: "passkey_failed", reason: "bad_rp" }, 400, cors);
+  if (!(ad.flags & 1) || !(ad.flags & 4)) return json({ ok: false, error: "passkey_failed", reason: "user_not_verified" }, 400, cors);
+  if (cred.userHandle && cred.userHandle !== b64url(new TextEncoder().encode(acct.uid))) return json({ ok: false, error: "passkey_failed", reason: "bad_user" }, 400, cors);
+  if ((ad.signCount || pk.signCount) && ad.signCount <= Number(pk.signCount || 0)) return json({ ok: false, error: "passkey_failed", reason: "sign_count" }, 400, cors);
+  const customToken = await tfaCustomToken(env, acct.uid);
+  pk.signCount = ad.signCount; pk.lastUsedAt = Date.now();
+  if (!(await afWrite(env, acct.uid, { passkeys: JSON.stringify(list), updatedAt: Date.now() }, ["loginChallenge", "loginChallengeExp"], updateTime))) return json({ ok: false, error: "try_again" }, 409, cors);
+  return json({ ok: true, customToken, uid: acct.uid }, 200, cors);
+}

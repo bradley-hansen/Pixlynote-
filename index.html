@@ -912,9 +912,30 @@
             </button>
           </form>
 
+          <button type="button" id="btn-login-passkey" class="w-full py-2.5 px-4 text-xs font-bold rounded-xl border border-neutral-200 bg-white text-neutral-800 hover:bg-neutral-50 transition flex items-center justify-center gap-1.5 cursor-pointer">
+            <svg class="w-4 h-4 text-violet-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/></svg>
+            <span>Log in with a passkey</span>
+          </button>
+
           <div class="pt-2 text-center space-y-2">
             <div>
               <button type="button" id="btn-forgot-password" class="text-xs text-neutral-500 hover:text-neutral-800 transition">Forgot password?</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Two-factor login: second step after a correct password (to-do #3) -->
+        <div id="login-2fa-modal" class="hidden fixed inset-0 z-[10050] items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-labelledby="login-2fa-title">
+          <div class="w-full max-w-sm bg-white rounded-2xl shadow-xl p-5 space-y-3 text-left">
+            <div>
+              <div id="login-2fa-title" class="text-sm font-bold text-neutral-900">Two-factor authentication</div>
+              <div class="text-[11px] text-neutral-500 leading-snug">Enter the 6-digit code from your authenticator app for <span id="login-2fa-username" class="font-semibold text-neutral-700"></span>. Lost your phone? Use a backup code.</div>
+            </div>
+            <input type="text" id="login-2fa-code" inputmode="text" autocomplete="one-time-code" maxlength="12" placeholder="123456" class="w-full px-3 py-2.5 text-base tracking-widest text-center bg-neutral-50 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-400">
+            <p id="login-2fa-msg" role="status" aria-live="polite" class="hidden text-[11px] font-medium rounded-lg px-3 py-2 border"></p>
+            <div class="flex gap-2">
+              <button type="button" id="btn-login-2fa-cancel" class="flex-1 py-2.5 text-xs font-semibold rounded-xl text-neutral-700 bg-neutral-100 hover:bg-neutral-200 cursor-pointer">Cancel</button>
+              <button type="button" id="btn-login-2fa-submit" class="flex-1 py-2.5 text-xs font-bold rounded-xl text-white bg-violet-600 hover:bg-violet-700 disabled:opacity-60 cursor-pointer">Verify</button>
             </div>
           </div>
         </div>
@@ -4185,11 +4206,11 @@
                 </div>
                 <div class="text-left min-w-0">
                   <div class="text-xs font-bold text-neutral-900">Two-factor authentication</div>
-                  <div class="text-[10px] text-neutral-500 truncate">Protect your account with an extra verification step</div>
+                  <div class="text-[10px] text-neutral-500 truncate">Authenticator app codes and passkeys</div>
                 </div>
               </div>
               <div class="flex items-center space-x-2 flex-shrink-0 ml-2">
-                <span id="ac-2fa-summary-badge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">Coming soon</span>
+                <span id="ac-2fa-summary-badge" class="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-neutral-100 text-neutral-600 border-neutral-200">Off</span>
                 <svg class="w-4 h-4 text-neutral-400 group-hover:text-violet-600 transition" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
               </div>
             </button>
@@ -4232,15 +4253,84 @@
         </div>
       </div>
 
-      <!-- VIEW 6: TWO-FACTOR AUTHENTICATION (disabled until real per-user TOTP ships with the new sign-in) -->
+      <!-- VIEW 6: TWO-FACTOR AUTHENTICATION AND PASSKEYS (to-do #3: checked by the Worker, secrets never in the browser) -->
       <div id="ac-view-2fa" class="hidden flex-1 overflow-y-auto p-3.5 space-y-3">
-        <div class="p-4 rounded-2xl border border-neutral-200 bg-white space-y-2">
-          <div class="flex items-center justify-between">
-            <span class="text-xs font-bold text-neutral-900">Two-factor authentication</span>
-            <span id="ac-2fa-status-pill" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">Coming soon</span>
+        <p id="ac-2fa-unavailable" class="hidden text-[11px] font-medium rounded-xl px-3 py-2 bg-amber-50 text-amber-800 border border-amber-100"></p>
+
+        <div id="ac-2fa-card" class="p-4 rounded-2xl border border-neutral-200 bg-white space-y-3">
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <div class="text-xs font-bold text-neutral-900">Two-factor authentication</div>
+              <div class="text-[10px] text-neutral-500 leading-snug">After your password, enter a 6-digit code from an authenticator app every time you log in.</div>
+            </div>
+            <span id="ac-2fa-status-pill" class="flex-shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full border bg-neutral-100 text-neutral-600 border-neutral-200">…</span>
           </div>
-          <p class="text-[11px] text-neutral-600 leading-relaxed">Two-factor authentication isn't available yet. We're building real authenticator-app codes that are checked every time you sign in. It will show up here when it's ready.</p>
-          <p class="text-[10px] text-neutral-400">Nothing to set up for now. Your account works as usual.</p>
+          <button type="button" id="btn-ac-2fa-turn-on" class="hidden w-full py-2 text-xs font-semibold rounded-xl transition cursor-pointer text-white bg-violet-600 hover:bg-violet-700">Turn on</button>
+
+          <div id="ac-2fa-setup" class="hidden space-y-2.5">
+            <p class="text-[11px] text-neutral-700 leading-relaxed"><span class="font-bold">1.</span> Scan this code with an authenticator app (for example Google Authenticator, Microsoft Authenticator, 1Password or Authy).</p>
+            <canvas id="ac-2fa-qr" class="block mx-auto rounded-lg border border-neutral-100" width="180" height="180" aria-label="QR code for your authenticator app"></canvas>
+            <div class="text-[10px] text-neutral-500 text-center">Can't scan? Enter this key in the app:</div>
+            <div class="flex items-center gap-2 p-2 rounded-xl bg-neutral-50 border border-neutral-100">
+              <code id="ac-2fa-secret" class="flex-1 min-w-0 text-[11px] font-mono text-neutral-800 break-all"></code>
+              <button type="button" id="btn-ac-2fa-copy-key" class="flex-shrink-0 text-[11px] font-semibold text-violet-600 hover:text-violet-700 px-2 py-1 cursor-pointer">Copy</button>
+            </div>
+            <a id="ac-2fa-otpauth-link" href="#" class="block text-center text-[11px] font-semibold text-violet-600 hover:underline">On this phone? Open in your authenticator app</a>
+            <label for="ac-2fa-code-input" class="block text-[11px] text-neutral-700"><span class="font-bold">2.</span> Enter the 6-digit code the app shows</label>
+            <input type="text" id="ac-2fa-code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123456" class="w-full px-3 py-2 text-sm tracking-widest text-center bg-neutral-50 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-400">
+            <div class="flex gap-2">
+              <button type="button" id="btn-ac-2fa-cancel-setup" class="flex-1 w-full py-2 text-xs font-semibold rounded-xl transition cursor-pointer text-neutral-700 bg-neutral-100 hover:bg-neutral-200">Cancel</button>
+              <button type="button" id="btn-ac-2fa-verify-btn" class="flex-1 w-full py-2 text-xs font-semibold rounded-xl transition cursor-pointer text-white bg-violet-600 hover:bg-violet-700">Verify and turn on</button>
+            </div>
+          </div>
+
+          <div id="ac-2fa-backup" class="hidden space-y-2">
+            <p class="text-[11px] text-neutral-700 leading-relaxed"><span class="font-bold">Save your backup codes.</span> If you lose your phone, each code logs you in once. They won't be shown again.</p>
+            <div id="ac-2fa-backup-list" class="grid grid-cols-2 gap-1.5 text-[12px] font-mono text-neutral-800"></div>
+            <div class="flex gap-2">
+              <button type="button" id="btn-ac-2fa-copy-backup" class="flex-1 w-full py-2 text-xs font-semibold rounded-xl transition cursor-pointer text-neutral-700 bg-neutral-100 hover:bg-neutral-200">Copy codes</button>
+              <button type="button" id="btn-ac-2fa-backup-done" class="flex-1 w-full py-2 text-xs font-semibold rounded-xl transition cursor-pointer text-white bg-violet-600 hover:bg-violet-700">I saved them</button>
+            </div>
+          </div>
+
+          <div id="ac-2fa-on" class="hidden space-y-2">
+            <p id="ac-2fa-backup-left" class="text-[11px] text-neutral-500"></p>
+            <button type="button" id="btn-ac-2fa-turn-off" class="w-full py-2 text-xs font-semibold rounded-xl transition cursor-pointer text-rose-600 bg-rose-50 hover:bg-rose-100">Turn off</button>
+            <div id="ac-2fa-off-confirm" class="hidden space-y-2 p-3 rounded-xl border border-rose-100 bg-rose-50/40">
+              <label for="ac-2fa-off-code" class="block text-[11px] text-neutral-700">To turn it off, enter a code from your authenticator app or one of your backup codes.</label>
+              <input type="text" id="ac-2fa-off-code" autocomplete="one-time-code" maxlength="12" placeholder="123456 or abcd-efgh" class="w-full px-3 py-2 text-sm text-center bg-white border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-300">
+              <div class="flex gap-2">
+                <button type="button" id="btn-ac-2fa-off-cancel" class="flex-1 w-full py-2 text-xs font-semibold rounded-xl transition cursor-pointer text-neutral-700 bg-white border border-neutral-200 hover:bg-neutral-50">Cancel</button>
+                <button type="button" id="btn-ac-2fa-off-confirm" class="flex-1 w-full py-2 text-xs font-semibold rounded-xl transition cursor-pointer text-white bg-rose-600 hover:bg-rose-700">Turn off</button>
+              </div>
+            </div>
+          </div>
+          <p id="ac-2fa-msg" role="status" aria-live="polite" class="hidden text-[11px] font-medium rounded-lg px-3 py-2 border"></p>
+        </div>
+
+        <div id="ac-pk-card" class="p-4 rounded-2xl border border-neutral-200 bg-white space-y-3">
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <div class="text-xs font-bold text-neutral-900">Passkeys</div>
+              <div class="text-[10px] text-neutral-500 leading-snug">Log in with your fingerprint, face or device PIN instead of typing your password.</div>
+            </div>
+            <span id="ac-pk-status-pill" class="flex-shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full border bg-neutral-100 text-neutral-600 border-neutral-200">…</span>
+          </div>
+          <div id="ac-pk-list" class="space-y-1.5"></div>
+          <p id="ac-pk-empty" class="hidden text-[11px] text-neutral-500">No passkeys yet.</p>
+          <p id="ac-pk-unsupported" class="hidden text-[11px] text-neutral-500">This browser or device can't create passkeys.</p>
+          <div class="flex gap-2">
+            <button type="button" id="btn-ac-pk-add" class="hidden flex-1 w-full py-2 text-xs font-semibold rounded-xl transition cursor-pointer text-white bg-violet-600 hover:bg-violet-700 disabled:opacity-50 disabled:cursor-not-allowed">Add a passkey</button>
+            <button type="button" id="btn-ac-pk-turn-off" class="hidden flex-1 w-full py-2 text-xs font-semibold rounded-xl transition cursor-pointer text-rose-600 bg-rose-50 hover:bg-rose-100">Turn off passkeys</button>
+          </div>
+          <div id="ac-pk-off-confirm" class="hidden space-y-2 p-3 rounded-xl border border-rose-100 bg-rose-50/40">
+            <p class="text-[11px] text-neutral-700">Remove every passkey from this account? You can still log in with your password.</p>
+            <div class="flex gap-2">
+              <button type="button" id="btn-ac-pk-off-cancel" class="flex-1 w-full py-2 text-xs font-semibold rounded-xl transition cursor-pointer text-neutral-700 bg-white border border-neutral-200 hover:bg-neutral-50">Cancel</button>
+              <button type="button" id="btn-ac-pk-off-confirm" class="flex-1 w-full py-2 text-xs font-semibold rounded-xl transition cursor-pointer text-white bg-rose-600 hover:bg-rose-700">Remove all</button>
+            </div>
+          </div>
+          <p id="ac-pk-msg" role="status" aria-live="polite" class="hidden text-[11px] font-medium rounded-lg px-3 py-2 border"></p>
         </div>
       </div>
 
@@ -5593,6 +5683,14 @@
             try { await fb.signOut(fb.auth); } catch (e) {}
             return { ok: false, code: 'mismatch' };
           }
+          // Two-factor sign-in: a 2FA account must also give a code (or backup code) before the login finishes.
+          if (window.pixlyTwoFactor && typeof window.pixlyTwoFactor.afterPassword === 'function') {
+            var second = await window.pixlyTwoFactor.afterPassword(normU(username), cred.user);
+            if (!second || !second.ok) {
+              try { await fb.signOut(fb.auth); } catch (e) {}
+              return { ok: false, code: (second && second.code) || '2fa-cancelled' };
+            }
+          }
           window._pixlyAuthUsername = normU(username);
           rememberAuthDoc(username, d);
           linkUidIndex(username);
@@ -5608,6 +5706,8 @@
       function authLoginErrorMessage(code, username) {
         if (code === 'network' || code === 'unavailable') return 'Could not reach Pixlynote to check your password. Please try again.';
         if (code === 'too-many') return 'Too many attempts. Please wait a minute and try again.';
+        if (code === '2fa-cancelled') return 'Login canceled. @' + username + ' has two-factor authentication on: enter the code from your authenticator app (or a backup code) to log in.';
+        if (code === '2fa-unavailable') return "Two-factor login isn't available right now. Please try again.";
         return 'Incorrect username or password for @' + username;
       }
       // Account Center password change for a migrated account. { handled:false } for legacy accounts.
@@ -5686,6 +5786,16 @@
         rememberAuthDoc(u, d);
         var user = currentAuthUser();
         if (user && !user.isAnonymous && (user.uid === d.uid || (Array.isArray(d.delegateUids) && d.delegateUids.indexOf(user.uid) !== -1))) {
+          var tfaClaims = null;
+          try { if (typeof user.getIdTokenResult === 'function') tfaClaims = (await user.getIdTokenResult()).claims || null; } catch (e) { tfaClaims = null; }
+          if (tfaClaims && tfaClaims.pxtfa === true && tfaClaims.pxmfa !== true) {
+            var lo2 = (typeof window.performLogout === 'function') ? window.performLogout : (typeof performLogout === 'function' ? performLogout : null);
+            try { if (window.firebase.signOut) await window.firebase.signOut(window.firebase.auth); } catch (e) {}
+            if (lo2) lo2();
+            var t2 = (typeof window.showToast === 'function') ? window.showToast : null;
+            if (t2) t2('For your security, please log in again with your two-factor code.');
+            return 'logged-out';
+          }
           if (user.uid === d.uid) {
             window._pixlyAuthUsername = u; linkUidIndex(u);
             if (window.pixlyOwnerSessions && typeof window.pixlyOwnerSessions.remember === 'function') window.pixlyOwnerSessions.remember(u).catch(function () {});
@@ -5750,7 +5860,8 @@
           updatePassword,
           reauthenticateWithCredential,
           EmailAuthProvider,
-          updateCurrentUser
+          updateCurrentUser,
+          signInWithCustomToken
         } = await import("https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js");
         
         const { 
@@ -5799,6 +5910,8 @@
           RecaptchaVerifier,
           signInWithPhoneNumber,
           updatePassword, reauthenticateWithCredential, EmailAuthProvider,
+          // Two-factor sign-in and passkeys: the Worker hands back a verified-session token after a code or passkey.
+          signInWithCustomToken,
           // Owner switch-back keeps each owned account's sign-in in its own named Auth instance.
           updateCurrentUser, initializeApp, getApp, getAuth, firebaseConfig,
           collection, doc, setDoc, getDoc, getDocs,
@@ -25451,9 +25564,9 @@ function syncLikedStateToPosts() {
       } else if (viewName === 'twoFactorAuth') {
         if (backBtn) { backBtn.classList.remove('hidden'); backBtn.dataset.target = 'securityAccess'; }
         if (iconEl) iconEl.classList.add('hidden');
-        if (titleEl) titleEl.textContent = 'Two-factor authentication';
+        if (titleEl) titleEl.textContent = 'Two-factor and passkeys';
         if (subEl) subEl.textContent = '@' + curU;
-        render2FAView();
+        if (window.pixlyTwoFactor) window.pixlyTwoFactor.open(); else render2FAView();
       } else if (viewName === 'sessions') {
         if (backBtn) { backBtn.classList.remove('hidden'); backBtn.dataset.target = 'securityAccess'; }
         if (iconEl) iconEl.classList.add('hidden');
@@ -26532,25 +26645,491 @@ function syncLikedStateToPosts() {
       return codes;
     }
 
-    // 2FA is disabled ("Coming soon") until real per-user TOTP is verified server-side with the new sign-in.
-    // Always off: no shared setup key, no backup codes, nothing written to Firestore or localStorage.
-    // Any stored twoFactorAuth.enabled from the old fake flow is ignored.
-    const TWO_FACTOR_COMING_SOON = true;
+    // Two-factor sign-in (authenticator app + backup codes) and passkeys (to-do #3).
+    // The Worker holds the secrets (authFactors/{uid}, no client can read it) and checks every code and passkey.
+    // A toggle shows On or Off only after the Worker confirmed the change; a failed save leaves it as it was.
+    const TWO_FACTOR_COMING_SOON = false;
     window.TWO_FACTOR_COMING_SOON = TWO_FACTOR_COMING_SOON;
     function get2FASettings() {
-      return { enabled: false, method: null, verified: false, comingSoon: true };
+      const s = window.pixlyTwoFactor ? window.pixlyTwoFactor.state : null;
+      return { enabled: !!(s && s.totp), method: s && s.totp ? 'app' : null, verified: !!(s && s.totp), passkeys: s ? s.passkeys.length : 0, available: s ? s.available : null };
     }
-
-    function save2FASettings(cfg) {
+    function save2FASettings() {
       try { renderSecurityAccessSummary(); } catch(e) {}
     }
+    // QR code for the authenticator app setup (drawn here, so the secret never goes to a third-party QR service).
+    // Byte mode, error correction level M, versions 1-20.
+    function pixlyQrMatrix(text) {
+      const ECC = [-1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26];
+      const BLK = [-1, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16];
+      const data = Array.from(new TextEncoder().encode(String(text)));
+      const rawModules = (v) => { let r = (16 * v + 128) * v + 64; if (v >= 2) { const n = Math.floor(v / 7) + 2; r -= (25 * n - 10) * n - 55; if (v >= 7) r -= 36; } return r; };
+      const dataCap = (v) => Math.floor(rawModules(v) / 8) - ECC[v] * BLK[v];
+      let ver = 1;
+      for (; ver <= 20; ver++) if (4 + (ver < 10 ? 8 : 16) + data.length * 8 <= dataCap(ver) * 8) break;
+      if (ver > 20) throw new Error('qr: text too long');
+      const bits = [];
+      const put = (val, len) => { for (let i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1); };
+      put(4, 4); put(data.length, ver < 10 ? 8 : 16); data.forEach((b) => put(b, 8));
+      const capBits = dataCap(ver) * 8;
+      put(0, Math.min(4, capBits - bits.length));
+      put(0, (8 - bits.length % 8) % 8);
+      for (let pad = 0xEC; bits.length < capBits; pad ^= 0xEC ^ 0x11) put(pad, 8);
+      const cw = []; for (let i = 0; i < bits.length; i += 8) { let b = 0; for (let j = 0; j < 8; j++) b = (b << 1) | bits[i + j]; cw.push(b); }
+      const mul = (x, y) => { let z = 0; for (let i = 7; i >= 0; i--) { z = (z << 1) ^ ((z >>> 7) * 0x11D); z ^= ((y >>> i) & 1) * x; } return z & 255; };
+      const deg = ECC[ver];
+      const div = new Array(deg).fill(0); div[deg - 1] = 1;
+      let root = 1;
+      for (let i = 0; i < deg; i++) { for (let j = 0; j < deg; j++) { div[j] = mul(div[j], root); if (j + 1 < deg) div[j] ^= div[j + 1]; } root = mul(root, 2); }
+      const rem = (blk) => { const r = new Array(deg).fill(0); for (const b of blk) { const f = b ^ r.shift(); r.push(0); for (let i = 0; i < deg; i++) r[i] ^= mul(div[i], f); } return r; };
+      const nb = BLK[ver], raw = Math.floor(rawModules(ver) / 8), shortN = nb - raw % nb, shortLen = Math.floor(raw / nb);
+      const blocks = [];
+      for (let i = 0, k = 0; i < nb; i++) {
+        const d = cw.slice(k, k + shortLen - deg + (i < shortN ? 0 : 1)); k += d.length;
+        const e = rem(d); if (i < shortN) d.push(0); blocks.push(d.concat(e));
+      }
+      const all = [];
+      for (let i = 0; i < blocks[0].length; i++) blocks.forEach((b, j) => { if (i !== shortLen - deg || j >= shortN) all.push(b[i]); });
+      const n = ver * 4 + 17;
+      const m = Array.from({ length: n }, () => new Array(n).fill(false));
+      const fn = Array.from({ length: n }, () => new Array(n).fill(false));
+      const set = (x, y, dark) => { m[y][x] = dark; fn[y][x] = true; };
+      for (let i = 0; i < n; i++) { set(6, i, i % 2 === 0); set(i, 6, i % 2 === 0); }
+      const finder = (cx, cy) => { for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) { const d = Math.max(Math.abs(dx), Math.abs(dy)), x = cx + dx, y = cy + dy; if (x >= 0 && x < n && y >= 0 && y < n) set(x, y, d !== 2 && d !== 4); } };
+      finder(3, 3); finder(n - 4, 3); finder(3, n - 4);
+      const align = [];
+      if (ver > 1) { const na = Math.floor(ver / 7) + 2, step = Math.ceil((ver * 4 + 4) / (na * 2 - 2)) * 2; align.push(6); for (let p = ver * 4 + 10; align.length < na; p -= step) align.splice(1, 0, p); }
+      align.forEach((ay, i) => align.forEach((ax, j) => { if ((i === 0 && j === 0) || (i === 0 && j === align.length - 1) || (i === align.length - 1 && j === 0)) return; for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) set(ax + dx, ay + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1); }));
+      const drawFormat = (mask) => {
+        const d = mask; let r = d; for (let i = 0; i < 10; i++) r = (r << 1) ^ ((r >>> 9) * 0x537);
+        const b = ((d << 10) | r) ^ 0x5412; const bit = (i) => ((b >>> i) & 1) === 1;
+        for (let i = 0; i <= 5; i++) set(8, i, bit(i));
+        set(8, 7, bit(6)); set(8, 8, bit(7)); set(7, 8, bit(8));
+        for (let i = 9; i < 15; i++) set(14 - i, 8, bit(i));
+        for (let i = 0; i < 8; i++) set(n - 1 - i, 8, bit(i));
+        for (let i = 8; i < 15; i++) set(8, n - 15 + i, bit(i));
+        set(8, n - 8, true);
+      };
+      drawFormat(0);
+      if (ver >= 7) {
+        let r = ver; for (let i = 0; i < 12; i++) r = (r << 1) ^ ((r >>> 11) * 0x1F25);
+        const b = (ver << 12) | r;
+        for (let i = 0; i < 18; i++) { const dark = ((b >>> i) & 1) === 1, a = n - 11 + i % 3, c = Math.floor(i / 3); set(a, c, dark); set(c, a, dark); }
+      }
+      let bi = 0;
+      for (let right = n - 1; right >= 1; right -= 2) {
+        if (right === 6) right = 5;
+        for (let vert = 0; vert < n; vert++) for (let j = 0; j < 2; j++) {
+          const x = right - j, up = ((right + 1) & 2) === 0, y = up ? n - 1 - vert : vert;
+          if (!fn[y][x] && bi < all.length * 8) { m[y][x] = ((all[bi >>> 3] >>> (7 - (bi & 7))) & 1) === 1; bi++; }
+        }
+      }
+      const maskFn = [(x, y) => (x + y) % 2 === 0, (x, y) => y % 2 === 0, (x) => x % 3 === 0, (x, y) => (x + y) % 3 === 0,
+        (x, y) => (Math.floor(x / 3) + Math.floor(y / 2)) % 2 === 0, (x, y) => x * y % 2 + x * y % 3 === 0,
+        (x, y) => (x * y % 2 + x * y % 3) % 2 === 0, (x, y) => ((x + y) % 2 + x * y % 3) % 2 === 0];
+      const applyMask = (k) => { for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (!fn[y][x] && maskFn[k](x, y)) m[y][x] = !m[y][x]; };
+      const penalty = () => {
+        let p = 0, dark = 0;
+        for (let a = 0; a < n; a++) for (const row of [true, false]) {
+          let run = 1;
+          for (let b = 1; b < n; b++) { const cur = row ? m[a][b] : m[b][a], prev = row ? m[a][b - 1] : m[b - 1][a]; if (cur === prev) { run++; if (run === 5) p += 3; else if (run > 5) p++; } else run = 1; }
+        }
+        for (let y = 0; y < n - 1; y++) for (let x = 0; x < n - 1; x++) { const c = m[y][x]; if (c === m[y][x + 1] && c === m[y + 1][x] && c === m[y + 1][x + 1]) p += 3; }
+        for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (m[y][x]) dark++;
+        return p + Math.floor(Math.abs(dark * 20 - n * n * 10) / (n * n)) * 10;
+      };
+      let best = 0, bestP = Infinity;
+      for (let k = 0; k < 8; k++) { applyMask(k); drawFormat(k); const p = penalty(); if (p < bestP) { bestP = p; best = k; } applyMask(k); }
+      applyMask(best); drawFormat(best);
+      return m;
+    }
+    window.pixlyQrMatrix = pixlyQrMatrix;
+
+    window.pixlyTwoFactor = (function () {
+      const S = { loaded: false, available: null, reason: '', totp: false, backupCodesLeft: 0, passkeys: [], busy: false, setup: null };
+      const ERR = {
+        wrong_code: "That code didn't work. Check that your phone's time is correct and try again.",
+        setup_expired: 'Setup timed out. Tap Turn on to start again.',
+        rate_limited: 'Too many tries. Please wait 15 minutes and try again.',
+        save_failed: "Couldn't save the change, so nothing was changed. Please try again.",
+        try_again: "Couldn't save the change, so nothing was changed. Please try again.",
+        network: "Couldn't reach Pixlynote, so nothing was changed. Please try again.",
+        unauthorized: 'For your security, log in again to change this.',
+        verify_first: 'For your security, log in again with your two-factor code to change this.',
+        already_on: 'Two-factor authentication is already on.',
+        not_on: 'Two-factor authentication is already off.',
+        unavailable: "This isn't available right now. Your account works as usual.",
+        too_many_passkeys: 'You can save up to 10 passkeys.',
+        already_registered: 'This passkey is already saved for this account.',
+        cancelled: 'Canceled. Nothing was changed.',
+        unsupported: "This browser or device can't use passkeys.",
+        passkey_bad: "This passkey couldn't be saved, so nothing was changed. Please try again.",
+        not_found: 'That passkey was already removed.'
+      };
+      const msgOf = (e) => ERR[e] || ERR.passkey_bad;
+      const $ = (id) => document.getElementById(id);
+      const apiBase = () => (typeof PIXLYNOTE_API_ENDPOINT === 'string' ? PIXLYNOTE_API_ENDPOINT : (window.PIXLYNOTE_API_ENDPOINT || ''));
+      async function post(path, body) {
+        try {
+          const ctl = (typeof AbortController === 'function') ? new AbortController() : null;
+          const timer = ctl ? setTimeout(() => ctl.abort(), 15000) : null;
+          const res = await fetch(apiBase() + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}), signal: ctl ? ctl.signal : undefined });
+          if (timer) clearTimeout(timer);
+          let data = null; try { data = await res.json(); } catch (e) { data = null; }
+          if (!data || typeof data !== 'object') data = { ok: false, error: 'network' };
+          // A Worker without these routes (before the deploy) answers not_found / 404: treat as unavailable.
+          if ((res.status === 404 && (data.error === 'not_found' || !data.error) && /^\/(2fa|passkey)\/(status|setup|login\/options|register\/options)$/.test(path)) || res.status === 503) data = { ok: false, error: 'unavailable' };
+          return { status: res.status, data };
+        } catch (e) { return { status: 0, data: { ok: false, error: 'network' } }; }
+      }
+      const b64u = (buf) => { const b = new Uint8Array(buf); let s = ''; for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+      const unb64u = (s) => { const t = String(s || '').replace(/-/g, '+').replace(/_/g, '/'); const bin = atob(t + '==='.slice((t.length + 3) % 4)); const out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return out.buffer; };
+      const passkeysSupported = () => !!(window.PublicKeyCredential && navigator.credentials && typeof navigator.credentials.create === 'function');
+      function authUser() { const fb = window.firebase; return (fb && fb.auth && fb.auth.currentUser) || null; }
+      // Changes need the account's own Firebase login: not a Privileged Access delegate, not an old (unmigrated) account.
+      function ownUser() { return sessionKind().user; }
+      // 'own': this account's own login; 'other': signed in as another account (Privileged Access delegate);
+      // 'none': no Firebase login for it (signed out, offline start or an account not moved to Firebase Auth yet).
+      function sessionKind() {
+        const u = authUser(), cu = window.state && window.state.currentUser;
+        if (!u || u.isAnonymous || !cu || !cu.username || typeof u.getIdToken !== 'function') return { kind: 'none', user: null };
+        const me = String(window._pixlyAuthUsername || '').toLowerCase().replace(/^@/, '');
+        return me && me === String(cu.username).toLowerCase().replace(/^@/, '') ? { kind: 'own', user: u } : { kind: 'other', user: null };
+      }
+      async function token(u) { try { return await u.getIdToken(); } catch (e) { return ''; } }
+      async function swapToVerifiedSession(customToken, uid) {
+        const fb = window.firebase;
+        if (!fb || typeof fb.signInWithCustomToken !== 'function') return false;
+        window._pixlyAuthLoginInProgress = true;
+        try {
+          const cred = await fb.signInWithCustomToken(fb.auth, customToken);
+          return !!(cred && cred.user && (!uid || cred.user.uid === uid));
+        } catch (e) { return false; } finally { window._pixlyAuthLoginInProgress = false; }
+      }
+      function setMsg(id, text, kind) {
+        const el = $(id); if (!el) return;
+        el.textContent = text || '';
+        el.classList.toggle('hidden', !text);
+        el.className = el.className.replace(/\b(text|bg|border)-(rose|emerald|neutral|amber)-\d+\b/g, '').trim();
+        const k = kind === 'ok' ? ['text-emerald-700', 'bg-emerald-50', 'border-emerald-100'] : kind === 'info' ? ['text-neutral-600', 'bg-neutral-50', 'border-neutral-100'] : ['text-rose-700', 'bg-rose-50', 'border-rose-100'];
+        el.classList.add(...k);
+      }
+      const pillCls = (on, unavailable) => 'text-[10px] font-bold px-2 py-0.5 rounded-full border ' + (unavailable ? 'bg-neutral-100 text-neutral-500 border-neutral-200' : on ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-neutral-100 text-neutral-600 border-neutral-200');
+      // The Add a passkey button is off only while another save is running (or the browser has no passkeys).
+      function syncPasskeyAdd() { const add = $('btn-ac-pk-add'); if (add) add.disabled = !passkeysSupported() || !!S.busy; }
+      function render() {
+        const unavailable = S.available === false;
+        const pill = $('ac-2fa-status-pill');
+        if (pill) { pill.textContent = S.available === null ? '…' : unavailable ? 'Unavailable' : S.totp ? 'On' : 'Off'; pill.className = pillCls(S.totp, unavailable); }
+        const pkPill = $('ac-pk-status-pill');
+        if (pkPill) { pkPill.textContent = S.available === null ? '…' : unavailable ? 'Unavailable' : S.passkeys.length ? 'On' : 'Off'; pkPill.className = pillCls(S.passkeys.length > 0, unavailable); }
+        const note = $('ac-2fa-unavailable');
+        if (note) {
+          note.classList.toggle('hidden', !unavailable);
+          note.textContent = S.reason === 'not-own' ? 'Only the account owner can change this, from their own login.'
+            : S.reason === 'session' ? 'For your security, log out and log in again to change this.'
+            : S.reason === 'offline' ? "Couldn't reach Pixlynote. Check your connection and try again."
+            : "Two-factor authentication and passkeys aren't available right now. Your account works as usual.";
+        }
+        const show = (id, on) => { const el = $(id); if (el) el.classList.toggle('hidden', !on); };
+        const setupOpen = !!S.setup && !S.totp;
+        show('btn-ac-2fa-turn-on', !unavailable && S.available !== null && !S.totp && !setupOpen && !S.backupShown);
+        show('ac-2fa-setup', setupOpen);
+        show('ac-2fa-on', !unavailable && S.totp && !S.backupShown);
+        show('ac-2fa-backup', !!S.backupShown);
+        const left = $('ac-2fa-backup-left');
+        if (left) left.textContent = S.backupCodesLeft === 1 ? '1 backup code left' : S.backupCodesLeft + ' backup codes left';
+        const list = $('ac-pk-list');
+        if (list) {
+          list.innerHTML = '';
+          S.passkeys.forEach((k) => {
+            const row = document.createElement('div');
+            row.className = 'flex items-center justify-between gap-2 p-2 rounded-xl border border-neutral-100 bg-neutral-50';
+            const info = document.createElement('div'); info.className = 'min-w-0';
+            const nm = document.createElement('div'); nm.className = 'text-[11px] font-semibold text-neutral-800 truncate'; nm.textContent = k.name || 'Passkey';
+            const when = document.createElement('div'); when.className = 'text-[10px] text-neutral-500';
+            const fmt = (t) => { try { return new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }); } catch (e) { return ''; } };
+            when.textContent = 'Added ' + fmt(k.createdAt) + (k.lastUsedAt ? ' · Last used ' + fmt(k.lastUsedAt) : '');
+            info.append(nm, when);
+            const rm = document.createElement('button');
+            rm.type = 'button'; rm.className = 'flex-shrink-0 text-[11px] font-semibold text-rose-600 hover:text-rose-700 px-2 py-1 rounded-lg hover:bg-rose-50 cursor-pointer';
+            rm.textContent = 'Remove'; rm.dataset.pkRemove = k.id; rm.setAttribute('aria-label', 'Remove passkey ' + (k.name || ''));
+            rm.addEventListener('click', () => removePasskey(k.id));
+            row.append(info, rm);
+            list.appendChild(row);
+          });
+        }
+        show('ac-pk-empty', !unavailable && S.available !== null && !S.passkeys.length);
+        show('btn-ac-pk-add', !unavailable && S.available !== null);
+        show('btn-ac-pk-turn-off', !unavailable && S.passkeys.length > 0);
+        syncPasskeyAdd();
+        show('ac-pk-unsupported', !unavailable && S.available !== null && !passkeysSupported());
+        try { renderSecurityAccessSummary(); } catch (e) {}
+      }
+      function summaryText() {
+        if (S.available === null) return '…';
+        if (S.available === false) return 'Unavailable';
+        return S.totp ? 'On' : 'Off';
+      }
+      async function refresh() {
+        const sk = sessionKind(), u = sk.user;
+        if (!u) { S.available = false; S.reason = sk.kind === 'other' ? 'not-own' : 'session'; S.loaded = true; render(); return S; }
+        const t = await token(u);
+        if (!t) { S.available = false; S.reason = 'session'; render(); return S; }
+        const r = await post('/2fa/status', { idToken: t });
+        if (r.data.ok && typeof r.data.totp === 'boolean' && Array.isArray(r.data.passkeys)) {
+          S.available = true; S.reason = ''; S.totp = !!r.data.totp; S.backupCodesLeft = Number(r.data.backupCodesLeft || 0);
+          S.passkeys = Array.isArray(r.data.passkeys) ? r.data.passkeys : [];
+        } else {
+          S.available = false;
+          S.reason = r.data.error === 'unauthorized' ? 'session' : r.data.error === 'network' ? 'offline' : 'unavailable';
+        }
+        S.loaded = true; render(); return S;
+      }
+      function open() {
+        reset();
+        ['ac-2fa-msg', 'ac-pk-msg'].forEach((id) => setMsg(id, ''));
+        ['ac-2fa-off-confirm', 'ac-pk-off-confirm'].forEach((id) => { const el = $(id); if (el) el.classList.add('hidden'); });
+        if (!S.loaded) S.available = null;
+        render();
+        return refresh();
+      }
+      function drawQr(text) {
+        const c = $('ac-2fa-qr'); if (!c) return;
+        const m = pixlyQrMatrix(text), n = m.length, quiet = 4, scale = Math.max(3, Math.floor(180 / (n + quiet * 2)));
+        const size = (n + quiet * 2) * scale;
+        c.width = size; c.height = size; c.style.width = size + 'px'; c.style.height = size + 'px';
+        const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, size, size); g.fillStyle = '#000';
+        for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (m[y][x]) g.fillRect((x + quiet) * scale, (y + quiet) * scale, scale, scale);
+        c.dataset.modules = String(n);
+      }
+      async function turnOn() {
+        if (S.busy) return;
+        const u = ownUser(); if (!u) return refresh();
+        S.busy = true; setMsg('ac-2fa-msg', '');
+        try {
+          const r = await post('/2fa/setup', { idToken: await token(u) });
+          if (!r.data.ok || !r.data.secret || !r.data.otpauth) { setMsg('ac-2fa-msg', msgOf(r.data.error)); return; }
+          S.setup = { secret: r.data.secret, otpauth: r.data.otpauth };
+          render();
+          drawQr(r.data.otpauth);
+          const sec = $('ac-2fa-secret'); if (sec) sec.textContent = r.data.secret.replace(/(.{4})/g, '$1 ').trim();
+          const link = $('ac-2fa-otpauth-link'); if (link) link.setAttribute('href', r.data.otpauth);
+          const inp = $('ac-2fa-code-input'); if (inp) { inp.value = ''; inp.focus(); }
+        } finally { S.busy = false; syncPasskeyAdd(); }
+      }
+      function cancelSetup() { S.setup = null; setMsg('ac-2fa-msg', ''); render(); }
+      async function verifyEnable() {
+        if (S.busy) return;
+        const inp = $('ac-2fa-code-input');
+        const code = inp ? inp.value.replace(/\s+/g, '') : '';
+        if (!/^\d{6}$/.test(code)) { setMsg('ac-2fa-msg', 'Enter the 6-digit code from your authenticator app.'); return; }
+        const u = ownUser(); if (!u) return refresh();
+        S.busy = true; setMsg('ac-2fa-msg', '');
+        const btn = $('btn-ac-2fa-verify-btn'); if (btn) btn.disabled = true;
+        try {
+          const r = await post('/2fa/enable', { idToken: await token(u), code });
+          if (!r.data.ok || !Array.isArray(r.data.backupCodes)) {
+            setMsg('ac-2fa-msg', msgOf(r.data.error));
+            if (r.data.error === 'setup_expired') S.setup = null;
+            render(); return;
+          }
+          S.totp = true; S.backupCodesLeft = r.data.backupCodes.length; S.setup = null;
+          const swapped = await swapToVerifiedSession(r.data.customToken, u.uid);
+          if (swapped && window.pixlyOwnerSessions && typeof window.pixlyOwnerSessions.remember === 'function') {
+            try { window.pixlyOwnerSessions.remember(String(window.state.currentUser.username).toLowerCase()).catch(() => {}); } catch (e) {}
+          }
+          S.backupShown = r.data.backupCodes.slice();
+          const list = $('ac-2fa-backup-list');
+          if (list) { list.innerHTML = ''; S.backupShown.forEach((c) => { const d = document.createElement('div'); d.className = 'px-2 py-1 rounded-lg bg-neutral-50 border border-neutral-100 text-center'; d.textContent = c; list.appendChild(d); }); }
+          render();
+          setMsg('ac-2fa-msg', swapped ? 'Two-factor authentication is on ✓' : 'Two-factor authentication is on. Log out and log in again with your code to keep using this device.', swapped ? 'ok' : 'info');
+          if (typeof recordLoginActivityEvent === 'function') { try { recordLoginActivityEvent('password', 'Two-factor authentication turned on'); } catch (e) {} }
+          if (typeof showToast === 'function') showToast('Two-factor authentication turned on ✓');
+        } finally { S.busy = false; if (btn) btn.disabled = false; syncPasskeyAdd(); }
+      }
+      function copyText(t, done) {
+        try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).catch(() => {}); } catch (e) {}
+        if (typeof showToast === 'function') showToast(done);
+      }
+      function backupDone() { S.backupShown = null; setMsg('ac-2fa-msg', ''); render(); }
+      function askTurnOff() { const el = $('ac-2fa-off-confirm'); if (el) el.classList.remove('hidden'); const inp = $('ac-2fa-off-code'); if (inp) { inp.value = ''; inp.focus(); } setMsg('ac-2fa-msg', ''); }
+      function cancelTurnOff() { const el = $('ac-2fa-off-confirm'); if (el) el.classList.add('hidden'); setMsg('ac-2fa-msg', ''); }
+      async function confirmTurnOff() {
+        if (S.busy) return;
+        const inp = $('ac-2fa-off-code');
+        const raw = inp ? inp.value.trim() : '';
+        const code = raw.replace(/\s+/g, '');
+        if (!/^\d{6}$/.test(code) && raw.toLowerCase().replace(/[^a-z0-9]/g, '').length !== 8) { setMsg('ac-2fa-msg', 'Enter a 6-digit code from your authenticator app or one of your backup codes.'); return; }
+        const u = ownUser(); if (!u) return refresh();
+        S.busy = true; setMsg('ac-2fa-msg', '');
+        const btn = $('btn-ac-2fa-off-confirm'); if (btn) btn.disabled = true;
+        try {
+          const r = await post('/2fa/disable', { idToken: await token(u), code: /^\d{6}$/.test(code) ? code : raw });
+          if (!r.data.ok) { setMsg('ac-2fa-msg', msgOf(r.data.error)); if (r.data.error === 'not_on') await refresh(); return; }
+          S.totp = false; S.backupCodesLeft = 0;
+          cancelTurnOff(); render();
+          setMsg('ac-2fa-msg', 'Two-factor authentication is off.', 'info');
+          if (typeof recordLoginActivityEvent === 'function') { try { recordLoginActivityEvent('password', 'Two-factor authentication turned off'); } catch (e) {} }
+          if (typeof showToast === 'function') showToast('Two-factor authentication turned off');
+        } finally { S.busy = false; if (btn) btn.disabled = false; syncPasskeyAdd(); }
+      }
+      function deviceName() {
+        try { const info = typeof detectCurrentSessionInfo === 'function' ? detectCurrentSessionInfo() : null; if (info && info.device) return String(info.device).slice(0, 40); } catch (e) {}
+        return 'Passkey';
+      }
+      async function addPasskey() {
+        if (S.busy) return;
+        if (!passkeysSupported()) { setMsg('ac-pk-msg', ERR.unsupported); return; }
+        const u = ownUser(); if (!u) return refresh();
+        S.busy = true; render(); setMsg('ac-pk-msg', '');
+        try {
+          const o = await post('/passkey/register/options', { idToken: await token(u) });
+          if (!o.data.ok || !o.data.options) { setMsg('ac-pk-msg', msgOf(o.data.error)); return; }
+          const op = o.data.options;
+          const publicKey = Object.assign({}, op, {
+            challenge: unb64u(op.challenge),
+            user: Object.assign({}, op.user, { id: unb64u(op.user.id) }),
+            excludeCredentials: (op.excludeCredentials || []).map((c) => ({ type: 'public-key', id: unb64u(c.id) }))
+          });
+          let cred;
+          try { cred = await navigator.credentials.create({ publicKey }); } catch (e) {
+            setMsg('ac-pk-msg', e && e.name === 'InvalidStateError' ? ERR.already_registered : e && e.name === 'NotAllowedError' ? ERR.cancelled : ERR.passkey_bad); return;
+          }
+          if (!cred || !cred.response) { setMsg('ac-pk-msg', ERR.cancelled); return; }
+          const payload = { id: cred.id, clientDataJSON: b64u(cred.response.clientDataJSON), attestationObject: b64u(cred.response.attestationObject), transports: (typeof cred.response.getTransports === 'function' ? cred.response.getTransports() : []) };
+          const v = await post('/passkey/register/verify', { idToken: await token(u), credential: payload, name: deviceName() });
+          if (!v.data.ok || !Array.isArray(v.data.passkeys)) { setMsg('ac-pk-msg', msgOf(v.data.error)); return; }
+          S.passkeys = v.data.passkeys;
+          setMsg('ac-pk-msg', 'Passkey added ✓ You can now log in with it.', 'ok');
+          if (typeof recordLoginActivityEvent === 'function') { try { recordLoginActivityEvent('password', 'Passkey added'); } catch (e) {} }
+        } finally { S.busy = false; render(); }
+      }
+      async function removePasskeys(body, okText) {
+        if (S.busy) return false;
+        const u = ownUser(); if (!u) { refresh(); return false; }
+        S.busy = true; setMsg('ac-pk-msg', '');
+        try {
+          const r = await post('/passkey/remove', Object.assign({ idToken: await token(u) }, body));
+          if (!r.data.ok || !Array.isArray(r.data.passkeys)) { setMsg('ac-pk-msg', msgOf(r.data.error)); if (r.data.error === 'not_found') await refresh(); return false; }
+          S.passkeys = r.data.passkeys;
+          setMsg('ac-pk-msg', okText, 'info');
+          if (typeof recordLoginActivityEvent === 'function') { try { recordLoginActivityEvent('password', body.all ? 'Passkeys turned off' : 'Passkey removed'); } catch (e) {} }
+          return true;
+        } finally { S.busy = false; render(); }
+      }
+      const removePasskey = (id) => removePasskeys({ id }, 'Passkey removed from Pixlynote. You can also delete it from your device.');
+      function askPasskeysOff() { const el = $('ac-pk-off-confirm'); if (el) el.classList.remove('hidden'); setMsg('ac-pk-msg', ''); }
+      function cancelPasskeysOff() { const el = $('ac-pk-off-confirm'); if (el) el.classList.add('hidden'); }
+      async function confirmPasskeysOff() {
+        const ok = await removePasskeys({ all: true }, 'Passkeys are off. You can still log in with your password.');
+        if (ok) cancelPasskeysOff();
+      }
+
+      // ---- Log in: second step after a correct password, when the account has 2FA on ----
+      function loginPrompt(username, user) {
+        return new Promise((resolve) => {
+          const modal = $('login-2fa-modal'), inp = $('login-2fa-code'), sub = $('btn-login-2fa-submit'), cancel = $('btn-login-2fa-cancel'), who = $('login-2fa-username');
+          if (!modal || !inp || !sub || !cancel) { resolve({ ok: false, code: '2fa-unavailable' }); return; }
+          if (who) who.textContent = '@' + username;
+          inp.value = ''; setMsg('login-2fa-msg', '');
+          modal.classList.remove('hidden'); modal.classList.add('flex');
+          setTimeout(() => { try { inp.focus(); } catch (e) {} }, 30);
+          let busy = false;
+          const finish = (r) => { modal.classList.add('hidden'); modal.classList.remove('flex'); sub.onclick = null; cancel.onclick = null; inp.onkeydown = null; resolve(r); };
+          const submit = async () => {
+            if (busy) return;
+            const raw = inp.value.trim(), code = raw.replace(/\s+/g, '');
+            if (!/^\d{6}$/.test(code) && raw.toLowerCase().replace(/[^a-z0-9]/g, '').length !== 8) { setMsg('login-2fa-msg', 'Enter the 6-digit code from your authenticator app, or a backup code.'); return; }
+            busy = true; sub.disabled = true; setMsg('login-2fa-msg', 'Checking…', 'info');
+            try {
+              let t = ''; try { t = await user.getIdToken(); } catch (e) { t = ''; }
+              const r = await post('/2fa/verify', { idToken: t, code: /^\d{6}$/.test(code) ? code : raw });
+              if (!r.data.ok || !r.data.customToken) {
+                setMsg('login-2fa-msg', r.data.error === 'wrong_code' ? "That code didn't work. Try again, or use a backup code." : msgOf(r.data.error));
+                inp.value = ''; inp.focus(); return;
+              }
+              const swapped = await swapToVerifiedSession(r.data.customToken, user.uid);
+              if (!swapped) { setMsg('login-2fa-msg', ERR.network); return; }
+              finish({ ok: true, usedBackupCode: !!r.data.usedBackupCode, backupCodesLeft: Number(r.data.backupCodesLeft || 0) });
+            } finally { busy = false; sub.disabled = false; }
+          };
+          sub.onclick = (e) => { e.preventDefault(); submit(); };
+          cancel.onclick = (e) => { e.preventDefault(); if (!busy) finish({ ok: false, code: '2fa-cancelled' }); };
+          inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } };
+        });
+      }
+      // Called right after Firebase accepted the password. Accounts without 2FA return at once (as before).
+      async function afterPassword(username, user) {
+        if (!user || typeof user.getIdTokenResult !== 'function') return { ok: true }; // no token claims, so no 2FA
+        let claims = null;
+        try { claims = (await user.getIdTokenResult()).claims || {}; } catch (e) { claims = null; }
+        if (!claims) return { ok: false, code: 'network' };
+        if (claims.pxtfa !== true || claims.pxmfa === true) return { ok: true };
+        const r = await loginPrompt(username, user);
+        if (r.ok && r.usedBackupCode) {
+          setTimeout(() => { if (typeof showToast === 'function') showToast('Backup code used. ' + r.backupCodesLeft + (r.backupCodesLeft === 1 ? ' backup code' : ' backup codes') + ' left.'); }, 600);
+        }
+        return r;
+      }
+
+      // ---- Log in with a passkey (the username field says which account) ----
+      async function passkeyLogin(username) {
+        const u = String(username || '').trim().toLowerCase().replace(/^@/, '');
+        if (!/^[a-z0-9_.]{3,30}$/.test(u)) return { ok: false, message: 'Enter your username to log in with a passkey.' };
+        if (!(window.PublicKeyCredential && navigator.credentials && typeof navigator.credentials.get === 'function')) return { ok: false, message: ERR.unsupported };
+        const fb = window.firebase;
+        if (!window.firebaseReady || !fb || typeof fb.signInWithCustomToken !== 'function') return { ok: false, message: "Passkey login isn't available right now. Log in with your password." };
+        const o = await post('/passkey/login/options', { username: u });
+        if (!o.data.ok || !o.data.options) {
+          return { ok: false, message: o.data.error === 'no_passkeys' ? 'No passkey is set up for @' + u + '. Log in with your password.' : o.data.error === 'unavailable' ? "Passkey login isn't available right now. Log in with your password." : msgOf(o.data.error) };
+        }
+        const op = o.data.options;
+        let cred;
+        try {
+          cred = await navigator.credentials.get({ publicKey: { challenge: unb64u(op.challenge), rpId: op.rpId, timeout: op.timeout, userVerification: op.userVerification, allowCredentials: (op.allowCredentials || []).map((c) => ({ type: 'public-key', id: unb64u(c.id), transports: c.transports && c.transports.length ? c.transports : undefined })) } });
+        } catch (e) { return { ok: false, message: e && e.name === 'NotAllowedError' ? 'Passkey login was canceled.' : "That passkey didn't work. Log in with your password." }; }
+        if (!cred || !cred.response) return { ok: false, message: 'Passkey login was canceled.' };
+        const r = cred.response;
+        const v = await post('/passkey/login/verify', { username: u, credential: { id: cred.id, clientDataJSON: b64u(r.clientDataJSON), authenticatorData: b64u(r.authenticatorData), signature: b64u(r.signature), userHandle: r.userHandle ? b64u(r.userHandle) : '' } });
+        if (!v.data.ok || !v.data.customToken) return { ok: false, message: v.data.error === 'rate_limited' ? ERR.rate_limited : v.data.error === 'network' ? ERR.network : "That passkey didn't work. Log in with your password." };
+        if (!(await swapToVerifiedSession(v.data.customToken, v.data.uid))) return { ok: false, message: ERR.network };
+        window._pixlyAuthUsername = u;
+        return { ok: true, username: u };
+      }
+
+      function bind() {
+        const on = (id, fn) => { const el = $(id); if (el && !el.dataset.tfaBound) { el.dataset.tfaBound = '1'; el.addEventListener('click', (e) => { e.preventDefault(); fn(); }); } };
+        on('btn-ac-2fa-turn-on', turnOn);
+        on('btn-ac-2fa-cancel-setup', cancelSetup);
+        on('btn-ac-2fa-verify-btn', verifyEnable);
+        on('btn-ac-2fa-copy-key', () => { if (S.setup) copyText(S.setup.secret, 'Setup key copied ✓'); });
+        on('btn-ac-2fa-copy-backup', () => { if (S.backupShown) copyText(S.backupShown.join('\n'), 'Backup codes copied ✓'); });
+        on('btn-ac-2fa-backup-done', backupDone);
+        on('btn-ac-2fa-turn-off', askTurnOff);
+        on('btn-ac-2fa-off-cancel', cancelTurnOff);
+        on('btn-ac-2fa-off-confirm', confirmTurnOff);
+        on('btn-ac-pk-add', addPasskey);
+        on('btn-ac-pk-turn-off', askPasskeysOff);
+        on('btn-ac-pk-off-cancel', cancelPasskeysOff);
+        on('btn-ac-pk-off-confirm', confirmPasskeysOff);
+        const code = $('ac-2fa-code-input');
+        if (code && !code.dataset.tfaBound) { code.dataset.tfaBound = '1'; code.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); verifyEnable(); } }); }
+        const off = $('ac-2fa-off-code');
+        if (off && !off.dataset.tfaBound) { off.dataset.tfaBound = '1'; off.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); confirmTurnOff(); } }); }
+      }
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind); else bind();
+      // Signing out or switching accounts forgets the loaded status.
+      function reset() { S.loaded = false; S.available = null; S.reason = ''; S.totp = false; S.backupCodesLeft = 0; S.passkeys = []; S.setup = null; S.backupShown = null; }
+      return { state: S, open, refresh, render, reset, summaryText, afterPassword, passkeyLogin, drawQr, _post: post, _swap: swapToVerifiedSession };
+    })();
 
     function renderSecurityAccessSummary() {
-      const cfg = get2FASettings();
       const badge = document.getElementById('ac-2fa-summary-badge');
       if (badge) {
-        badge.textContent = 'Coming soon';
-        badge.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200';
+        const t = window.pixlyTwoFactor ? window.pixlyTwoFactor.summaryText() : 'Off';
+        badge.textContent = t;
+        badge.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full border ' + (t === 'On' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-neutral-100 text-neutral-600 border-neutral-200');
       }
       const sessions = getAccountSessions();
       const sBadge = document.getElementById('ac-sessions-count-badge');
@@ -26748,8 +27327,7 @@ function syncLikedStateToPosts() {
     window.renderLoginActivityView = renderLoginActivityView;
 
     function render2FAView() {
-      const pill = document.getElementById('ac-2fa-status-pill');
-      if (pill) pill.textContent = 'Coming soon';
+      if (window.pixlyTwoFactor) window.pixlyTwoFactor.render();
       try { renderSecurityAccessSummary(); } catch(e) {}
     }
 
@@ -30649,64 +31227,7 @@ function syncLikedStateToPosts() {
         bind('btn-ac-log-filter-password', 'click', () => setLoginActivityFilter('password'));
         bind('btn-ac-log-filter-login', 'click', () => setLoginActivityFilter('login'));
 
-        bind('btn-ac-2fa-toggle', 'click', () => {
-          const cfg = get2FASettings();
-          cfg.enabled = !cfg.enabled;
-          save2FASettings(cfg);
-          render2FAView();
-          if (typeof showToast === 'function') showToast(cfg.enabled ? 'Two-factor authentication turned on ✓' : 'Two-factor authentication turned off');
-        });
-        bind('btn-ac-2fa-method-app', 'click', () => {
-          const cfg = get2FASettings();
-          cfg.method = 'app';
-          cfg.enabled = true;
-          save2FASettings(cfg);
-          render2FAView();
-          if (typeof showToast === 'function') showToast('Authentication app selected for 2FA ✓');
-        });
-        bind('btn-ac-2fa-method-sms', 'click', () => {
-          const hasPhone = !!(state.currentUser && state.currentUser.phone);
-          if (!hasPhone) {
-            if (typeof showToast === 'function') showToast('Add a phone number in Account Info first');
-            return;
-          }
-          const cfg = get2FASettings();
-          cfg.method = 'sms';
-          cfg.enabled = true;
-          save2FASettings(cfg);
-          render2FAView();
-          if (typeof showToast === 'function') showToast('Text message (SMS) 2FA enabled ✓');
-        });
-        bind('btn-ac-2fa-copy-key', 'click', () => {
-          const cfg = get2FASettings();
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(cfg.secretKey).catch(() => {});
-          }
-          if (typeof showToast === 'function') showToast('Setup key copied ✓');
-        });
-        bind('btn-ac-2fa-verify-btn', 'click', () => {
-          const inp = document.getElementById('ac-2fa-code-input');
-          const code = inp ? inp.value.trim() : '';
-          if (!/^\d{6}$/.test(code)) {
-            if (typeof showToast === 'function') showToast('Enter a valid 6-digit code');
-            return;
-          }
-          const cfg = get2FASettings();
-          cfg.enabled = true;
-          cfg.method = 'app';
-          cfg.verified = true;
-          save2FASettings(cfg);
-          if (inp) inp.value = '';
-          render2FAView();
-          if (typeof showToast === 'function') showToast('Authenticator app verified & active ✓');
-        });
-        bind('btn-ac-2fa-regen-codes', 'click', () => {
-          const cfg = get2FASettings();
-          cfg.backupCodes = generateBackupCodes();
-          save2FASettings(cfg);
-          render2FAView();
-          if (typeof showToast === 'function') showToast('New backup codes generated ✓');
-        });
+        // Two-factor and passkey buttons are bound by window.pixlyTwoFactor (Worker-checked).
 
         bind('btn-ac-logout-other-sessions', 'click', () => {
           const others = getAccountSessions().filter(s => !s.isCurrent);
@@ -33225,12 +33746,15 @@ function syncLikedStateToPosts() {
         }
 
         // Direct Login Action Handler (Supports Phone, Username, Business Name, or Email)
-        async function handleLoginAction() {
+        // opts.viaPasskey: the Worker already verified a passkey for opts.username and this browser is signed in
+        // as that account (verified session), so there is no password to check.
+        async function handleLoginAction(opts) {
+          const viaPasskey = !!(opts && opts.viaPasskey && opts.username);
           const uInp = document.getElementById('login-username');
-          const rawInput = (uInp ? uInp.value : '').trim();
+          const rawInput = viaPasskey ? String(opts.username) : (uInp ? uInp.value : '').trim();
           const u = rawInput.replace(/^@/, '');
           const pwInp = document.getElementById('login-password');
-          const pw = pwInp ? pwInp.value.trim() : '';
+          const pw = viaPasskey ? '' : (pwInp ? pwInp.value.trim() : '');
 
           if (!u) {
             showToast('Please enter your username, business name, phone, or email');
@@ -33238,7 +33762,7 @@ function syncLikedStateToPosts() {
             return;
           }
 
-          if (!pw) {
+          if (!pw && !viaPasskey) {
             showToast('Please enter your password to continue');
             if (pwInp) pwInp.focus();
             return;
@@ -33339,7 +33863,16 @@ function syncLikedStateToPosts() {
             } catch (e) {}
           };
 
-          if (isBradley) {
+          if (viaPasskey) {
+            // Passkey login: the account is exactly the one the passkey was checked for.
+            const pkU = normalizeUsername(u);
+            if (matchedAccount && normalizeUsername(matchedAccount.username || '') !== pkU) matchedAccount = null;
+            await fillFromMergedDoc(pkU);
+            if (matchedAccount && !matchedAccount.username) matchedAccount.username = pkU;
+            isPasswordValid = !!(matchedAccount && normalizeUsername(matchedAccount.username || pkU) === pkU);
+            loginViaAuth = isPasswordValid;
+            if (!isPasswordValid) authFailCode = 'network';
+          } else if (isBradley) {
             // Personal account @bradley_hansen:
             // Verify against the latest saved password (supports hashed & legacy formats) and sync with Firestore.
             let savedBradPw = getActiveAccountPassword('bradley_hansen') || (matchedAccount && (matchedAccount.passwordHash || matchedAccount.password)) || null;
@@ -33427,7 +33960,7 @@ function syncLikedStateToPosts() {
           const targetPhone = matchedAccount ? (matchedAccount.phone || '') : '';
           const targetType = isPixlynote ? 'business' : (isBradley ? 'personal' : (matchedAccount ? (matchedAccount.accountType || 'personal') : 'personal'));
 
-          const pwHash = await hashPassword(pw);
+          const pwHash = viaPasskey ? '' : await hashPassword(pw);
           // Persist account record with strict identity isolation (hashed password only, no plain text)
           const targetKey = targetUsername.toLowerCase();
           let existingStoredAcc = {};
@@ -33450,7 +33983,7 @@ function syncLikedStateToPosts() {
             email: isPixlynote ? ((matchedAccount && matchedAccount.email !== undefined) ? (matchedAccount.email || '') : '') : targetEmail,
             phone: isPixlynote ? ((matchedAccount && matchedAccount.phone !== undefined) ? (matchedAccount.phone || '') : '') : targetPhone,
             accountType: targetType,
-            passwordHash: pwHash,
+            passwordHash: pwHash || (existingStoredAcc && existingStoredAcc.passwordHash) || undefined,
             bio: isBradley ? ((existingStoredAcc && existingStoredAcc.bio) || 'Fitness 🏋️‍♂️ | Airplanes ✈️ | Cryptocurrency 📈🌎📍') : (isPixlynote ? ((matchedAccount && matchedAccount.bio !== undefined) ? (matchedAccount.bio || '') : '') : (matchedAccount && matchedAccount.bio !== undefined ? matchedAccount.bio : (existingStoredAcc.bio || ''))),
             link: isBradley ? ((existingStoredAcc && existingStoredAcc.link) || 't.me/bradley_hansen') : (isPixlynote ? ((matchedAccount && matchedAccount.link !== undefined) ? (matchedAccount.link || '') : '') : (matchedAccount && matchedAccount.link !== undefined ? matchedAccount.link : (existingStoredAcc.link || ''))),
             avatar: resolvedAvatar,
@@ -33470,7 +34003,7 @@ function syncLikedStateToPosts() {
             acctsMap[targetKey] = lightAccRec;
             localStorage.setItem('pixly_accounts', JSON.stringify(acctsMap));
             localStorage.setItem('pixly_account_' + targetKey, JSON.stringify(lightAccRec));
-            localStorage.setItem('pixly_user_password_' + targetKey, pwHash);
+            if (pwHash) localStorage.setItem('pixly_user_password_' + targetKey, pwHash);
             const existingUserRec = JSON.parse(localStorage.getItem('pixlynote_user_' + targetKey) || 'null') || {};
             localStorage.setItem('pixlynote_user_' + targetKey, JSON.stringify(Object.assign({}, existingUserRec, lightAccRec)));
           } catch(e) {}
@@ -33478,7 +34011,7 @@ function syncLikedStateToPosts() {
           showToast(`Welcome back, @${targetUsername}!`);
           accRec.uid = accRec.uid || normalizeUsername(targetUsername);
           performLogin(targetUsername, targetFullName, targetEmail, null, targetPhone, targetType, accRec);
-          recordLoginActivityEvent('login', 'Signed in with active password', targetUsername);
+          recordLoginActivityEvent('login', viaPasskey ? 'Signed in with a passkey' : 'Signed in with active password', targetUsername);
 
           if (window.firebaseReady && window.firebase && window.firebase.db) {
             const { db, doc, setDoc } = window.firebase;
@@ -33503,6 +34036,22 @@ function syncLikedStateToPosts() {
           loginForm.addEventListener('submit', (e) => {
             e.preventDefault();
             handleLoginAction();
+          });
+        }
+
+        const passkeyLoginBtn = getLoginEl('btn-login-passkey');
+        if (passkeyLoginBtn && !passkeyLoginBtn.dataset.clickBound) {
+          passkeyLoginBtn.dataset.clickBound = '1';
+          passkeyLoginBtn.addEventListener('click', async (e) => {
+            e.preventDefault();
+            if (passkeyLoginBtn.dataset.busy === '1' || !window.pixlyTwoFactor) return;
+            const uEl = getLoginEl('login-username');
+            passkeyLoginBtn.dataset.busy = '1'; passkeyLoginBtn.disabled = true;
+            try {
+              const r = await window.pixlyTwoFactor.passkeyLogin(uEl ? uEl.value : '');
+              if (!r.ok) { showToast(r.message); return; }
+              await handleLoginAction({ viaPasskey: true, username: r.username });
+            } finally { passkeyLoginBtn.dataset.busy = ''; passkeyLoginBtn.disabled = false; }
           });
         }
 
