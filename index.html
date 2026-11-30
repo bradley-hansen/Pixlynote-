@@ -36729,6 +36729,9 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       const personalEl = document.getElementById('metric-personal-users');
       const businessEl = document.getElementById('metric-business-users');
       const plusEl = document.getElementById('metric-plus-users');
+      const bizPlusEl = document.getElementById('metric-business-plus-users');
+      const govEl = document.getElementById('metric-government-users');
+      const orgEl = document.getElementById('metric-organization-users');
       const showcaseEl = document.getElementById('metric-showcase-users');
       const listEl = document.getElementById('drawer-metrics-accounts-list');
 
@@ -36740,13 +36743,17 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       const addUserRecord = (rawUsername, data) => {
         const u = normU(rawUsername);
         if (!u || u.includes('__') || u.includes('@')) return;
-        const existing = usersMap.get(u) || { username: u, fullName: '', accountType: 'personal', isPlus: false, isShowcase: false };
+        const existing = usersMap.get(u) || { username: u, fullName: '', accountType: 'personal', isPlus: false, isBusinessPlus: false, verificationType: '', verificationStatus: '', isShowcase: false };
         const d = data || {};
         usersMap.set(u, {
           username: u,
           fullName: d.fullName || existing.fullName || u,
           accountType: (d.accountType === 'business' || u === 'pixlynote' || u === 'digitalassetpro') ? 'business' : (existing.accountType || 'personal'),
           isPlus: Boolean(d.isPlus || d.isVerified || existing.isPlus),
+          isBusinessPlus: Boolean(d.isBusinessPlus === true || existing.isBusinessPlus),
+          // Gov/Org verification: later sources (the cloud doc is read last) replace earlier ones when they carry the field.
+          verificationType: (d.verificationType !== undefined) ? (d.verificationType || '') : existing.verificationType,
+          verificationStatus: (d.verificationStatus !== undefined) ? (d.verificationStatus || '') : existing.verificationStatus,
           // Showcase (house-run) accounts stay in the database but are never counted as users.
           isShowcase: Boolean(existing.isShowcase || d.isShowcase === true || d.accountType === 'showcase'
             || (typeof isShowcaseAccount === 'function' && isShowcaseAccount(u)))
@@ -36779,6 +36786,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
 
       // 2. Fetch live signed-up users from Firestore users collection
       let syncedFromCloud = false;
+      let cloudReadError = null;
       if (window.firebaseReady && window.firebase && window.firebase.db && window.firebase.collection && window.firebase.getDocs) {
         try {
           const { db, collection, getDocs } = window.firebase;
@@ -36797,8 +36805,44 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
           syncedFromCloud = true;
         } catch(e) {
           console.warn("User metrics Firestore read notice:", e);
+          cloudReadError = e || new Error('read failed');
         }
       }
+
+      const sourceIdle = 'bg-violet-100 text-violet-700';
+      const sourceErr = 'bg-rose-100 text-rose-700';
+      if (cloudReadError) {
+        // The users read failed: never show local-only or zero counts as if they were the totals.
+        const msg = String((cloudReadError && (cloudReadError.code || cloudReadError.message)) || cloudReadError);
+        window._pixlyMetricsLast = { error: msg };
+        [totalEl, personalEl, businessEl, plusEl, bizPlusEl, govEl, orgEl, showcaseEl].forEach((el) => { if (el) { el.textContent = '—'; el.title = 'Could not load: ' + msg; } });
+        if (sourceEl) {
+          sourceEl.textContent = "Couldn't load";
+          sourceEl.className = sourceEl.className.replace(sourceIdle, '').trim() + ' ' + sourceErr;
+          sourceEl.title = 'User count read failed (' + msg + '). Tap refresh to try again.';
+        }
+        if (listEl) listEl.innerHTML = '<div id="drawer-metrics-load-error" class="text-[10px] text-rose-600 text-center py-2">Couldn\'t load signed-up accounts. Tap refresh to try again.</div>';
+        return;
+      }
+      if (sourceEl && sourceEl.className.includes(sourceErr)) {
+        sourceEl.className = sourceEl.className.replace(sourceErr, '').trim() + ' ' + sourceIdle;
+        sourceEl.title = '';
+      }
+      [personalEl, businessEl, plusEl, bizPlusEl, govEl, orgEl, showcaseEl].forEach((el) => { if (el) el.title = ''; });
+
+      // One membership tier per account, matching the badge the app shows (Gov/Org first, then Business Plus, then Plus):
+      //   Plus = personal account with Plus; Business Plus = business account with Business Plus;
+      //   Government / Organization = approved (or lapsed) Gov/Org verification plus the matching Plus for the account type.
+      // Personal + Business still split every counted account by account type, as before.
+      const metricsTier = (u) => {
+        const hasMatchingPlus = u.accountType === 'business' ? u.isBusinessPlus === true : u.isPlus === true;
+        const vType = (typeof normalizeVerificationType === 'function') ? normalizeVerificationType(u.verificationType) : String(u.verificationType || '').toLowerCase();
+        const vStatus = String(u.verificationStatus || '').trim().toLowerCase();
+        if (hasMatchingPlus && (vType === 'government' || vType === 'organization') && (vStatus === 'approved' || vStatus === 'lapsed')) return vType;
+        if (u.accountType === 'business') return u.isBusinessPlus === true ? 'business_plus' : '';
+        return u.isPlus === true ? 'plus' : '';
+      };
+      window._pixlyMetricsTier = metricsTier;
 
       const everyone = Array.from(usersMap.values()).sort((a, b) => a.username.localeCompare(b.username));
       const allUsers = everyone.filter(u => !u.isShowcase);
@@ -36807,12 +36851,19 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       const totalCount = allUsers.length;
       const businessCount = allUsers.filter(u => u.accountType === 'business').length;
       const personalCount = totalCount - businessCount;
-      const plusCount = allUsers.filter(u => u.isPlus).length;
+      const tierCount = (t) => allUsers.filter(u => metricsTier(u) === t).length;
+      const plusCount = tierCount('plus');
+      const bizPlusCount = tierCount('business_plus');
+      const govCount = tierCount('government');
+      const orgCount = tierCount('organization');
 
       if (totalEl) totalEl.textContent = totalCount.toLocaleString();
       if (personalEl) personalEl.textContent = personalCount.toLocaleString();
       if (businessEl) businessEl.textContent = businessCount.toLocaleString();
       if (plusEl) plusEl.textContent = plusCount.toLocaleString();
+      if (bizPlusEl) bizPlusEl.textContent = bizPlusCount.toLocaleString();
+      if (govEl) govEl.textContent = govCount.toLocaleString();
+      if (orgEl) orgEl.textContent = orgCount.toLocaleString();
       if (showcaseEl) showcaseEl.textContent = showcaseUsers.length.toLocaleString();
       if (sourceEl) sourceEl.textContent = syncedFromCloud ? 'Live · Cloud' : 'Local Cache';
       if (totalEl) totalEl.title = showcaseUsers.length ? (showcaseUsers.length + ' Showcase account' + (showcaseUsers.length === 1 ? '' : 's') + ' not counted') : '';
@@ -36826,7 +36877,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
             <div class="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-white/90 border border-violet-100/70 text-[11px]">
               <div class="min-w-0 truncate">
                 <span class="font-bold text-neutral-900">@${esc(u.username)}</span>
-                ${u.isPlus ? '<span class="ml-1 text-[9px] font-bold px-1.5 py-0.2 bg-sky-100 text-sky-700 rounded-full">Plus</span>' : ''}
+                ${(() => { const t = metricsTier(u); const chip = { plus: ['Plus', 'bg-sky-100 text-sky-700'], business_plus: ['Business Plus', 'bg-emerald-100 text-emerald-700'], government: ['Government', 'bg-slate-200 text-slate-700'], organization: ['Organization', 'bg-teal-100 text-teal-700'] }[t]; return chip ? '<span class="metrics-tier-chip ml-1 text-[9px] font-bold px-1.5 py-0.2 rounded-full ' + chip[1] + '" data-tier="' + t + '">' + chip[0] + '</span>' : ''; })()}
               </div>
               <span class="ml-2 flex-shrink-0 text-[9px] font-semibold px-1.5 py-0.5 rounded-full ${u.accountType === 'business' ? 'bg-violet-100 text-violet-700' : 'bg-neutral-100 text-neutral-600'}">${u.accountType === 'business' ? 'Business' : 'Personal'}</span>
             </div>
@@ -41553,22 +41604,36 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
             <span id="metric-users-source" class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-violet-100 text-violet-700">Loading...</span>
           </div>
 
-          <div class="grid grid-cols-4 gap-1.5 mt-2">
-            <div class="bg-white/80 rounded-xl p-2 border border-violet-100/70 text-center">
-              <div id="metric-personal-users" class="text-sm font-black text-neutral-900">0</div>
-              <div class="text-[9px] font-semibold text-neutral-500">Personal</div>
+          <div id="metric-tiles-row1" class="grid grid-cols-4 gap-1.5 mt-2">
+            <div class="metric-tile bg-white/80 rounded-xl px-1 py-2 border border-violet-100/70 text-center min-w-0" title="Personal accounts (counted accounts that are not Business)">
+              <div id="metric-personal-users" class="text-sm font-black text-neutral-900">—</div>
+              <div class="text-[9px] font-semibold text-neutral-500 leading-tight">Personal</div>
             </div>
-            <div class="bg-white/80 rounded-xl p-2 border border-violet-100/70 text-center">
-              <div id="metric-business-users" class="text-sm font-black text-neutral-900">0</div>
-              <div class="text-[9px] font-semibold text-neutral-500">Business</div>
+            <div class="metric-tile bg-white/80 rounded-xl px-1 py-2 border border-violet-100/70 text-center min-w-0" title="Business accounts, including Business Plus">
+              <div id="metric-business-users" class="text-sm font-black text-neutral-900">—</div>
+              <div class="text-[9px] font-semibold text-neutral-500 leading-tight">Business</div>
             </div>
-            <div class="bg-white/80 rounded-xl p-2 border border-violet-100/70 text-center">
-              <div id="metric-plus-users" class="text-sm font-black text-sky-600">0</div>
-              <div class="text-[9px] font-semibold text-neutral-500">Plus</div>
+            <div class="metric-tile bg-white/80 rounded-xl px-1 py-2 border border-violet-100/70 text-center min-w-0" title="Personal accounts with Plus (not Government or Organization)">
+              <div id="metric-plus-users" class="text-sm font-black text-sky-600">—</div>
+              <div class="text-[9px] font-semibold text-neutral-500 leading-tight">Plus</div>
             </div>
-            <div id="metric-showcase-tile" class="rounded-xl p-2 text-center" style="background:#F3F4F6;border:1px solid #D1D5DB" title="House-run Showcase accounts. Not included in the totals.">
-              <div id="metric-showcase-users" class="text-sm font-black" style="color:#4B5563">0</div>
-              <div class="text-[9px] font-semibold" style="color:#6B7280">Showcase</div>
+            <div class="metric-tile bg-white/80 rounded-xl px-1 py-2 border border-violet-100/70 text-center min-w-0" title="Business accounts with Business Plus (not Government or Organization)">
+              <div id="metric-business-plus-users" class="text-sm font-black text-emerald-600">—</div>
+              <div class="text-[9px] font-semibold text-neutral-500 leading-tight">Business Plus</div>
+            </div>
+          </div>
+          <div id="metric-tiles-row2" class="grid grid-cols-3 gap-1.5 mt-1.5">
+            <div class="metric-tile bg-white/80 rounded-xl px-1 py-2 border border-violet-100/70 text-center min-w-0" title="Approved Government verification with matching Plus">
+              <div id="metric-government-users" class="text-sm font-black text-slate-700">—</div>
+              <div class="text-[9px] font-semibold text-neutral-500 leading-tight">Government</div>
+            </div>
+            <div class="metric-tile bg-white/80 rounded-xl px-1 py-2 border border-violet-100/70 text-center min-w-0" title="Approved Organization verification with matching Plus">
+              <div id="metric-organization-users" class="text-sm font-black text-teal-700">—</div>
+              <div class="text-[9px] font-semibold text-neutral-500 leading-tight">Organization</div>
+            </div>
+            <div id="metric-showcase-tile" class="metric-tile rounded-xl px-1 py-2 text-center min-w-0" style="background:#F3F4F6;border:1px solid #D1D5DB" title="House-run Showcase accounts. Not included in the totals.">
+              <div id="metric-showcase-users" class="text-sm font-black" style="color:#4B5563">—</div>
+              <div class="text-[9px] font-semibold leading-tight" style="color:#6B7280">Showcase</div>
             </div>
           </div>
           <p class="text-[9px] text-neutral-500 mt-1">Totals exclude Showcase accounts.</p>
