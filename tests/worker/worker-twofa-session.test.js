@@ -1,0 +1,215 @@
+'use strict';
+// Bug Nov 30 (2FA view stuck on "log out and log in again" right after a fresh password login, every account):
+// the Worker checked the ID token with accounts:lookup?key=<public web key>, but that key only accepts requests from the
+// site's own pages, so Google answered 403 API_KEY_HTTP_REFERRER_BLOCKED to the Worker and every caller looked logged out.
+// The Worker now checks Firebase ID tokens itself (Google securetoken keys, aud/iss/exp/iat/auth_time/sub) and reads the
+// account with the service account. This file runs the production path (no AUTH_EMULATOR_BASE) against the local
+// Firestore emulator only: Google's key list, the OAuth token and the admin account lookup are local fakes, and the keyed
+// lookup answers exactly what production answers (403 referrer blocked). Nothing here touches production.
+const { test, before } = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const { execFileSync } = require('child_process');
+const { DatabaseSync } = require('node:sqlite');
+
+const REPO = path.resolve(__dirname, '..', '..');
+const WDIR = path.resolve(REPO, '..', 'worker');
+const BASE = process.env.TWOFA_BASE || [path.join(WDIR, 'worker.live-10d06241.js'), path.resolve(REPO, '..', 'bizver-sync-deploy', 'worker.decision-sync.js')].find((p) => fs.existsSync(p)) || '';
+const BUILT = process.env.TWOFA_SESSION_BUILT || ''; // optional: test an already built Worker (the deploy payload)
+const PROJECT = 'demo-pixlynote-rules';
+const FS = 'http://' + (process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8085');
+const ORIGIN = 'https://pixlynote.com';
+const JWKS = 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
+
+let mod, env;
+const realFetch = globalThis.fetch;
+const sa = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+const signers = {}; // kid -> private key
+const published = new Set(); // kids in Google's key list right now
+const accounts = {}; // uid -> admin lookup record
+const calls = { jwks: 0, keyed: 0, admin: 0 };
+let jwksDown = false, adminDown = false;
+function addKey(kid, publish) {
+  const k = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  signers[kid] = k; if (publish !== false) published.add(kid);
+}
+globalThis.fetch = async (url, opts) => {
+  const u = String(url);
+  if (u === JWKS) {
+    calls.jwks++;
+    if (jwksDown) return new Response('{"error":"down"}', { status: 503 });
+    const keys = [...published].map((kid) => ({ ...signers[kid].publicKey.export({ format: 'jwk' }), kid, alg: 'RS256', use: 'sig' }));
+    return new Response(JSON.stringify({ keys }), { status: 200, headers: { 'Cache-Control': 'public, max-age=18000' } });
+  }
+  if (u === 'https://oauth2.googleapis.com/token') return new Response(JSON.stringify({ access_token: 'owner', expires_in: 3600 }), { status: 200 });
+  if (u.startsWith('https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=')) {
+    calls.keyed++; // what production answers to a server-side call with the site's web key
+    return new Response(JSON.stringify({ error: { code: 403, message: 'Requests from referer <empty> are blocked.', status: 'PERMISSION_DENIED', details: [{ reason: 'API_KEY_HTTP_REFERRER_BLOCKED' }] } }), { status: 403 });
+  }
+  if (u === `https://identitytoolkit.googleapis.com/v1/projects/${PROJECT}/accounts:lookup`) {
+    calls.admin++;
+    if (adminDown) return new Response('{"error":"down"}', { status: 503 });
+    const ids = JSON.parse(opts.body).localId || [];
+    const users = ids.map((id) => accounts[id]).filter(Boolean);
+    return new Response(JSON.stringify(users.length ? { users } : {}), { status: 200 });
+  }
+  if (u.startsWith('https://')) throw new Error('unexpected network call in test: ' + u.split('?')[0]);
+  return realFetch(url, opts);
+};
+
+const now = () => Math.floor(Date.now() / 1000);
+function mint(uid, o) {
+  o = o || {};
+  const kid = o.kid || 'k1';
+  const t = now();
+  const head = { alg: o.alg || 'RS256', kid, typ: 'JWT' };
+  const body = Object.assign({ iss: 'https://securetoken.google.com/' + PROJECT, aud: PROJECT, auth_time: t, user_id: uid, sub: uid, iat: t, exp: t + 3600, firebase: { identities: {}, sign_in_provider: 'password' } }, o.claims || {});
+  for (const k of o.drop || []) delete body[k];
+  const enc = (x) => Buffer.from(JSON.stringify(x)).toString('base64url');
+  const signing = enc(head) + '.' + enc(body);
+  if (o.alg === 'none') return signing + '.';
+  let sig = crypto.sign('sha256', Buffer.from(signing), (o.signWith || signers[kid]).privateKey);
+  if (o.badSig) { sig = Buffer.from(sig); sig[sig.length - 1] ^= 1; }
+  return signing + '.' + sig.toString('base64url');
+}
+function freshGuard() {
+  const db = new DatabaseSync(':memory:');
+  const sql = { exec(q, ...args) { const st = db.prepare(q); const rows = /^\s*select/i.test(q) ? st.all(...args) : (st.run(...args), []); return { toArray: () => rows }; } };
+  const g = new mod.Guard({ storage: { sql, getAlarm: async () => 1, setAlarm: async () => {} } }, {});
+  env.GUARD = { idFromName: () => 'global', get: () => g };
+}
+async function call(p, body) {
+  const req = new Request('https://worker.test' + p, { method: 'POST', headers: { Origin: ORIGIN, 'Content-Type': 'application/json', 'CF-Connecting-IP': '203.0.113.7' }, body: JSON.stringify(body || {}) });
+  const res = await mod.default.fetch(req, env);
+  return { status: res.status, body: await res.json() };
+}
+async function fsPut(p, fields) {
+  const body = { fields: Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, typeof v === 'boolean' ? { booleanValue: v } : { stringValue: String(v) }])) };
+  const r = await realFetch(`${FS}/v1/projects/${PROJECT}/databases/(default)/documents/${p}`, { method: 'PATCH', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  assert.ok(r.ok, 'seed ' + p);
+}
+async function makeUser(name, extra) {
+  const uid = 'uid-' + name;
+  accounts[uid] = Object.assign({ localId: uid, email: name + '@users.pixlynote.app', validSince: String(now() - 86400 * 30) }, extra || {});
+  await fsPut('users/' + name, { username: name, uid, isPrivate: false });
+  await fsPut('uidIndex/' + uid, { username: name });
+  return uid;
+}
+const isStatusOk = (r) => r.status === 200 && r.body.ok === true && typeof r.body.totp === 'boolean' && Array.isArray(r.body.passkeys);
+
+before(async () => {
+  let out = BUILT;
+  if (!out) {
+    assert.ok(BASE, 'deployed Worker source available');
+    out = path.join(os.tmpdir(), 'worker-twofa-session-src-' + process.pid + '.mjs');
+    execFileSync('python3', [path.join(REPO, 'tools', 'twofa', 'patch_worker.py'), BASE, out]);
+  }
+  const OUT = path.join(os.tmpdir(), 'worker-twofa-session-' + process.pid + '.mjs');
+  fs.writeFileSync(OUT, fs.readFileSync(out, 'utf8').replace(/import\s*\{\s*DurableObject\s*\}\s*from\s*["']cloudflare:workers["'];?/, 'class DurableObject { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }'));
+  mod = await import('file://' + OUT);
+  await realFetch(`${FS}/emulator/v1/projects/${PROJECT}/databases/(default)/documents`, { method: 'DELETE' });
+  const saJson = JSON.stringify({ client_email: 'worker@pixlynote.test', private_key: sa.privateKey.export({ type: 'pkcs8', format: 'pem' }) });
+  // Production shape: no AUTH_EMULATOR_BASE. The web key is set (as in production) and must not be what decides.
+  env = { FIRESTORE_BASE: FS, FIREBASE_PROJECT_ID: PROJECT, FIREBASE_API_KEY: 'AIza-test-web-key-referrer-restricted', FIREBASE_SA_JSON: saJson, PASSKEY_RP_ID: 'pixlynote.com', PASSKEY_ORIGINS: 'https://pixlynote.com,https://www.pixlynote.com' };
+  addKey('k1');
+  freshGuard();
+});
+
+test('2FA session (production path): a fresh password login gets its real status, without the referrer-restricted web key', async () => {
+  const uid = await makeUser('sess_fresh');
+  const before = calls.keyed;
+  const r = await call('/2fa/status', { idToken: mint(uid) });
+  assert.ok(isStatusOk(r), 'fresh login: status ok ' + JSON.stringify(r));
+  assert.equal(r.body.totp, false); assert.deepEqual(r.body.passkeys, []); assert.equal(r.body.sessionVerified, false);
+  assert.equal(calls.keyed, before, 'the 2FA routes no longer depend on accounts:lookup?key= (403 from a server)');
+  // Turn on can start (setup) with the same fresh login.
+  const s = await call('/2fa/setup', { idToken: mint(uid) });
+  assert.equal(s.status, 200, JSON.stringify(s.body)); assert.ok(s.body.ok && s.body.secret && s.body.otpauth, 'setup returns a secret');
+});
+
+test('2FA session: an older login that is still signed in works too (no recent-login requirement; the ID token just has to be valid)', async () => {
+  const uid = await makeUser('sess_old');
+  const t = now();
+  const r = await call('/2fa/status', { idToken: mint(uid, { claims: { auth_time: t - 86400 * 20, iat: t - 3000, exp: t + 600 } }) });
+  assert.ok(isStatusOk(r), 'persisted session: ok ' + JSON.stringify(r));
+});
+
+test('2FA session: a verified two-factor session keeps its pxmfa/pxtfa claims', async () => {
+  const uid = await makeUser('sess_mfa');
+  const r = await call('/2fa/status', { idToken: mint(uid, { claims: { pxmfa: true, pxtfa: true } }) });
+  assert.ok(isStatusOk(r)); assert.equal(r.body.sessionVerified, true);
+});
+
+test('2FA session: expired, forged, wrong-project, unsigned, malformed or anonymous tokens get 401 (the clear "log in again" message), never ok', async () => {
+  const uid = await makeUser('sess_bad');
+  const t = now();
+  const other = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const cases = {
+    expired: mint(uid, { claims: { iat: t - 7200, exp: t - 3600 } }),
+    'expired by 1s': mint(uid, { claims: { iat: t - 3601, exp: t - 1 } }),
+    'bad signature': mint(uid, { badSig: true }),
+    'signed by another key': mint(uid, { signWith: other }),
+    'unknown key id': mint(uid, { kid: 'nope', signWith: other }),
+    'alg none': mint(uid, { alg: 'none' }),
+    'wrong audience': mint(uid, { claims: { aud: 'some-other-project' } }),
+    'wrong issuer': mint(uid, { claims: { iss: 'https://securetoken.google.com/some-other-project' } }),
+    'no sub': mint(uid, { drop: ['sub'] }),
+    'no auth_time': mint(uid, { drop: ['auth_time'] }),
+    'issued in the future': mint(uid, { claims: { iat: t + 3600, exp: t + 7200 } }),
+    'auth_time in the future': mint(uid, { claims: { auth_time: t + 3600 } }),
+    'unknown account': mint('uid-nobody'),
+    anonymous: mint(uid, { claims: { firebase: { sign_in_provider: 'anonymous', identities: {} } } }),
+    garbage: 'not-a-token-at-all-xxxxxxxxxxxxxxxx',
+    empty: ''
+  };
+  for (const [label, idToken] of Object.entries(cases)) {
+    for (const p of ['/2fa/status', '/2fa/setup', '/passkey/register/options']) {
+      const r = await call(p, { idToken });
+      assert.equal(r.status, 401, label + ' ' + p + ': 401 ' + JSON.stringify(r.body));
+      assert.equal(r.body.ok, false); assert.equal(r.body.error, 'unauthorized');
+    }
+  }
+});
+
+test('2FA session: a disabled account or a token from before a revoke (password reset) is refused', async () => {
+  const d = await makeUser('sess_disabled', { disabled: true });
+  assert.equal((await call('/2fa/status', { idToken: mint(d) })).status, 401, 'disabled account');
+  const t = now();
+  const v = await makeUser('sess_revoked', { validSince: String(t - 60) });
+  assert.equal((await call('/2fa/status', { idToken: mint(v, { claims: { auth_time: t - 3000, iat: t - 120 } }) })).status, 401, 'login from before the revoke');
+  assert.ok(isStatusOk(await call('/2fa/status', { idToken: mint(v, { claims: { auth_time: t - 10, iat: t - 10 } }) })), 'a new login after the revoke works');
+});
+
+test('2FA session: Google rotates its keys -> a token with the new key id still works (key list fetched again), the list is cached otherwise', async () => {
+  const uid = await makeUser('sess_rotate');
+  const n0 = calls.jwks;
+  assert.ok(isStatusOk(await call('/2fa/status', { idToken: mint(uid) })));
+  assert.equal(calls.jwks, n0, 'cached key list reused');
+  addKey('k2');
+  assert.ok(isStatusOk(await call('/2fa/status', { idToken: mint(uid, { kid: 'k2' }) })), 'new key id works');
+  assert.equal(calls.jwks, n0 + 1, 'fetched once for the new key id');
+});
+
+test('2FA session fails safely: Google keys or the account lookup unreachable -> 503 "not available right now" (not ok, not "log in again"), nothing changes', async () => {
+  const uid = await makeUser('sess_down');
+  addKey('k3'); // not cached yet, so the Worker must fetch the key list
+  jwksDown = true;
+  try {
+    for (const p of ['/2fa/status', '/2fa/setup']) {
+      const r = await call(p, { idToken: mint(uid, { kid: 'k3' }) });
+      assert.equal(r.status, 503, p + " key list down: 503 " + JSON.stringify(r.body)); assert.equal(r.body.error, "two_factor_unavailable");
+      assert.notEqual(r.body.ok, true); assert.notEqual(r.body.error, 'unauthorized');
+    }
+  } finally { jwksDown = false; }
+  adminDown = true;
+  try {
+    const r = await call('/2fa/setup', { idToken: mint(uid) });
+    assert.equal(r.status, 503, "account lookup down: 503"); assert.equal(r.body.error, "two_factor_unavailable"); assert.notEqual(r.body.ok, true);
+  } finally { adminDown = false; }
+  const af = await realFetch(`${FS}/v1/projects/${PROJECT}/databases/(default)/documents/authFactors/${uid}`, { headers: { Authorization: 'Bearer owner' } });
+  assert.equal(af.status, 404, 'no authFactors written while it was down');
+  assert.ok(isStatusOk(await call('/2fa/status', { idToken: mint(uid, { kid: 'k3' }) })), 'works again once Google answers');
+});

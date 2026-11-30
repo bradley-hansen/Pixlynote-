@@ -91,9 +91,71 @@ function tfaBackupCodes() {
 
 // ---- Firebase Auth: who is calling, the pxtfa claim, custom tokens ----
 function tfaJwtPayload(t) { try { return JSON.parse(new TextDecoder().decode(tfaB64uDecode(String(t).split(".")[1]))); } catch (e) { return {}; } }
+// Firebase ID tokens are checked here the way Firebase documents it (Google's securetoken keys + aud/iss/exp/iat/auth_time/sub),
+// then the account is read with the service account (disabled accounts and tokens issued before a revoke are refused).
+// accounts:lookup?key=<public web key> can't be used from the Worker: that key only works for requests coming from the
+// site's own pages (Google answers 403 API_KEY_HTTP_REFERRER_BLOCKED), which made every fresh login look logged out.
+// Bad or old token -> "" (401 unauthorized). Google keys or the account lookup unreachable -> throws (500, "not available").
+const TFA_JWKS_URL = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
+const TFA_SKEW = 300;
+let tfaJwksCache = { keys: null, until: 0 };
+async function tfaJwks(force) {
+  const now = Date.now();
+  if (!force && tfaJwksCache.keys && now < tfaJwksCache.until) return tfaJwksCache.keys;
+  const r = await fetch(TFA_JWKS_URL);
+  if (!r.ok) throw new Error("jwks " + r.status);
+  const d = await r.json();
+  if (!d || !Array.isArray(d.keys) || !d.keys.length) throw new Error("jwks empty");
+  const m = /max-age=(\d+)/.exec(r.headers.get("Cache-Control") || "");
+  const ttl = Math.min(Math.max(m ? Number(m[1]) : 3600, 60), 6 * 3600) * 1000;
+  tfaJwksCache = { keys: d.keys, until: now + ttl };
+  return d.keys;
+}
+async function tfaUserLookup(env, uid) {
+  const p = env.FIREBASE_PROJECT_ID || "pixlynote";
+  const bearer = await googleAccessToken(env);
+  const r = await fetch(`${tfaAuthBase(env)}/v1/projects/${p}/accounts:lookup`, { method: "POST", headers: { Authorization: "Bearer " + bearer, "Content-Type": "application/json" }, body: JSON.stringify({ localId: [uid] }) });
+  if (!r.ok) throw new Error("lookup " + r.status);
+  const d = await r.json();
+  return d && Array.isArray(d.users) ? d.users[0] || null : null;
+}
+async function tfaVerifyIdToken(env, t) {
+  if (env.AUTH_EMULATOR_BASE) return verifyFirebaseIdToken(env, t); // emulator tokens are unsigned; the emulator checks them
+  if (typeof t !== "string" || t.length < 20 || t.length > 4096) return "";
+  const parts = t.split(".");
+  if (parts.length !== 3) return "";
+  let h, c;
+  try { h = JSON.parse(new TextDecoder().decode(tfaB64uDecode(parts[0]))); c = JSON.parse(new TextDecoder().decode(tfaB64uDecode(parts[1]))); } catch (e) { return ""; }
+  if (!h || !c || h.alg !== "RS256" || typeof h.kid !== "string" || !h.kid) return "";
+  const p = env.FIREBASE_PROJECT_ID || "pixlynote";
+  const now = Math.floor(Date.now() / 1000);
+  const num = v => typeof v === "number" && isFinite(v);
+  if (c.aud !== p || c.iss !== "https://securetoken.google.com/" + p) return "";
+  if (typeof c.sub !== "string" || !c.sub || c.sub.length > 128) return "";
+  if (!num(c.exp) || c.exp <= now) return "";
+  if (!num(c.iat) || c.iat > now + TFA_SKEW) return "";
+  if (!num(c.auth_time) || c.auth_time > now + TFA_SKEW) return "";
+  let keys = await tfaJwks(false);
+  let jwk = keys.find(k => k && k.kid === h.kid);
+  if (!jwk) { keys = await tfaJwks(true); jwk = keys.find(k => k && k.kid === h.kid); }
+  if (!jwk || jwk.kty !== "RSA") return "";
+  let ok = false;
+  try {
+    const key = await crypto.subtle.importKey("jwk", { kty: "RSA", n: jwk.n, e: jwk.e, alg: "RS256", ext: true }, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+    ok = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, tfaB64uDecode(parts[2]), new TextEncoder().encode(parts[0] + "." + parts[1]));
+  } catch (e) { ok = false; }
+  if (!ok) return "";
+  const u = await tfaUserLookup(env, c.sub);
+  if (!u || u.localId !== c.sub || u.disabled === true) return "";
+  const validSince = Number(u.validSince || 0);
+  if (validSince && c.auth_time < validSince) return "";
+  return c.sub;
+}
+// null: not signed in (401). { down: true }: the check itself couldn't run (503, "not available right now").
 async function tfaCaller(env, body) {
   const t = typeof body.idToken === "string" ? body.idToken : "";
-  const uid = await verifyFirebaseIdToken(env, t); // accounts:lookup validates the token server-side
+  let uid = "";
+  try { uid = await tfaVerifyIdToken(env, t); } catch (e) { return { down: true }; }
   if (!uid) return null;
   const c = tfaJwtPayload(t);
   if (c.sub && c.sub !== uid) return null;
@@ -191,6 +253,7 @@ const tfaNeedsMfa = (who, f) => (who.tfaClaim || !!f.totpSecret) && !who.mfa;
 async function handleTfaStatus(req, env, cors, body) {
   if (!tfaAdminReady(env)) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
   const who = await tfaCaller(env, body);
+  if (who && who.down) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
   if (!who) return json({ ok: false, error: "unauthorized" }, 401, cors);
   const { f } = await afGet(env, who.uid);
   return json({ ok: true, totp: !!f.totpSecret, backupCodesLeft: f.totpSecret ? afList(f, "backup").length : 0, passkeys: pkPublic(afList(f, "passkeys")), sessionVerified: who.mfa }, 200, cors);
@@ -198,6 +261,7 @@ async function handleTfaStatus(req, env, cors, body) {
 async function handleTfaSetup(req, env, cors, body) {
   if (!tfaAdminReady(env)) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
   const who = await tfaCaller(env, body);
+  if (who && who.down) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
   if (!who) return json({ ok: false, error: "unauthorized" }, 401, cors);
   if (!(await tfaLimit(env, req, who.uid, "setup"))) return json({ ok: false, error: "rate_limited" }, 429, cors);
   const username = await tfaUsernameOf(env, who.uid);
@@ -212,6 +276,7 @@ async function handleTfaSetup(req, env, cors, body) {
 async function handleTfaEnable(req, env, cors, body) {
   if (!tfaAdminReady(env)) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
   const who = await tfaCaller(env, body);
+  if (who && who.down) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
   if (!who) return json({ ok: false, error: "unauthorized" }, 401, cors);
   if (!(await tfaLimit(env, req, who.uid, "code"))) return json({ ok: false, error: "rate_limited" }, 429, cors);
   const { f, updateTime } = await afGet(env, who.uid);
@@ -247,6 +312,7 @@ async function tfaCheckSecond(uid, f, body) {
 async function handleTfaVerify(req, env, cors, body) {
   if (!tfaAdminReady(env)) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
   const who = await tfaCaller(env, body);
+  if (who && who.down) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
   if (!who) return json({ ok: false, error: "unauthorized" }, 401, cors);
   if (!(await tfaLimit(env, req, who.uid, "code"))) return json({ ok: false, error: "rate_limited" }, 429, cors);
   const { f, updateTime } = await afGet(env, who.uid);
@@ -267,6 +333,7 @@ async function handleTfaVerify(req, env, cors, body) {
 async function handleTfaDisable(req, env, cors, body) {
   if (!tfaAdminReady(env)) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
   const who = await tfaCaller(env, body);
+  if (who && who.down) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
   if (!who) return json({ ok: false, error: "unauthorized" }, 401, cors);
   if (!(await tfaLimit(env, req, who.uid, "code"))) return json({ ok: false, error: "rate_limited" }, 429, cors);
   const { f, updateTime } = await afGet(env, who.uid);
@@ -349,6 +416,7 @@ async function pkRpHashOk(env, h) { return tfaBytesEq(h, new Uint8Array(await cr
 async function handlePasskeyRegisterOptions(req, env, cors, body) {
   if (!tfaAdminReady(env)) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
   const who = await tfaCaller(env, body);
+  if (who && who.down) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
   if (!who) return json({ ok: false, error: "unauthorized" }, 401, cors);
   if (!(await tfaLimit(env, req, who.uid, "pkreg"))) return json({ ok: false, error: "rate_limited" }, 429, cors);
   const username = await tfaUsernameOf(env, who.uid);
@@ -372,6 +440,7 @@ async function handlePasskeyRegisterOptions(req, env, cors, body) {
 async function handlePasskeyRegisterVerify(req, env, cors, body) {
   if (!tfaAdminReady(env)) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
   const who = await tfaCaller(env, body);
+  if (who && who.down) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
   if (!who) return json({ ok: false, error: "unauthorized" }, 401, cors);
   if (!(await tfaLimit(env, req, who.uid, "pkreg"))) return json({ ok: false, error: "rate_limited" }, 429, cors);
   const { f, updateTime } = await afGet(env, who.uid);
@@ -404,6 +473,7 @@ async function handlePasskeyRegisterVerify(req, env, cors, body) {
 async function handlePasskeyRemove(req, env, cors, body) {
   if (!tfaAdminReady(env)) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
   const who = await tfaCaller(env, body);
+  if (who && who.down) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
   if (!who) return json({ ok: false, error: "unauthorized" }, 401, cors);
   const { f, updateTime } = await afGet(env, who.uid);
   if (tfaNeedsMfa(who, f)) return json({ ok: false, error: "verify_first" }, 403, cors);
