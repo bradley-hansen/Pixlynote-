@@ -10498,7 +10498,8 @@ function syncLikedStateToPosts() {
           || typeof fb.runTransaction !== 'function' || typeof fb.setDoc !== 'function') {
         return { ok: false, step: 'connect', error: 'offline' };
       }
-      severConnectionsLocally(me, t, ts);
+      // Nothing changes on this device until every cloud step (and the block list save) succeeded:
+      // the caller applies applyBlockSeverLocally() only then, so a failed block still shows the connection.
       const db = fb.db, doc = fb.doc, deleteDoc = fb.deleteDoc, runTransaction = fb.runTransaction, setDoc = fb.setDoc;
       const steps = {};
       const fail = function (step, err) {
@@ -10531,17 +10532,24 @@ function syncLikedStateToPosts() {
           steps.theirConnected = 'queued';
         } catch (e2) { return fail('theirConnected', e2); }
       }
-      // Their Connected no longer lists me in the cloud (or the marker is queued): this device stops showing it now.
-      recordSeveredConnection(me, t, ts);
-      markViewedProfileSevered(me, t, ts);
       // 2) T out of my Connected
       try { steps.myConnected = await switchOff(me, t); } catch (e) { return fail('myConnected', e); }
       // 3) me out of T's Connections
       try { await deleteDoc(doc(db, 'users', t, 'followers', me)); steps.theirConnections = 'removed'; } catch (e) { return fail('theirConnections', e); }
       // 4) T out of my Connections
       try { await deleteDoc(doc(db, 'users', me, 'followers', t)); steps.myConnections = 'removed'; } catch (e) { return fail('myConnections', e); }
-      return { ok: true, steps: steps };
+      return { ok: true, steps: steps, ts: ts };
     }
+    // Called only after all four cloud changes and the block list save succeeded.
+    function applyBlockSeverLocally(meU, targetU, ts) {
+      const me = normalizeUsername(meU || ''), t = normalizeUsername(targetU || '');
+      if (!me || !t || me === t) return;
+      const at = Number(ts) || Date.now();
+      severConnectionsLocally(me, t, at);
+      recordSeveredConnection(me, t, at);
+      markViewedProfileSevered(me, t, at);
+    }
+    window.applyBlockSeverLocally = applyBlockSeverLocally;
     window.severConnectionsForBlock = severConnectionsForBlock;
 
     // The other side of a block: someone who blocked me left users/{me}/severedConnections/{them} because they could
@@ -13250,14 +13258,26 @@ function syncLikedStateToPosts() {
         changedLocal = setPrivacyListMember(kind, n, want);
         let sever = { ok: true };
         if (kind === 'blocks' && want) sever = await severConnectionsForBlock(me, n);
+        const repaintAfterRevert = function () {
+          if (kind !== 'blocks') return;
+          try { if (typeof refreshConnectionsUi === 'function') refreshConnectionsUi(); } catch (e) {}
+          try { if (state.viewedCreator && typeof updateCreatorFollowButton === 'function') updateCreatorFollowButton(state.viewedCreator); } catch (e) {}
+          try { if (typeof paintUserProfilePrivacyChrome === 'function') paintUserProfilePrivacyChrome(); } catch (e) {}
+        };
         if (!sever || !sever.ok) {
           if (changedLocal && privacyOwner() === me) setPrivacyListMember(kind, n, !want);
-          return { ok: false, error: (sever && sever.error) || 'write-failed', step: sever && sever.step };
+          repaintAfterRevert();
+          return { ok: false, error: (sever && sever.error) || 'write-failed', step: sever && sever.step, steps: sever && sever.steps };
         }
         const saved = await persistPrivacyList(kind);
         if (!saved || !saved.ok) {
           if (changedLocal && privacyOwner() === me) { setPrivacyListMember(kind, n, !want); }
-          return { ok: false, error: (saved && saved.error) || 'write-failed', step: 'list' };
+          repaintAfterRevert();
+          return { ok: false, error: (saved && saved.error) || 'write-failed', step: 'list', steps: sever && sever.steps };
+        }
+        if (kind === 'blocks' && want && !sever.local && privacyOwner() === me) {
+          // Every cloud step and the block list saved: only now does this device drop the connection.
+          applyBlockSeverLocally(me, n, sever.ts);
         }
         if (kind === 'blocks' && want) {
           // Save the switched-off Connected entry with the rest of this account's state (same as Disconnect does).
@@ -16494,7 +16514,7 @@ function syncLikedStateToPosts() {
           const userAvatar = c.userAvatar || (getCreatorInfo(c.user).avatar) || COMMUNITY_IMAGES[0];
           const isLiked = likedByHas(c.likedBy, curU);
           const likesCount = likedByCount(c.likedBy);
-          const repliesHtml = (c.replies || []).map(r => {
+          const repliesHtml = (c.replies || []).filter(r => typeof isCommentVisibleToViewer !== 'function' || isCommentVisibleToViewer(r)).map(r => {
             const rAvatar = r.userAvatar || (getCreatorInfo(r.user).avatar) || COMMUNITY_IMAGES[0];
             const rLiked = likedByHas(r.likedBy, curU);
             const rLikesCount = likedByCount(r.likedBy);
@@ -18460,11 +18480,11 @@ function syncLikedStateToPosts() {
         })()}
 
         <!-- Comments (excluding Spam) -->
-        ${(post.comments || []).filter(c => !c.isSpam).map(c => {
+        ${(post.comments || []).filter(c => !c.isSpam && (typeof isCommentVisibleToViewer !== 'function' || isCommentVisibleToViewer(c))).map(c => {
           const curU = normalizeUsername(state.currentUser && state.currentUser.username ? state.currentUser.username : 'bradley_hansen');
           const cLiked = likedByHas(c.likedBy, curU);
           const cLikesCount = likedByCount(c.likedBy);
-          const repliesHtml = (c.replies || []).map(r => {
+          const repliesHtml = (c.replies || []).filter(r => typeof isCommentVisibleToViewer !== 'function' || isCommentVisibleToViewer(r)).map(r => {
             const rLiked = likedByHas(r.likedBy, curU);
             const rLikesCount = likedByCount(r.likedBy);
             return `

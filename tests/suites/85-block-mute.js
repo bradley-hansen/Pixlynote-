@@ -331,17 +331,25 @@ module.exports = {
       accounts: ['personal', 'business'],
       covers: COVERS,
       async run({ page, a }) {
+        // cloud = what Firestore must hold afterwards. Steps run in order (their Connected, my Connected,
+        // their Connections, my Connections, block list); a step that succeeded before the failing one is not
+        // rolled back, every step after it never ran.
         const cases = [
-          { step: 'their Connected (entry write and marker both refused)', specs: [{ op: 'txset', path: '^users/blk_bob/content/profile$' }, { op: 'setDoc', path: '^users/blk_bob/severedConnections/' }] },
-          { step: 'my Connected', specs: [{ op: 'txset', path: '^users/reg_[a-z]+/content/profile$|^users/pixlynote/content/profile$' }] },
-          { step: 'their Connections', specs: [{ op: 'deleteDoc', path: '^users/blk_bob/followers/' }] },
-          { step: 'my Connections', specs: [{ op: 'deleteDoc', path: '/followers/blk_bob$' }] },
-          { step: 'block list', specs: [{ op: 'setDoc', path: '^blocks/' }] }
+          { step: 'their Connected (entry write and marker both refused)', specs: [{ op: 'txset', path: '^users/blk_bob/content/profile$' }, { op: 'setDoc', path: '^users/blk_bob/severedConnections/' }],
+            cloud: { theirOn: true, myOn: true, theirEdge: true, myEdge: true } },
+          { step: 'my Connected', specs: [{ op: 'txset', path: '^users/reg_[a-z]+/content/profile$|^users/pixlynote/content/profile$' }],
+            cloud: { theirOn: false, myOn: true, theirEdge: true, myEdge: true } },
+          { step: 'their Connections', specs: [{ op: 'deleteDoc', path: '^users/blk_bob/followers/' }],
+            cloud: { theirOn: false, myOn: false, theirEdge: true, myEdge: true } },
+          { step: 'my Connections', specs: [{ op: 'deleteDoc', path: '/followers/blk_bob$' }],
+            cloud: { theirOn: false, myOn: false, theirEdge: false, myEdge: true } },
+          { step: 'block list', specs: [{ op: 'setDoc', path: '^blocks/' }],
+            cloud: { theirOn: false, myOn: false, theirEdge: false, myEdge: false } }
         ];
         for (const c of cases) {
           await snapshotPage(page);
           try {
-            const me = await seedConnectedPair(page);
+            const me = await seedConnectedPair(page, { publicFollowing: true });
             for (const s of c.specs) await failWrite(page, s);
             await captureToasts(page);
             await openProfileMenuItem(page, T, 'btn-menu-block');
@@ -352,12 +360,106 @@ module.exports = {
             a.ok(!st.blocks.includes(T), c.step + ': blocks/{A} does not claim the block');
             const loc = await localState(page);
             a.ok(!loc.blocked, c.step + ': this device does not claim the block either');
+            // Fail safe: this device still shows the connection (no local sever without a saved block).
+            a.ok(loc.entryOn && loc.connected, c.step + ': My Connected still has B on this device: ' + JSON.stringify(loc));
+            a.ok(loc.followersRaw.includes(T) && loc.followersShown.includes(T), c.step + ': My Connections still has B on this device');
+            a.ok(await page.evaluate((T) => !localStorage.getItem('pixly_severed_' + normalizeUsername(state.currentUser.username)) || !JSON.parse(localStorage.getItem('pixly_severed_' + normalizeUsername(state.currentUser.username)))[T], T), c.step + ': no sever recorded on this device');
+            const ent = (e) => !!(e && e.isFollowing !== false);
+            a.equal(ent(st.theirEntry), c.cloud.theirOn, c.step + ': Firestore B\'s Connected entry for me: ' + JSON.stringify(st.theirEntry));
+            a.equal(ent(st.myEntry), c.cloud.myOn, c.step + ': Firestore my Connected entry for B: ' + JSON.stringify(st.myEntry));
+            a.equal(st.theirConnectionsEdge, c.cloud.theirEdge, c.step + ': Firestore users/B/followers/me');
+            a.equal(st.myConnectionsEdge, c.cloud.myEdge, c.step + ': Firestore users/me/followers/B');
+            a.ok(!st.marker, c.step + ': no marker left behind');
+            a.ok(st.zedEdge && st.zedEntry && st.zedEntry.isFollowing === true && st.otherFanEdge && st.connectedUserEntry && st.connectedUserEntry.isFollowing === true, c.step + ': unrelated connections untouched');
+            // The open profile of B on this device: Connected still lists me with You; counts follow the cloud.
+            const vp = await viewedProfileLists(page, T);
+            if (c.step.startsWith('their Connected')) {
+              a.ok(vp.connected.rows.includes(me) && vp.connected.youLabel && vp.connected.rows.includes('zed'), c.step + ': B\'s profile Connected still lists me (You) and zed: ' + JSON.stringify(vp.connected));
+              a.equal(vp.header.connected, '2', c.step + ': B\'s profile Connected count unchanged (2)');
+            }
+            a.equal(vp.header.connections, c.cloud.theirEdge ? '2' : '1', c.step + ': B\'s profile Connections count matches Firestore: ' + JSON.stringify(vp));
+            a.equal(vp.connections.rows.includes(me), c.cloud.theirEdge, c.step + ': B\'s profile Connections lists me only while the edge exists');
+            a.ok(vp.header.connectShown, c.step + ': not blocked: the profile still offers Connect/Connected');
+            await page.evaluate(() => { const m = document.getElementById('menu-user-profile-more'); if (m) m.classList.add('hidden'); });
             await page.click('#btn-user-profile-more');
             await page.waitForTimeout(60);
             a.equal((await localState(page)).menuLabel.trim(), 'Block', c.step + ': menu still offers Block (retry)');
           } finally {
             await restorePage(page);
           }
+        }
+      }
+    },
+    {
+      name: 'Live rules today (branch rules not deployed): writes to the other account refused -> Could not block and nothing changes here; with no active entry for me the block works',
+      accounts: ['personal'],
+      covers: COVERS,
+      async run({ page, a }) {
+        const liveRules = [{ op: 'txset', path: '^users/blk_bob/content/profile$' }, { op: 'setDoc', path: '^users/blk_bob/severedConnections/' }];
+        // 1) B has an active Connected entry for me: today's rules refuse both the entry write and the marker.
+        await snapshotPage(page);
+        try {
+          const me = await seedConnectedPair(page, { publicFollowing: true });
+          for (const s of liveRules) await failWrite(page, s);
+          await captureToasts(page);
+          await openProfileMenuItem(page, T, 'btn-menu-block');
+          const msgs = await waitToast(page, /Blocked @blk_bob|Could not block/);
+          a.ok(msgs.includes('Could not block @blk_bob. Please try again.') && !msgs.some((m) => /Blocked @/.test(m)), 'active entry: Could not block: ' + JSON.stringify(msgs));
+          const st = await storeState(page, me);
+          a.ok(st.theirEntry.isFollowing === true && st.myEntry.isFollowing === true && st.theirConnectionsEdge && st.myConnectionsEdge && !st.blocks.length && !st.marker, 'active entry: Firestore unchanged: ' + JSON.stringify(st));
+          a.equal(st.writes.filter((w) => /blk_bob|:blocks\//.test(w)).length, 0, 'active entry: no write about B or the block list landed: ' + JSON.stringify(st.writes));
+          const loc = await localState(page);
+          a.ok(!loc.blocked && loc.entryOn && loc.connected && loc.followersRaw.includes(T), 'active entry: nothing changed on this device: ' + JSON.stringify(loc));
+        } finally {
+          await restorePage(page);
+        }
+        // 2) B has no active entry for me (B never connected back): the block works on today's rules.
+        await snapshotPage(page);
+        try {
+          const me = await seedConnectedPair(page);
+          await page.evaluate(() => { window.__pfs.docs['users/blk_bob/content/profile'] = { following: [{ username: 'zed', isFollowing: true, updatedAt: 1 }] }; delete window.__pfs.docs['users/blk_bob/followers/' + normalizeUsername(state.currentUser.username)]; });
+          for (const s of liveRules) await failWrite(page, s);
+          await captureToasts(page);
+          await openProfileMenuItem(page, T, 'btn-menu-block');
+          const msgs = await waitToast(page, /Blocked @blk_bob|Could not block/);
+          a.ok(msgs.some((m) => /^Blocked @blk_bob/.test(m)), 'no entry for me: Blocked: ' + JSON.stringify(msgs));
+          const st = await storeState(page, me);
+          a.ok(st.blocks.includes(T) && !st.myConnectionsEdge && !st.theirConnectionsEdge && st.myEntry.isFollowing === false && !st.marker, 'no entry for me: block saved, my side severed: ' + JSON.stringify(st));
+          const loc = await localState(page);
+          a.ok(loc.blocked && !loc.entryOn && !loc.followersRaw.includes(T), 'no entry for me: this device severed');
+        } finally {
+          await restorePage(page);
+        }
+      }
+    },
+    {
+      name: 'Mute: the post detail view hides the muted account\'s replies (top level and nested); other replies stay; unmuted they show',
+      accounts: ['personal'],
+      covers: ['el:#modal-comments-list'],
+      async run({ page, a }) {
+        await snapshotPage(page);
+        try {
+          const read = async (muted) => page.evaluate(({ M, muted }) => {
+            const me = normalizeUsername(state.currentUser.username);
+            window._privacyLists.mutes = muted ? [M] : [];
+            state.posts = (state.posts || []).filter((x) => x && x.id !== 't85_own_p1').concat([{ id: 't85_own_p1', author: me, authorName: me, authorAvatar: '', image: '', caption: 'Mine', tags: [], likes: 0, isLiked: false, createdAtMs: Date.now(), timestamp: '1m ago', audience: 'everyone',
+              comments: [{ id: 1, user: M, text: 'Mia top reply' }, { id: 2, user: 'connected_user', text: 'Connected reply', replies: [{ id: 21, user: M, text: 'Mia nested reply' }, { id: 22, user: 'other_fan', text: 'Fan nested reply' }] }] }]);
+            openPostDetailModal('t85_own_p1');
+            const m = document.getElementById('modal-post-detail');
+            const t = (document.getElementById('modal-comments-list') || {}).innerText || '';
+            const out = { open: !!(m && !m.classList.contains('hidden')), miaTop: /Mia top reply/.test(t), miaNested: /Mia nested reply/.test(t), connected: /Connected reply/.test(t), fan: /Fan nested reply/.test(t) };
+            try { closePostDetailModal(); } catch (e) {}
+            return out;
+          }, { M, muted });
+          const mutedView = await read(true);
+          a.ok(mutedView.open, 'post detail opens');
+          a.ok(!mutedView.miaTop && !mutedView.miaNested, 'muted: Mia\'s replies are hidden: ' + JSON.stringify(mutedView));
+          a.ok(mutedView.connected && mutedView.fan, 'muted: other replies stay');
+          const plain = await read(false);
+          a.ok(plain.miaTop && plain.miaNested && plain.connected && plain.fan, 'not muted: every reply shows: ' + JSON.stringify(plain));
+        } finally {
+          await page.evaluate(() => { state.posts = (state.posts || []).filter((x) => x && x.id !== 't85_own_p1'); });
+          await restorePage(page);
         }
       }
     },
