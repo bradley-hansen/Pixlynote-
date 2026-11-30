@@ -35,7 +35,7 @@ const SKIP_CLICK_FNS = new Set([
 function classify(item) {
   const id = item.id || '';
   const key = item.key || '';
-  if (/^(tab-auth-|login-|signup-|btn-signup-|btn-auth-|btn-splash|splash-business-link|btn-toggle-auth|btn-toggle-signup|btn-toggle-password|btn-forgot|auth-|forgot-)/.test(id) || key.startsWith('nav:auth:') || key.startsWith('nav:shortcut:signup-') || key === 'href:https://digitalassetpro.io') {
+  if (/^(tab-auth-|login-|signup-|btn-signup-|btn-auth-|btn-splash|splash-business-link|splash-footer-|splash-desktop-|btn-toggle-auth|btn-toggle-signup|btn-toggle-password|btn-forgot|auth-|forgot-)/.test(id) || key.startsWith('nav:auth:') || key.startsWith('nav:shortcut:signup-') || key === 'href:https://digitalassetpro.io') {
     return 'signed-out';
   }
   return 'signed-in';
@@ -70,6 +70,10 @@ async function reveal(page, h, item) {
   }
 
   if (classify(item) === 'signed-out') {
+    if (/^splash-footer-/.test(id)) {
+      await page.evaluate(() => { if (typeof setAuthMode === 'function') setAuthMode('splash'); });
+      return;
+    }
     if (/signup|btn-signup|tab-auth-signup|login-email|login-fullname/.test(id + key + fn) && !/login-form|login-username|login-password|btn-auth-submit|tab-auth-login/.test(id)) {
       await h.openSignupForm(page);
     } else {
