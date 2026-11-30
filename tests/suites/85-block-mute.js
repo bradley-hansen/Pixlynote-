@@ -26,7 +26,7 @@ const on = (u, extra) => Object.assign({ username: u, fullName: u, avatar: '', i
 async function snapshotPage(page) {
   await page.evaluate(() => {
     const me = normalizeUsername(state.currentUser.username);
-    const keys = ['pixly_following_' + me, 'pixly_followers_' + me, 'pixly_blocks_' + me, 'pixly_mutes_' + me, 'pixly_followers_blk_bob', 'pixly_following_blk_bob'];
+    const keys = ['pixly_following_' + me, 'pixly_followers_' + me, 'pixly_blocks_' + me, 'pixly_mutes_' + me, 'pixly_followers_blk_bob', 'pixly_following_blk_bob', 'pixly_severed_' + me];
     const ls = {};
     keys.forEach((k) => { ls[k] = localStorage.getItem(k); });
     window.__t85 = {
@@ -60,6 +60,7 @@ async function restorePage(page) {
     try { hideProfileMenus(); } catch (e) {}
     ['modal-followers', 'modal-following', 'modal-viewed-connections'].forEach((id) => { const el = document.getElementById(id); if (el) el.classList.add('hidden'); });
     window.__t85 = null;
+    try { if (typeof detachViewedConnections === 'function') detachViewedConnections(); } catch (e) {}
     try { if (typeof renderFeed === 'function') renderFeed(); } catch (e) {}
   });
 }
@@ -110,6 +111,9 @@ async function seedConnectedPair(page, opts) {
   seed['users/' + me + '/followers/' + T] = { username: T, fullName: 'Bob Blocked', followedAt: 1 };
   seed['users/' + me + '/followers/other_fan'] = { username: 'other_fan', fullName: 'Other Fan', followedAt: 1 };
   seed['users/' + T] = { username: T, uid: 'uid-' + T, isPrivate: !!(opts && opts.privateTarget) };
+  // The profile listener reads users/{T}; the test mock has no content merge, so the open profile's copy of T's
+  // Connected list is given here (the same copy the app holds in memory before the block).
+  if (opts && opts.publicFollowing) seed['users/' + T].following = [on(me), on('zed')];
   seed['users/' + T + '/content/profile'] = { following: [on(me), on('zed')] };
   seed['users/' + T + '/followers/' + me] = { username: me, fullName: me, followedAt: 1 };
   seed['users/' + T + '/followers/zed'] = { username: 'zed', fullName: 'zed', followedAt: 1 };
@@ -185,9 +189,107 @@ function localState(page) {
   }, T);
 }
 
+// What the blocked account's open profile shows on this device: header counts and both tabs of the modal.
+async function viewedProfileLists(page, user) {
+  const out = {};
+  for (const kind of ['connected', 'connections']) {
+    await page.click(kind === 'connected' ? '#user-stat-following-btn' : '#user-stat-followers-btn');
+    await page.waitForTimeout(120);
+    out[kind] = await page.evaluate(() => {
+      const m = document.getElementById('modal-viewed-connections');
+      const rows = Array.from(m.querySelectorAll('#viewed-connections-list .viewed-conn-row')).map((r) => r.dataset.username);
+      const youLabel = Array.from(m.querySelectorAll('#viewed-connections-list span')).some((x) => x.textContent.trim() === 'You');
+      return {
+        open: !m.classList.contains('hidden'),
+        rows, youLabel,
+        connectedTab: (m.querySelector('#viewed-tab-connected-count') || {}).textContent,
+        connectionsTab: (m.querySelector('#viewed-tab-connections-count') || {}).textContent
+      };
+    });
+    await page.click('#btn-close-viewed-connections');
+    await page.waitForTimeout(60);
+  }
+  out.header = await page.evaluate(() => ({
+    connections: (document.getElementById('user-profile-followers-count') || {}).textContent,
+    connected: (document.getElementById('user-profile-following-count') || {}).textContent,
+    connectShown: !!(document.getElementById('user-profile-connect-split') && document.getElementById('user-profile-connect-split').offsetParent),
+    messageShown: !!(document.getElementById('btn-user-profile-message') && document.getElementById('btn-user-profile-message').offsetParent)
+  }));
+  return out;
+}
+
 module.exports = {
   name: 'Block and Mute',
   tests: [
+    {
+      name: 'Block: the blocked account\'s open profile stops listing me at once (Connected and Connections modal, header counts), cloud write or marker; Unblock does not bring it back',
+      accounts: ['personal', 'business', 'empty', 'pixlynote'],
+      covers: ['el:#user-stat-following-btn', 'el:#user-stat-followers-btn', 'el:#btn-close-viewed-connections', 'el:#user-profile-connect-split', 'el:#btn-user-profile-message'],
+      async run({ page, a }) {
+        const cases = [
+          { name: 'cloud write', specs: [] },
+          { name: 'refused write -> marker', specs: [{ op: 'txset', path: '^users/blk_bob/content/profile$' }] }
+        ];
+        for (const c of cases) {
+          await snapshotPage(page);
+          try {
+            const me = await seedConnectedPair(page, { publicFollowing: true });
+            await page.evaluate((u) => { viewUserProfile(u); }, T);
+            await page.waitForTimeout(250);
+            const before = await viewedProfileLists(page, T);
+            a.ok(before.connected.rows.includes(me) && before.connected.rows.includes('zed') && before.connected.youLabel, c.name + ': before: Connected lists me (You) and zed: ' + JSON.stringify(before.connected));
+            a.equal(before.header.connected, '2', c.name + ': before: Connected count 2');
+            a.ok(before.connections.rows.includes(me), c.name + ': before: Connections lists me');
+            a.ok(before.header.connectShown && before.header.messageShown, c.name + ': before: Connect and Message shown');
+            for (const s of c.specs) await failWrite(page, s);
+            await captureToasts(page);
+            await page.evaluate(() => { const m = document.getElementById('menu-user-profile-more'); if (m) m.classList.add('hidden'); });
+            await page.click('#btn-user-profile-more');
+            await page.waitForTimeout(80);
+            await page.click('#btn-menu-block');
+            const msgs = await waitToast(page, /Blocked @blk_bob|Could not block/);
+            a.ok(msgs.some((m) => /^Blocked @blk_bob/.test(m)), c.name + ': says Blocked: ' + JSON.stringify(msgs));
+            const st = await storeState(page, me);
+            if (c.name === 'cloud write') {
+              a.ok(st.theirEntry && st.theirEntry.isFollowing === false && !st.marker, 'Firestore: their entry for me isFollowing false: ' + JSON.stringify(st.theirEntry));
+            } else {
+              a.ok(st.theirEntry && st.theirEntry.isFollowing === true && st.marker && st.marker.username === me, 'Firestore: entry write refused, marker written: ' + JSON.stringify({ e: st.theirEntry, m: st.marker }));
+            }
+            a.ok(!st.theirConnectionsEdge && !st.myConnectionsEdge && st.zedEdge && st.zedEntry && st.zedEntry.isFollowing === true, c.name + ': edges gone, zed untouched');
+            const after = await viewedProfileLists(page, T);
+            a.ok(after.connected.open, c.name + ': Connected modal opens');
+            a.ok(!after.connected.rows.includes(me) && !after.connected.youLabel, c.name + ': after: Connected no longer lists me (no You): ' + JSON.stringify(after.connected));
+            a.ok(after.connected.rows.includes('zed'), c.name + ': after: zed stays in Connected');
+            a.equal(after.connected.connectedTab, '1', c.name + ': after: Connected tab count dropped to 1');
+            a.equal(after.header.connected, '1', c.name + ': after: profile Connected count dropped to 1');
+            a.ok(!after.connections.rows.includes(me) && after.connections.rows.includes('zed'), c.name + ': after: Connections without me, zed stays: ' + JSON.stringify(after.connections));
+            a.equal(after.header.connections, '1', c.name + ': after: profile Connections count 1');
+            a.ok(!after.header.connectShown && !after.header.messageShown, c.name + ': blocked profile shows no Connect or Message');
+            // Connect while blocked never re-creates an edge (fail safe).
+            const n0 = await page.evaluate(() => window.__pfs.writes.length);
+            await page.evaluate((T) => window.toggleFollowCreator(T, null), T);
+            await page.waitForTimeout(150);
+            const st2 = await storeState(page, me);
+            a.ok(!st2.theirConnectionsEdge && !st2.myConnectionsEdge && st2.writes.length === n0, c.name + ': Connect while blocked writes nothing');
+            a.ok((await waitToast(page, /Unblock them to connect/)).some((m) => /Unblock them to connect/.test(m)), c.name + ': says to unblock first');
+            // Unblock: the profile still does not list me.
+            await page.evaluate(() => { const m = document.getElementById('menu-user-profile-more'); if (m) m.classList.add('hidden'); });
+            await page.click('#btn-user-profile-more');
+            await page.waitForTimeout(80);
+            await page.click('#btn-menu-block');
+            a.ok((await waitToast(page, /^Unblocked @blk_bob/)).some((m) => /^Unblocked @blk_bob/.test(m)), c.name + ': Unblocked');
+            await page.evaluate((u) => { viewUserProfile(u); }, T);
+            await page.waitForTimeout(250);
+            const unb = await viewedProfileLists(page, T);
+            a.ok(!unb.connected.rows.includes(me) && unb.connected.rows.includes('zed') && unb.header.connected === '1', c.name + ': after Unblock: still not in their Connected: ' + JSON.stringify(unb));
+            a.ok(!unb.connections.rows.includes(me), c.name + ': after Unblock: still not in their Connections');
+            a.ok(unb.header.connectShown && unb.header.messageShown, c.name + ': after Unblock: Connect and Message are back (a new Connect is needed)');
+          } finally {
+            await restorePage(page);
+          }
+        }
+      }
+    },
     {
       name: 'Block: removes all four connection references in Firestore and on this device, then says Blocked (all account types)',
       accounts: ['personal', 'business', 'empty', 'pixlynote'],

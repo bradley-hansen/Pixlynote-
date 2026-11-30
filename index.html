@@ -690,6 +690,7 @@
     body.privileged-read-only:not(.priv-grant-note) #note-composer-panel.is-expanded {
       display: none !important;
     }
+    .pixly-blocked-hide { display: none !important; }
     .pixly-delegate-badge { display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px 1px 2px; border-radius: 9999px; background: #eef2ff; color: #4338ca; font-size: 10px; font-weight: 700; line-height: 16px; white-space: nowrap; vertical-align: middle; }
     .pixly-delegate-badge img { width: 14px; height: 14px; border-radius: 9999px; object-fit: cover; }
     #privileged-readonly-banner .priv-banner-btn { margin-left: 6px; padding: 2px 8px; border-radius: 9999px; background: #fff; color: #3730a3; font-weight: 800; font-size: 10px; cursor: pointer; }
@@ -10404,6 +10405,52 @@ function syncLikedStateToPosts() {
     }
     window.markFollowingEntryOff = markFollowingEntryOff;
 
+    // This device remembers when it severed ME from T (block). T's Connected list as shown here then never
+    // lists me from an entry older than that, even before T's own app has applied a severedConnections marker,
+    // or while T's cloud doc is still the copy loaded before the block. A newer entry (T connects again later)
+    // shows normally. While T is blocked, I am never shown in T's lists.
+    function recordSeveredConnection(me, t, ts) {
+      try {
+        const key = 'pixly_severed_' + me;
+        const m = JSON.parse(localStorage.getItem(key) || '{}') || {};
+        m[t] = Math.max(Number(m[t]) || 0, Number(ts) || Date.now());
+        localStorage.setItem(key, JSON.stringify(m));
+      } catch (e) {}
+    }
+    function severedConnectionTs(me, t) {
+      try { const m = JSON.parse(localStorage.getItem('pixly_severed_' + me) || '{}') || {}; return Number(m[t]) || 0; } catch (e) { return 0; }
+    }
+    function isViewerSeveredEntry(ownerU, entry) {
+      const me = normalizeUsername((state.currentUser && state.currentUser.username) || '');
+      const owner = normalizeUsername(ownerU || '');
+      if (!me || me === 'guest' || !owner || owner === me || !entry || normalizeUsername(entry.username || entry) !== me) return false;
+      if (typeof isBlocked === 'function' && isBlocked(owner)) return true;
+      const sev = severedConnectionTs(me, owner);
+      if (!sev) return false;
+      const at = Number(entry.updatedAt) || Number(entry.followedAt) || Number(entry.id) || 0;
+      return at <= sev;
+    }
+    function viewedVisibleEntries(ownerU, arr) {
+      return (Array.isArray(arr) ? arr : []).filter(function (x) { return !isViewerSeveredEntry(ownerU, x); });
+    }
+    window.recordSeveredConnection = recordSeveredConnection;
+    window.isViewerSeveredEntry = isViewerSeveredEntry;
+    window.viewedVisibleEntries = viewedVisibleEntries;
+    // An open profile of T must repaint at once without me (counts and the Connections/Connected modal).
+    function markViewedProfileSevered(me, t, ts) {
+      try {
+        const v = window._viewedConn;
+        if (!v || v.user !== t) return;
+        v.connected = markFollowingEntryOff(v.connected || [], me, ts).next;
+        if (v.doc && Array.isArray(v.doc.following)) v.doc = Object.assign({}, v.doc, { following: markFollowingEntryOff(v.doc.following, me, ts).next });
+        v.connections = (v.connections || []).filter(function (f) { return normalizeUsername((f && f.username) || '') !== me; });
+        if (state.viewedCreator && normalizeUsername(state.viewedCreator.username) === t && Array.isArray(state.viewedCreator.following)) {
+          state.viewedCreator.following = markFollowingEntryOff(state.viewedCreator.following, me, ts).next;
+        }
+        if (typeof renderViewedConnections === 'function') renderViewedConnections();
+      } catch (e) {}
+    }
+
     // This device's copies (lists, counts, cached Connections) match at once.
     function severConnectionsLocally(me, t, ts) {
       try {
@@ -10446,7 +10493,7 @@ function syncLikedStateToPosts() {
       if (!me || me === 'guest' || !t || t === me) return { ok: false, step: 'input', error: 'invalid' };
       const ts = Date.now();
       const fb = window.firebase;
-      if (!fb) { severConnectionsLocally(me, t, ts); return { ok: true, local: true }; }
+      if (!fb) { severConnectionsLocally(me, t, ts); recordSeveredConnection(me, t, ts); markViewedProfileSevered(me, t, ts); return { ok: true, local: true }; }
       if (!window.firebaseReady || !fb.db || typeof fb.doc !== 'function' || typeof fb.deleteDoc !== 'function'
           || typeof fb.runTransaction !== 'function' || typeof fb.setDoc !== 'function') {
         return { ok: false, step: 'connect', error: 'offline' };
@@ -10484,6 +10531,9 @@ function syncLikedStateToPosts() {
           steps.theirConnected = 'queued';
         } catch (e2) { return fail('theirConnected', e2); }
       }
+      // Their Connected no longer lists me in the cloud (or the marker is queued): this device stops showing it now.
+      recordSeveredConnection(me, t, ts);
+      markViewedProfileSevered(me, t, ts);
       // 2) T out of my Connected
       try { steps.myConnected = await switchOff(me, t); } catch (e) { return fail('myConnected', e); }
       // 3) me out of T's Connections
@@ -14301,6 +14351,12 @@ function syncLikedStateToPosts() {
           banner.classList.add('hidden');
         }
       }
+      // A blocked profile offers no Connect or Message (Unblock stays in the ... menu).
+      const blockedView = !!(n && isBlocked(n));
+      ['user-profile-connect-split', 'btn-user-profile-message'].forEach(function (id) {
+        const el = document.getElementById(id);
+        if (el) el.classList.toggle('pixly-blocked-hide', blockedView);
+      });
     }
     function hideProfileMenus() {
       ['menu-user-profile-cf', 'menu-user-profile-more'].forEach(function (id) {
@@ -22452,6 +22508,11 @@ function syncLikedStateToPosts() {
       const cleanU = normalizeUsername(username);
       if (!cleanU) return;
       const alreadyConnected = (typeof isUserFollowingCreator === 'function') && isUserFollowingCreator(cleanU);
+      if (!alreadyConnected && typeof isBlocked === 'function' && isBlocked(cleanU)) {
+        // Blocked: Connect must not re-create any of the severed references. Unblock first.
+        if (typeof showToast === 'function') showToast('You blocked @' + cleanU + '. Unblock them to connect.');
+        return;
+      }
       if (alreadyConnected && !(opts && opts.confirmed === true)) {
         const fallbackAnchor = (state.viewedCreator && normalizeUsername(state.viewedCreator.username) === cleanU)
           ? document.getElementById('btn-user-profile-follow')
@@ -22739,13 +22800,15 @@ function syncLikedStateToPosts() {
         renderReplies(u, 'user-profile-replies-list');
       }
       if (Array.isArray(d.following)) vc.following = d.following;
+      const connectedSrc = (typeof viewedVisibleEntries === 'function') ? viewedVisibleEntries(u, vc.following || d.following || []) : (vc.following || d.following || []);
       const connectedN = (typeof storedFollowingCount === 'function')
-        ? storedFollowingCount(vc.following || d.following || [], u)
+        ? storedFollowingCount(connectedSrc, u)
         : 0;
       vc.followingCount = String(connectedN);
       let followersN = 0;
       if (window._viewedConn && window._viewedConn.user === u && Array.isArray(window._viewedConn.connections)) {
-        followersN = (typeof cleanConnectionsList === 'function') ? cleanConnectionsList(window._viewedConn.connections, u).length : window._viewedConn.connections.length;
+        const vconns = (typeof viewedVisibleEntries === 'function') ? viewedVisibleEntries(u, window._viewedConn.connections) : window._viewedConn.connections;
+        followersN = (typeof cleanConnectionsList === 'function') ? cleanConnectionsList(vconns, u).length : vconns.length;
       } else if (Array.isArray(d.followers)) {
         followersN = (typeof cleanConnectionsList === 'function') ? cleanConnectionsList(d.followers, u).length : d.followers.length;
       }
@@ -22770,8 +22833,9 @@ function syncLikedStateToPosts() {
       if (!v) return;
       const vc = state.viewedCreator;
       if (!vc || normalizeUsername(vc.username) !== v.user) return;
-      const conns = cleanConnectionsList(v.connections || [], v.user);
-      const connected = getActiveConnectedEntries(v.connected || [], v.user);
+      const visible = (typeof viewedVisibleEntries === 'function') ? viewedVisibleEntries : function (o, a) { return a || []; };
+      const conns = cleanConnectionsList(visible(v.user, v.connections || []), v.user);
+      const connected = getActiveConnectedEntries(visible(v.user, v.connected || []), v.user);
       vc.followersCount = String(conns.length);
       vc.followingCount = String(connected.length);
       const setText = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
@@ -22947,13 +23011,14 @@ function syncLikedStateToPosts() {
       const v = window._viewedConn;
       if (!m || !v) return;
       const kind = m.dataset.kind === 'connected' ? 'connected' : 'connections';
-      const items = kind === 'connected' ? getActiveConnectedEntries(v.connected || [], v.user) : cleanConnectionsList(v.connections || [], v.user);
+      const visible = (typeof viewedVisibleEntries === 'function') ? viewedVisibleEntries : function (o, a) { return a || []; };
+      const items = kind === 'connected' ? getActiveConnectedEntries(visible(v.user, v.connected || []), v.user) : cleanConnectionsList(visible(v.user, v.connections || []), v.user);
       const me = connNorm(state.currentUser && state.currentUser.username);
       const titleEl = m.querySelector('#viewed-connections-title');
       if (titleEl) titleEl.textContent = kind === 'connected' ? 'Connected' : connectionsWord(items.length);
       const cnt = m.querySelector('#viewed-connections-count'); if (cnt) cnt.textContent = items.length.toLocaleString();
-      const connsN = cleanConnectionsList(v.connections || [], v.user).length;
-      const connectedN = getActiveConnectedEntries(v.connected || [], v.user).length;
+      const connsN = cleanConnectionsList(visible(v.user, v.connections || []), v.user).length;
+      const connectedN = getActiveConnectedEntries(visible(v.user, v.connected || []), v.user).length;
       const tConn = m.querySelector('#viewed-tab-connections-count'); if (tConn) tConn.textContent = connsN.toLocaleString();
       const tCted = m.querySelector('#viewed-tab-connected-count'); if (tCted) tCted.textContent = connectedN.toLocaleString();
       const TAB_ON = "viewed-conn-tab flex-1 py-1.5 text-xs font-bold rounded-lg bg-white text-neutral-900 shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5";
