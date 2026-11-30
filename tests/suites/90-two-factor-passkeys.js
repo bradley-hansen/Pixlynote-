@@ -275,12 +275,15 @@ module.exports = {
       accounts: ['personal'],
       covers: COVERS,
       async run({ page, h, a }) {
-        // 1) Harness default: no Firebase Auth session for this account.
-        await openView(page, h);
-        let v = await view(page);
-        a.equal(v.pill, 'Unavailable', 'no login: Unavailable'); a.ok(!v.turnOn && !v.addPk, 'no buttons that cannot work');
-        a.match(v.unavailable, /log out and log in again/i, 'says what to do');
+        // openView acts as OWN on this shared account page; keep the page's own user and put it back in finally so later
+        // suites on this page still run as their account (setupAuth's snapshot is taken after openView here).
+        const pageUser = await page.evaluate(() => ({ cu: Object.assign({}, state.currentUser), loggedIn: state.isLoggedIn, authU: window._pixlyAuthUsername || '' }));
         try {
+          // 1) Harness default: no Firebase Auth session for this account.
+          await openView(page, h);
+          let v = await view(page);
+          a.equal(v.pill, 'Unavailable', 'no login: Unavailable'); a.ok(!v.turnOn && !v.addPk, 'no buttons that cannot work');
+          a.match(v.unavailable, /log out and log in again/i, 'says what to do');
           await setupAuth(page, SEED, ACCTS, PLAIN); // signed in as another account (delegate-like)
           await openView(page, h);
           v = await view(page);
@@ -299,7 +302,10 @@ module.exports = {
           v = await view(page);
           a.equal(v.pill, 'Unavailable', 'unexpected reply shape: Unavailable');
           await shot(page, 'view-unavailable-390');
-        } finally { await teardownAuth(page); }
+        } finally {
+          await teardownAuth(page);
+          await page.evaluate((p) => { state.currentUser = p.cu; state.isLoggedIn = p.loggedIn; window._pixlyAuthUsername = p.authU; }, pageUser).catch(() => {});
+        }
       }
     },
     {

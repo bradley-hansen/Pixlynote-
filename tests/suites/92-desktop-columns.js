@@ -50,8 +50,15 @@ module.exports = {
       name: 'Desktop columns: phones (375, 390) keep the single column, bottom dock and header exactly as before; no side columns',
       accounts: ['personal'],
       covers: COVERS,
-      async run({ page, h, a }) {
+      async run({ page, h, a, account }) {
         try {
+          // Start from a fresh phone-sized load of this account, as the runner does for each account page: earlier suites share
+          // this page and may have shown it at desktop widths (which rightly fills the right column), so "never rendered on
+          // phones" is only meaningful on a page that has not been desktop-sized yet.
+          await size(page, 390, 812);
+          await h.loadApp(page, { port: Number(new URL(page.url()).port) });
+          await h.loginAs(page, account);
+          await h.installAppStubs(page);
           for (const w of [375, 390]) {
             await size(page, w, 812);
             await h.gotoMainTab(page, 'feed'); await tick(page, 200);
