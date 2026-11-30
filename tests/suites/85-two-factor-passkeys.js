@@ -16,7 +16,7 @@ const { installPixlyMockFirestore, uninstallPixlyMockFirestore } = require('../h
 
 const SHOTS = path.join(__dirname, '..', '..', 'shots', 'twofa');
 const COVERS = [
-  'el:#btn-ac-open-2fa', 'el:#ac-view-2fa', 'el:#ac-2fa-status-pill', 'el:#ac-2fa-summary-badge', 'el:#btn-ac-2fa-turn-on',
+  'el:#btn-ac-open-2fa', 'el:#btn-ac-sa-tab-security', 'el:#ac-view-2fa', 'el:#ac-2fa-status-pill', 'el:#ac-2fa-summary-badge', 'el:#btn-ac-2fa-turn-on',
   'el:#ac-2fa-setup', 'el:#ac-2fa-qr', 'el:#ac-2fa-secret', 'el:#btn-ac-2fa-copy-key', 'el:#ac-2fa-otpauth-link',
   'el:#ac-2fa-code-input', 'el:#btn-ac-2fa-cancel-setup', 'el:#btn-ac-2fa-verify-btn', 'el:#ac-2fa-backup',
   'el:#ac-2fa-backup-list', 'el:#btn-ac-2fa-copy-backup', 'el:#btn-ac-2fa-backup-done', 'el:#ac-2fa-on',
@@ -228,7 +228,17 @@ async function openView(page, h) {
     setAccountCenterView('securityAccess');
   }, OWN);
   await tick(page, 120);
-  await page.click('#btn-ac-open-2fa');
+  // Another suite may have left the Apps and sessions tab open; pick Security the way a person would.
+  await page.click('#btn-ac-sa-tab-security');
+  await tick(page, 80);
+  await page.click('#btn-ac-open-2fa', { timeout: 6000 }).catch(async (e) => {
+    const d = await page.evaluate(() => {
+      const chain = []; let el = document.getElementById('btn-ac-open-2fa');
+      while (el && el !== document.body) { const cs = getComputedStyle(el); if (cs.display === 'none' || cs.visibility === 'hidden' || el.classList.contains('hidden')) chain.push((el.id || el.tagName) + ':' + cs.display + '/' + cs.visibility); el = el.parentElement; }
+      return { chain, vp: [innerWidth, innerHeight], user: state.currentUser && state.currentUser.username, li: state.isLoggedIn };
+    });
+    throw new Error(e.message.split('\n')[0] + ' DIAG ' + JSON.stringify(d));
+  });
   await page.waitForFunction(() => { const p = document.getElementById('ac-2fa-status-pill'); return p && p.textContent !== '…'; }, null, { timeout: 5000 });
   await tick(page, 80);
 }

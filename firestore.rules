@@ -578,7 +578,7 @@ service cloud.firestore {
     match /{collection}/{document=**} {
       // Admin tools only. posts/ and users/ have their own rules above (the admin bypass of private content is
       // a separate decision: adminSeesPrivate()).
-      allow read, write: if isAdmin() && !(collection in ['posts', 'users', 'promoteSettings', 'authFactors']);
+      allow read, write: if isAdmin() && !(collection in ['posts', 'users', 'promoteSettings']) && collection != 'authFactors';
     }
   }
 }
