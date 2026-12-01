@@ -2,7 +2,7 @@
 
 /**
  * Nov 28, 2026 Terms update + legacy 30+30 client side + Account standing card.
- *  - Exact Section 1 second paragraph, Section 10, Last updated, PIXLY_TOS_VERSION.
+ *  - Exact Section 1 second paragraph, Section 11 (Changes), Last updated, PIXLY_TOS_VERSION.
  *  - "Decline and delete my account" in the consent modal (success and failure).
  *  - Day 30-60 Terms hold screen: Review Terms & Restore (success and failure), Or permanently delete, Log out.
  *  - Login does not auto-reactivate a Terms-disabled account; a self-deactivated one still does.
@@ -104,7 +104,7 @@ module.exports = {
   name: 'Legacy Terms 30+30 and Account standing',
   tests: [
     {
-      name: 'Legacy terms: Unit: Section 1 second paragraph, Section 10, Last updated Nov 28 (2 places), and version 2026-11-28 are exact',
+      name: 'Legacy terms: Unit: Section 1 second paragraph, Section 11, Last updated December 6 (2 places), and version 2026-12-06 are exact',
       accounts: ['personal'],
       covers: ['el:#policy-section-tos'],
       async run(ctx) {
@@ -116,17 +116,18 @@ module.exports = {
         const re = /<p>([\s\S]*?)<\/p>/g; let m;
         while ((m = re.exec(sec))) paras.push(norm(m[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&')));
         a.ok(paras.includes(S1_P2), 'Section 1 second paragraph is exact');
-        a.ok(paras.includes(S10), 'Section 10 text is exact');
+        a.ok(paras.includes(S10), 'Section 11 (Changes) text is exact');
         const s1 = sec.slice(sec.indexOf('1. ACCEPTANCE OF TERMS'), sec.indexOf('2. ELIGIBILITY'));
         a.ok(norm(s1).includes(S1_P2), 'The new paragraph sits inside Section 1');
-        a.ok(/<h4[^>]*>10\. CHANGES TO THESE TERMS<\/h4>/.test(sec), 'Section 10 heading is present');
-        a.equal((html.match(/Last updated: November 28, 2026/g) || []).length, 2, 'Last updated November 28, 2026 appears twice');
+        a.ok(/<h4[^>]*>11\. CHANGES TO THESE TERMS<\/h4>/.test(sec), 'Section 11 heading is present');
+        a.equal((html.match(/Last updated: December 6, 2026/g) || []).length, 2, 'Last updated December 6, 2026 appears twice');
+        a.ok(!/Last updated: November 28, 2026/.test(html), 'No stale Last updated November 28, 2026');
         a.ok(!/Last updated: November 23, 2026/.test(html), 'No stale November 23 Last updated');
-        a.ok(/window\.PIXLY_TOS_VERSION = '2026-11-28';/.test(html), 'PIXLY_TOS_VERSION is 2026-11-28');
+        a.ok(/window\.PIXLY_TOS_VERSION = '2026-12-06';/.test(html), 'PIXLY_TOS_VERSION is 2026-12-06');
       }
     },
     {
-      name: 'Legacy terms: E2E: the consent modal shows the new paragraph, Section 10, and Last updated November 28, 2026; an account that already agreed (older version) is not prompted',
+      name: 'Legacy terms: E2E: the consent modal shows the new paragraph, Section 11, and Last updated December 6, 2026; an account that already agreed (older version) is not prompted',
       accounts: ['personal'],
       covers: ['el:#tos-consent-modal', 'el:#tos-consent-panel'],
       async run(ctx) {
@@ -137,8 +138,8 @@ module.exports = {
           a.ok(await waitFor(page, () => window.pixlyTos.isOpen()), 'Modal opens for an account with no consent');
           const txt = norm(await TEXT(page, '#tos-consent-panel'));
           a.ok(txt.includes(S1_P2), 'Modal includes the Section 1 paragraph');
-          a.ok(txt.includes('10. CHANGES TO THESE TERMS') && txt.includes(S10), 'Modal includes Section 10');
-          a.ok(/November 28, 2026/.test(await TEXT(page, '#tos-consent-updated')), 'Modal header shows Last updated November 28, 2026');
+          a.ok(txt.includes('11. CHANGES TO THESE TERMS') && txt.includes(S10), 'Modal includes Section 11');
+          a.ok(/December 6, 2026/.test(await TEXT(page, '#tos-consent-updated')), 'Modal header shows Last updated December 6, 2026');
           a.ok(!(await visible(page, '#tos-consent-hold-note')), 'No Terms-disabled note for a normal legacy account');
           await page.evaluate(() => window.pixlyTos.hide());
           // Already agreed under 2026-11-23: no re-prompt.
@@ -249,7 +250,7 @@ module.exports = {
           await page.click('#btn-tos-consent-agree');
           a.ok(await waitFor(page, () => !window.pixlyTos.isOpen() && !window.pixlyTos.isHoldOpen()), 'Modal and hold screen close');
           const doc = await mockDoc(page, 'users/' + u);
-          a.ok(doc.tosAcceptedAt > 0 && doc.tosVersion === '2026-11-28', 'Consent recorded');
+          a.ok(doc.tosAcceptedAt > 0 && doc.tosVersion === '2026-12-06', 'Consent recorded');
           a.equal(doc.deactivated, false, 'Reactivated');
           a.equal(doc.deactivationReason, null, 'Reason cleared');
           a.equal(doc.scheduledDeletionAt, null, 'Deletion cleared');
