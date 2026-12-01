@@ -68,7 +68,8 @@ async function installAuthModel(page, opts) {
       const pd = [{ providerId: 'password', email: M.accounts[uid].username + '@users.pixlynote.test' }];
       if (M.linkedTo === uid) pd.push({ providerId: 'google.com', email: M.googleEmail });
       return { uid, isAnonymous: false, email: M.accounts[uid].username + '@users.pixlynote.test', providerData: pd,
-        getIdTokenResult: async () => ({ claims: M.accounts[uid].tfa ? { pxtfa: true } : {} }) };
+        getIdTokenResult: async () => ({ claims: M.accounts[uid].tfa ? { pxtfa: true } : {} }),
+        getIdToken: async () => 'idt.' + uid + '.0' };
     }
     M.accountUser = accountUser;
     window.__prevFirebase = window.firebase || {};
@@ -504,6 +505,133 @@ module.exports = {
             delete window.__acPrevFb; delete window.__acPrevAuthU;
             try { closeAccountCenterModal(); } catch (e) {}
           }).catch(() => {});
+        }
+      }
+    },
+    {
+      name: 'Google link (bug t1426u): after link + logout, Google from the signed-out home shows the REAL 2FA prompt and signs in (phone and laptop)',
+      accounts: ['signed-out'],
+      covers: ['el:#btn-splash-google', 'listener:#btn-splash-google:click', 'handler:handleGoogleSignIn', 'el:#login-2fa-modal', 'el:#login-2fa-code', 'el:#btn-login-2fa-submit', 'el:#btn-login-2fa-cancel'],
+      async run({ page, h, a }) {
+        const ROUTE = /workers\.dev\/2fa\/verify/;
+        const calls = [];
+        await page.route(ROUTE, async (route) => {
+          let body = {}; try { body = JSON.parse(route.request().postData() || '{}'); } catch (e) {}
+          calls.push(body);
+          if (body.code === '123456') return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify({ ok: true, customToken: 'ct.uid-reg-personal', usedBackupCode: false, backupCodesLeft: 10 }) });
+          return route.fulfill({ status: 400, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify({ ok: false, error: 'wrong_code' }) });
+        });
+        try {
+          for (const [w, ht, label] of [[390, 844, 'phone'], [1366, 768, 'laptop']]) {
+            await page.setViewportSize({ width: w, height: ht });
+            await installAuthModel(page, { googleEmail: 'brad.other@gmail.com', accounts: { 'uid-reg-personal': { username: 'reg_personal', tfa: false } } });
+            // Real 2FA prompt from here on (not the stub), and a real-shaped custom-token swap.
+            await page.evaluate(() => {
+              window.pixlyTwoFactor = window.__prevTwoFactor;
+              window.firebase.signInWithCustomToken = async (auth, token) => {
+                const uid = String(token).replace(/^ct\./, '');
+                const u = window.__gm.accountUser(uid);
+                u.getIdTokenResult = async () => ({ claims: { pxtfa: true, pxmfa: true } });
+                window.firebase.auth.currentUser = u;
+                return { user: u };
+              };
+            });
+            // 1) Link (Google address differs from the profile email), like Bradley.
+            let st = await linkViaDifferentEmail(page, h, 'TestPass123!');
+            a.ok(st.loggedIn, label + ': first login + link works');
+            a.equal(await page.evaluate(() => window.__gm.linkedTo), 'uid-reg-personal', label + ': Google is linked');
+            // 2) 2FA is on for the account; log out the way the app does, back to the signed-out home.
+            await page.evaluate(() => { window.__gm.accounts['uid-reg-personal'].tfa = true; performLogout(); });
+            await tick(page, 300);
+            if (!(await vis(page, '#btn-splash-google'))) await page.evaluate(() => setAuthMode('splash'));
+            await tick(page, 150);
+            a.ok(await vis(page, '#btn-splash-google'), label + ': signed-out home is showing');
+            // 3) Same browser session: Sign in with Google from the home screen.
+            await clearToast(page);
+            await page.click('#btn-splash-google');
+            await tick(page, 500);
+            const modal = await page.evaluate(() => {
+              const m = document.getElementById('login-2fa-modal');
+              const r = m.getBoundingClientRect();
+              const inp = document.getElementById('login-2fa-code');
+              const ir = inp.getBoundingClientRect();
+              const hit = document.elementFromPoint(ir.left + ir.width / 2, ir.top + ir.height / 2);
+              return { w: r.width, h: r.height, onTop: !!(hit && (hit === inp || inp.contains(hit))) };
+            });
+            a.ok(modal.w > 0 && modal.h > 0, label + ': the 2FA prompt is visible after Google (was invisible: bug t1426u) ' + JSON.stringify(modal));
+            a.ok(modal.onTop, label + ': the 2FA code box is on top and can be typed in');
+            st = await loginState(page);
+            a.ok(!st.loggedIn, label + ': not signed in before the code');
+            // Wrong code: honest error, still out.
+            await page.fill('#login-2fa-code', '000000');
+            await page.click('#btn-login-2fa-submit');
+            await tick(page, 400);
+            const msg = await page.evaluate(() => (document.getElementById('login-2fa-msg').textContent || '').trim());
+            a.ok(/didn't work|try again/i.test(msg), label + ': wrong code says so (got ' + msg + ')');
+            a.ok(!(await loginState(page)).loggedIn, label + ': wrong code does not sign in');
+            // Right code: signed in, no password asked.
+            await page.fill('#login-2fa-code', '123456');
+            await page.click('#btn-login-2fa-submit');
+            await tick(page, 800);
+            st = await loginState(page);
+            a.ok(st.loggedIn && st.username.toLowerCase() === 'reg_personal', label + ': Google + 2FA code signs in after logout (got ' + JSON.stringify(st) + ')');
+            a.ok(st.mainShown, label + ': main view opens');
+            a.equal(await page.evaluate(() => window.__gm.tempSeq), 1, label + ': no new temporary Google user');
+            // 4) Again, then cancel the 2FA prompt: honest message, buttons usable again.
+            await page.evaluate(() => { performLogout(); });
+            await tick(page, 300);
+            if (!(await vis(page, '#btn-splash-google'))) await page.evaluate(() => setAuthMode('splash'));
+            await clearToast(page);
+            await page.click('#btn-splash-google');
+            await tick(page, 500);
+            a.ok(await vis(page, '#login-2fa-modal'), label + ': prompt shows again on the next Google sign-in');
+            await page.click('#btn-login-2fa-cancel');
+            await tick(page, 300);
+            st = await loginState(page);
+            a.ok(!st.loggedIn, label + ': cancel keeps you signed out');
+            a.ok(/two-factor|canceled|cancelled/i.test(st.toast), label + ': cancel says why (got ' + st.toast + ')');
+            const btn = await page.evaluate(() => ({ disabled: document.getElementById('btn-splash-google').disabled, busy: !!window._pixlyGoogleBusy }));
+            a.ok(!btn.disabled && !btn.busy, label + ': Google button works again after cancel');
+            await restoreAuthModel(page);
+            await page.evaluate(() => { try { performLogout(); } catch (e) {} });
+          }
+        } finally {
+          await page.unroute(ROUTE).catch(() => {});
+          await restoreAuthModel(page);
+          await page.setViewportSize({ width: 390, height: 844 });
+        }
+      }
+    },
+    {
+      name: 'Google link (bug t1426u): if the 2FA prompt cannot be shown, Google sign-in fails with an honest error, never silence',
+      accounts: ['signed-out'],
+      covers: ['el:#btn-splash-google', 'handler:handleGoogleSignIn'],
+      async run({ page, h, a }) {
+        try {
+          await installAuthModel(page, { googleEmail: 'g@gmail.com', linkedTo: 'uid-reg-personal', accounts: { 'uid-reg-personal': { username: 'reg_personal', tfa: true } } });
+          await page.evaluate(() => {
+            window.pixlyTwoFactor = window.__prevTwoFactor;
+            // Simulate a broken page where the prompt cannot be displayed.
+            const m = document.getElementById('login-2fa-modal');
+            window.__savedModalStyle = m.getAttribute('style') || '';
+            m.style.setProperty('display', 'none', 'important');
+            setAuthMode('splash');
+          });
+          await clearToast(page);
+          await page.click('#btn-splash-google');
+          await tick(page, 800);
+          const st = await loginState(page);
+          a.ok(!st.loggedIn, 'not signed in');
+          a.ok(st.toast.length > 0 && !/Welcome back/i.test(st.toast), 'an honest error toast is shown (got ' + st.toast + ')');
+          const btn = await page.evaluate(() => ({ disabled: document.getElementById('btn-splash-google').disabled, busy: !!window._pixlyGoogleBusy }));
+          a.ok(!btn.disabled && !btn.busy, 'the Google button is usable again');
+        } finally {
+          await page.evaluate(() => {
+            const m = document.getElementById('login-2fa-modal');
+            if (m) { m.setAttribute('style', window.__savedModalStyle || ''); m.classList.add('hidden'); m.classList.remove('flex'); }
+            delete window.__savedModalStyle;
+          }).catch(() => {});
+          await restoreAuthModel(page);
         }
       }
     },
