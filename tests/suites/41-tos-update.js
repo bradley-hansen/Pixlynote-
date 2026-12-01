@@ -62,7 +62,7 @@ module.exports = {
   name: 'Terms of Service update',
   tests: [
     {
-      name: 'ToS update: Unit: source has headings 1-11 in order, new Content & Conduct and AI rules, disclaimer, footer, Last updated December 6, 2026, and Effective January 5, 2027',
+      name: 'ToS update: Unit: source has headings 1-11 in order, new Content & Conduct and AI rules, disclaimer, footer, Last updated December 1, 2026, and Effective January 5, 2027',
       accounts: ['personal'],
       covers: ['el:#policy-section-tos', 'el:#modal-terms-policies'],
       async run(ctx) {
@@ -107,13 +107,14 @@ module.exports = {
         a.ok(pMatch, 'Section 10 (formerly 9) body paragraph is present');
         a.equal(decode(pMatch[1]).replace(/\s+/g, ' ').trim(), SECTION_10_TEXT, 'Section 10 body text is exact');
 
-        a.equal((html.match(/Last updated:\s*December 6, 2026/g) || []).length, 2, 'Last updated December 6, 2026 appears twice');
+        a.equal((html.match(/Last updated:\s*December 1, 2026/g) || []).length, 2, 'Last updated December 1, 2026 appears twice');
         a.equal((tos.match(/Effective January 5, 2027/g) || []).length, 1, 'TOS header shows Effective January 5, 2027 exactly once');
-        a.ok(/Last updated: December 6, 2026 · Effective January 5, 2027 · Rules governing account usage, intellectual property, and platform liability/.test(tos),
-          'TOS header is Last updated December 6, 2026, then Effective January 5, 2027');
+        a.ok(/Last updated: December 1, 2026 · Effective January 5, 2027 · Rules governing account usage, intellectual property, and platform liability/.test(tos),
+          'TOS header is Last updated December 1, 2026, then Effective January 5, 2027');
         a.ok(!/Effective December 6, 2026/.test(html), 'Effective date is not December 6, 2026');
         a.ok(!/Last updated:\s*November 28, 2026/.test(html), 'No stale Last updated November 28, 2026');
-        a.ok(/window\.PIXLY_TOS_VERSION = '2026-12-06';/.test(html), 'PIXLY_TOS_VERSION matches the Last updated date');
+        a.ok(!/Last updated:\s*December 6, 2026/.test(html), 'No stale Last updated December 6, 2026');
+        a.ok(/window\.PIXLY_TOS_VERSION = '2026-12-01';/.test(html), 'PIXLY_TOS_VERSION matches the Last updated date');
         a.ok(/Digital AssetPro LLC d\/b\/a Pixlynote/.test(html), 'Footer uses Digital AssetPro LLC d/b/a Pixlynote');
         a.ok(!/Pixlynote Inc\./.test(html), 'Pixlynote Inc. is no longer in index.html');
         a.ok(/Canceling stops future charges and is not a refund/.test(tos)
@@ -125,7 +126,7 @@ module.exports = {
       }
     },
     {
-      name: 'ToS update: E2E: modal shows headings 1-11, new sections, disclaimer, footer, Last updated December 6, 2026, and Effective January 5, 2027; guidelines link opens the guidelines tab',
+      name: 'ToS update: E2E: modal shows headings 1-11, new sections, disclaimer, footer, Last updated December 1, 2026, and Effective January 5, 2027; guidelines link opens the guidelines tab',
       accounts: ['personal'],
       covers: ['el:#modal-terms-policies', 'el:#policy-section-tos', 'el:#btn-policy-tab-tos', 'el:#policy-section-guidelines', 'el:#btn-policy-tab-guidelines', 'handler:openTermsPoliciesModal', 'handler:switchPolicyTab', 'handler:closeTermsPoliciesModal'],
       async run(ctx) {
@@ -168,7 +169,7 @@ module.exports = {
         a.ok(/SpaceXSI/.test(got.modalText) && !/SpaceX SI/.test(got.modalText), 'Modal spells SpaceXSI exactly');
         a.equal(got.s8[got.s8.length - 1], SECTION_8_AI, 'Rendered Section 8 AI rules are exact');
         a.equal(got.s10, SECTION_10_TEXT, 'Rendered section 10 text is exact');
-        a.ok(/Last updated: December 6, 2026/.test(got.modalText) || /Last updated: December 6, 2026/.test(got.footer), 'Modal shows Last updated December 6, 2026');
+        a.ok(/Last updated: December 1, 2026/.test(got.modalText) || /Last updated: December 1, 2026/.test(got.footer), 'Modal shows Last updated December 1, 2026');
         a.ok(/Effective January 5, 2027/.test(got.modalText), 'Modal shows Effective January 5, 2027');
         a.ok(!/Effective December 6, 2026/.test(got.modalText), 'Modal does not treat December 6 as the effective date');
         a.ok(/Digital AssetPro LLC d\/b\/a Pixlynote/.test(got.footer) || /Digital AssetPro LLC d\/b\/a Pixlynote/.test(got.modalText), 'Modal footer shows Digital AssetPro LLC d/b/a Pixlynote');
