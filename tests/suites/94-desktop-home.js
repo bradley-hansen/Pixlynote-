@@ -4,7 +4,7 @@
  * Signed-out home for desktop and laptop widths only. Phones keep the existing
  * splash card. Sign up / Sign in open the existing auth flows. Footer links
  * reuse existing Help Center, Terms & Policies, support email, and the
- * Digital AssetPro site. No Google sign-in.
+ * Digital AssetPro site. Sign in with Google is on this splash (and on the login form next to passkey) at every width.
  */
 
 const fs = require('fs');
@@ -14,6 +14,10 @@ const SHOTS = path.join(__dirname, '..', '..', 'shots', 'desktop-home');
 const COVERS = [
   'el:#btn-splash-get-started',
   'el:#btn-splash-login',
+  'el:#btn-splash-google',
+  'el:#btn-login-google',
+  'listener:#btn-splash-google:click',
+  'listener:#btn-login-google:click',
   'el:#splash-business-link',
   'el:#splash-footer-about',
   'el:#splash-footer-help',
@@ -154,7 +158,7 @@ module.exports = {
   name: 'Desktop signed-out home',
   tests: [
     {
-      name: 'Desktop 1280/1366/1920: split layout, our headline, Sign up, footer, no Google, tagline fits',
+      name: 'Desktop 1280/1366/1920: split layout, our headline, Sign up, footer, Google, tagline fits',
       accounts: ['signed-out'],
       covers: COVERS,
       async run(ctx) {
@@ -169,7 +173,8 @@ module.exports = {
           await size(page, w, ht);
           a.ok(await vis(page, '#splash-container'), w + ': splash is visible');
           const L = await layout(page);
-          a.equal(L.googleCount, 0, w + ': no Google sign-in control');
+          a.ok(L.googleCount >= 1, w + ': Sign in with Google is on the desktop home');
+          a.ok(await vis(page, '#btn-splash-google'), w + ': splash Google button is visible');
           a.ok(!L.hasHappeningNow, w + ': does not use X\'s "Happening now" headline');
           a.ok(L.hero.shown, w + ': left collage is shown');
           a.ok(L.frame.shown, w + ': collage frame is shown');
@@ -231,7 +236,8 @@ module.exports = {
           a.equal(phoneHeading.h, 'Join Pixlynote', w + ': phone heading');
           a.equal(phoneHeading.p, 'Connect with the ones who understand your vibe', w + ': phone subline');
           a.ok(await vis(page, '#splash-business-link'), w + ': Digital AssetPro mark stays on the phone splash');
-          a.ok(L.googleCount === 0, w + ': no Google button');
+          a.ok(L.googleCount >= 1, w + ': Sign in with Google is on the phone home');
+          a.ok(await vis(page, '#btn-splash-google'), w + ': phone splash Google button is visible');
           a.ok(L.sw <= L.vw + 1, w + ': no sideways scroll');
           a.equal(pageErrors(page).length, 0, w + ': no page errors ' + pageErrors(page).join(' | '));
         }
