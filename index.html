@@ -872,6 +872,15 @@
       min-height: 280px;
     }
     #splash-desktop-hero-img.is-fallback { display: none !important; }
+    /* Sign in with Google on the signed-out home: an outlined button the same size as Sign up (phones and laptops). */
+    #btn-splash-google {
+      border: 1px solid #d4d4d4;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+      /* Same outer height as Sign up (py-3, no border): take the 1px border out of the padding. */
+      padding-top: calc(0.75rem - 1px) !important;
+      padding-bottom: calc(0.75rem - 1px) !important;
+    }
+    #btn-splash-google:hover { border-color: #a3a3a3; }
     @media (min-width: 1024px) {
       .splash-copy-phone { display: none !important; }
       .splash-copy-desk { display: revert; }
@@ -986,6 +995,11 @@
         padding: 0.9rem 1.25rem;
         font-size: 1.05rem;
         border-radius: 9999px;
+        justify-content: center;
+      }
+      /* Same width and left edge as Sign up and the Sign in line on laptops. */
+      #splash-panel #btn-splash-google {
+        max-width: 22rem;
         justify-content: center;
       }
       #splash-panel #btn-splash-login {
@@ -1114,7 +1128,7 @@
               <svg class="splash-copy-phone w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"/></svg>
             </button>
 
-            <button type="button" id="btn-splash-google" class="w-full py-2.5 px-4 text-xs sm:text-sm font-bold rounded-xl border border-neutral-200 bg-white text-neutral-800 hover:bg-neutral-50 transition flex items-center justify-center gap-2 cursor-pointer">
+            <button type="button" id="btn-splash-google" class="w-full py-3 px-4 text-sm font-bold rounded-xl border border-neutral-300 shadow-sm bg-white text-neutral-800 hover:bg-neutral-50 transition flex items-center justify-center gap-2 cursor-pointer">
               <svg class="w-4 h-4" viewBox="0 0 18 18" aria-hidden="true"><path fill="#4285F4" d="M17.64 9.2c0-.637-.057-1.251-.164-1.84H9v3.481h4.844c-.209 1.125-.843 2.078-1.796 2.717v2.258h2.908c1.702-1.567 2.684-3.874 2.684-6.615z"/><path fill="#34A853" d="M9 18c2.43 0 4.467-.806 5.956-2.184l-2.908-2.258c-.806.54-1.837.86-3.048.86-2.344 0-4.328-1.584-5.036-3.711H.957v2.332C2.438 15.983 5.482 18 9 18z"/><path fill="#FBBC05" d="M3.964 10.707c-.18-.54-.282-1.117-.282-1.707s.102-1.167.282-1.707V4.961H.957C.347 6.175 0 7.55 0 9s.348 2.825.957 4.039l3.007-2.332z"/><path fill="#EA4335" d="M9 3.58c1.321 0 2.508.454 3.44 1.345l2.582-2.58C13.463.891 11.426 0 9 0 5.482 0 2.438 2.017.957 4.961L3.964 7.293C4.672 5.163 6.656 3.58 9 3.58z"/></svg>
               <span>Sign in with Google</span>
             </button>
@@ -4533,6 +4547,10 @@
             <span class="font-semibold text-neutral-500">Email</span>
             <span id="ac-info-email" class="font-semibold text-neutral-900 text-right truncate ml-4">-</span>
           </div>
+          <div id="ac-info-google-row" class="hidden flex items-center justify-between px-4 py-3 text-xs">
+            <span class="font-semibold text-neutral-500 shrink-0">Google sign-in</span>
+            <span id="ac-info-google" class="font-semibold text-neutral-900 text-right min-w-0 ml-4" style="white-space: pre-line; overflow-wrap: anywhere;"></span>
+          </div>
           <div class="flex items-center justify-between px-4 py-3 text-xs">
             <span class="font-semibold text-neutral-500">Country</span>
             <span id="ac-info-country" class="font-semibold text-neutral-900 text-right truncate ml-4">United States</span>
@@ -6213,7 +6231,8 @@
         not_enabled: "Google sign-in isn't enabled yet. Use your password or a passkey.",
         unauthorized: "This site isn't authorized for Google sign-in. Use your password or a passkey.",
         failed: "Couldn't sign in with Google. Please try again.",
-        no_email: "Google didn't share an email address. Please try a different Google account, or use your password or a passkey."
+        no_email: "Google didn't share an email address. Please try a different Google account, or use your password or a passkey.",
+        in_use: "This Google account is already linked to a different Pixlynote account. Log in with your password or a passkey."
       };
       function googleAuthReady() {
         var fb = window.firebase;
@@ -6275,18 +6294,69 @@
         linkUidIndex(username);
         return { uid: user.uid, authEmail: authEmail };
       }
+      // A Google sign-in waiting to be linked is only good for a short while (and only in this tab).
+      var GOOGLE_LINK_TTL_MS = 10 * 60 * 1000;
+      // True when this Auth user signs in with Google only (the temporary user Firebase makes on a first Google
+      // sign-in). A Pixlynote account always also has its password, so it is never treated as temporary.
+      function isGoogleOnlyUser(user) {
+        var pd = (user && Array.isArray(user.providerData)) ? user.providerData : [];
+        if (!pd.length) return false;
+        return pd.every(function (p) { return p && p.providerId === 'google.com'; });
+      }
+      // The Google address linked to the signed-in account (Account Info). '' when not linked or not this account.
+      function linkedGoogleEmail(username) {
+        var user = currentAuthUser();
+        var n = normU(username);
+        if (!user || user.isAnonymous || !n) return '';
+        var info = knownUids[n];
+        var mine = (info && info.uid) ? (info.uid === user.uid) : (normU(window._pixlyAuthUsername) === n);
+        if (!mine) return '';
+        var pd = Array.isArray(user.providerData) ? user.providerData : [];
+        for (var i = 0; i < pd.length; i++) {
+          if (pd[i] && pd[i].providerId === 'google.com') return String(pd[i].email || user.email || '').trim().toLowerCase() || 'Google account';
+        }
+        return '';
+      }
+      // Google sign-in found no Pixlynote account for its email (for example, the Google address differs from the
+      // profile email), and the person chose to log in to an existing account instead of signing up. Remove the
+      // temporary Google-only Auth user so its Google identity can be linked to the account that then passes its
+      // password (and 2FA). Nothing is linked here. Returns { ok, email } or { ok:false, code }.
+      async function prepareGoogleLinkForLogin() {
+        var pending = pendingGoogleSignup();
+        if (!pending) return { ok: false, code: 'none' };
+        var fb = window.firebase;
+        var user = currentAuthUser();
+        pendingGoogleSignup(null);
+        if (!pending.credential || !user || user.isAnonymous || user.uid !== pending.uid || !isGoogleOnlyUser(user)) {
+          if (user && !user.isAnonymous && user.uid === pending.uid) await signOutGoogleQuiet();
+          return { ok: false, code: 'failed' };
+        }
+        try {
+          if (typeof fb.deleteUser === 'function') await fb.deleteUser(user);
+          else if (typeof user.delete === 'function') await user.delete();
+          else throw new Error('no-delete');
+        } catch (e) {
+          await signOutGoogleQuiet();
+          return { ok: false, code: 'failed' };
+        }
+        await signOutGoogleQuiet();
+        pendingGoogleLink({ credential: pending.credential, email: pending.email || '', username: '', anyAccount: true, createdAt: Date.now() });
+        return { ok: true, email: pending.email || '' };
+      }
       async function linkPendingGoogleAfterPassword(username) {
         var pending = pendingGoogleLink();
         var fb = window.firebase;
         var user = currentAuthUser();
         if (!pending || !pending.credential || !user || user.isAnonymous) return { ok: false, code: 'missing' };
-        if (normU(username) !== normU(pending.username)) return { ok: false, code: 'mismatch' };
+        if (!pending.anyAccount && normU(username) !== normU(pending.username)) return { ok: false, code: 'mismatch' };
+        // One try per Google sign-in: whatever happens next, this credential is never reused for a later login.
+        pendingGoogleLink(null);
+        if (pending.createdAt && Date.now() - Number(pending.createdAt) > GOOGLE_LINK_TTL_MS) return { ok: false, code: 'expired' };
         if (typeof fb.linkWithCredential !== 'function') return { ok: false, code: 'unavailable' };
         try {
           await fb.linkWithCredential(user, pending.credential);
           linkUidIndex(username);
-          pendingGoogleLink(null);
-          return { ok: true };
+          return { ok: true, email: String(pending.email || '') };
         } catch (e) {
           var raw = googleErrorCode(e);
           if (/credential-already-in-use|provider-already-linked|email-already-in-use/i.test(raw)) {
@@ -6358,6 +6428,12 @@
           return { ok: false, code: 'network', message: GOOGLE_ERR.network };
         }
         var existing = (owners || []).map(normU).filter(Boolean)[0] || '';
+        if (!isGoogleOnlyUser(user)) {
+          // This Google identity already belongs to an Auth user with a password (a Pixlynote account) that has no
+          // uidIndex entry. Never delete or re-link it; ask for the password instead.
+          await signOutGoogleQuiet();
+          return { ok: false, code: 'in_use', message: GOOGLE_ERR.in_use };
+        }
         if (existing) {
           try {
             if (typeof fb.deleteUser === 'function') await fb.deleteUser(user);
@@ -6381,6 +6457,7 @@
         }
         pendingGoogleSignup({
           uid: user.uid,
+          credential: credential,
           email: email,
           displayName: String(user.displayName || ''),
           photoURL: String(user.photoURL || '')
@@ -6433,6 +6510,9 @@
         hasPendingGoogleSignup: hasPendingGoogleSignup,
         adoptGoogleSignupAuth: adoptGoogleSignupAuth,
         linkPendingGoogleAfterPassword: linkPendingGoogleAfterPassword,
+        prepareGoogleLinkForLogin: prepareGoogleLinkForLogin,
+        linkedGoogleEmail: linkedGoogleEmail,
+        isGoogleOnlyUser: isGoogleOnlyUser,
         pendingGoogleLink: pendingGoogleLink,
         pendingGoogleSignup: pendingGoogleSignup
       };
@@ -26834,6 +26914,13 @@ function syncLikedStateToPosts() {
         if (pEl) pEl.textContent = (state.currentUser && state.currentUser.phone) ? state.currentUser.phone : 'Not set';
         if (eEl) eEl.textContent = (state.currentUser && state.currentUser.email) ? state.currentUser.email : 'Not set';
         if (cEl) cEl.textContent = (state.currentUser && state.currentUser.country) ? state.currentUser.country : 'United States';
+        // Google sign-in row: only when this account's own Firebase session has Google linked.
+        const gRow = document.getElementById('ac-info-google-row');
+        const gEl = document.getElementById('ac-info-google');
+        let gEmail = '';
+        try { gEmail = (window.pixlyGuard && typeof window.pixlyGuard.linkedGoogleEmail === 'function') ? window.pixlyGuard.linkedGoogleEmail(curU) : ''; } catch (e) { gEmail = ''; }
+        if (gEl) { gEl.textContent = gEmail ? ('Linked to\n' + gEmail) : ''; gEl.title = gEmail; }
+        if (gRow) { gRow.classList.toggle('hidden', !gEmail); gRow.style.display = gEmail ? '' : 'none'; }
       } else if (viewName === 'changePassword') {
         if (backBtn) { backBtn.classList.remove('hidden'); backBtn.dataset.target = 'yourAccount'; }
         if (iconEl) iconEl.classList.add('hidden');
@@ -32059,6 +32146,8 @@ function syncLikedStateToPosts() {
       }
       window._pixlyLoginGen = (window._pixlyLoginGen || 0) + 1;
       window._pixlyAuthUsername = '';
+      window._pixlyPendingGoogleLink = null;
+      window._pixlyGoogleSignup = null;
       if (typeof closeSwitchPasswordModal === 'function') closeSwitchPasswordModal();
       if (typeof closeAccountSwitcher === 'function') closeAccountSwitcher();
       if (typeof window.closeAllFirestoreListeners === 'function') {
@@ -35176,6 +35265,16 @@ function syncLikedStateToPosts() {
             return;
           }
 
+          // Google found no account for its email (e.g. a Google address that differs from the profile email) and the
+          // person is logging in to an existing account instead: keep that Google sign-in so it links to whichever
+          // account passes its password (and 2FA) below. Nothing is linked unless that login succeeds.
+          let googlePrepFailed = false;
+          if (!viaPasskey && !viaGoogle && window.pixlyGuard && typeof window.pixlyGuard.hasPendingGoogleSignup === 'function'
+            && typeof window.pixlyGuard.prepareGoogleLinkForLogin === 'function' && window.pixlyGuard.hasPendingGoogleSignup()) {
+            const prep = await window.pixlyGuard.prepareGoogleLinkForLogin();
+            googlePrepFailed = !(prep && prep.ok);
+          }
+
           const cleanInput = u.toLowerCase().trim();
           const phoneDigits = rawInput.replace(/\D/g, '');
           const normalizedInput = cleanInput.replace(/[^a-z0-9]/g, '');
@@ -35416,21 +35515,27 @@ function syncLikedStateToPosts() {
             localStorage.setItem('pixlynote_user_' + targetKey, JSON.stringify(Object.assign({}, existingUserRec, lightAccRec)));
           } catch(e) {}
 
-          let googleLinkResult = null;
+          let googleLinkResult = googlePrepFailed ? { ok: false, code: 'failed' } : null;
           if (!viaPasskey && !viaGoogle && window.pixlyGuard && typeof window.pixlyGuard.linkPendingGoogleAfterPassword === 'function') {
             const pending = (typeof window.pixlyGuard.pendingGoogleLink === 'function') ? window.pixlyGuard.pendingGoogleLink() : window._pixlyPendingGoogleLink;
-            if (pending && pending.username && normalizeUsername(pending.username) === normalizeUsername(targetUsername)) {
+            if (pending && (pending.anyAccount || (pending.username && normalizeUsername(pending.username) === normalizeUsername(targetUsername)))) {
               googleLinkResult = await window.pixlyGuard.linkPendingGoogleAfterPassword(targetUsername);
             }
           }
-          if (!(googleLinkResult && googleLinkResult.ok === false)) {
+          // A Google sign-in that was not linked by this login is dropped, so it can never attach to a later login.
+          if (window.pixlyGuard && typeof window.pixlyGuard.pendingGoogleLink === 'function') window.pixlyGuard.pendingGoogleLink(null);
+          if (!googleLinkResult) {
             showToast(`Welcome back, @${targetUsername}!`);
           }
           accRec.uid = accRec.uid || normalizeUsername(targetUsername);
           performLogin(targetUsername, targetFullName, targetEmail, null, targetPhone, targetType, accRec);
           recordLoginActivityEvent('login', viaPasskey ? 'Signed in with a passkey' : (viaGoogle ? 'Signed in with Google' : 'Signed in with active password'), targetUsername);
           if (googleLinkResult && googleLinkResult.ok === false) {
-            showToast("You're signed in as @" + targetUsername + ", but Google couldn't be linked. Please try Sign in with Google again.");
+            showToast(googleLinkResult.code === 'in-use'
+              ? "You're signed in as @" + targetUsername + ", but that Google account is already linked to a different Pixlynote account, so it wasn't linked."
+              : "You're signed in as @" + targetUsername + ", but Google couldn't be linked. Please try Sign in with Google again.");
+          } else if (googleLinkResult && googleLinkResult.ok) {
+            showToast('Welcome back, @' + targetUsername + '! Google' + (googleLinkResult.email ? ' (' + googleLinkResult.email + ')' : '') + ' is now linked. Next time, Sign in with Google signs you in.');
           }
 
           if (window.firebaseReady && window.firebase && window.firebase.db) {
