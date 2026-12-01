@@ -85,10 +85,37 @@ function contentType(file) {
   return 'application/octet-stream';
 }
 
+function resolvePublicPath(u) {
+  let rel = u === '/' ? '/index.html' : u;
+  const exact = path.normalize(path.join(REPO, rel));
+  if (!exact.startsWith(REPO)) return null;
+  try {
+    const st = fs.statSync(exact);
+    if (st.isFile()) return rel;
+    if (st.isDirectory()) {
+      const idxRel = (rel.endsWith('/') ? rel : rel + '/') + 'index.html';
+      const idx = path.normalize(path.join(REPO, idxRel));
+      if (idx.startsWith(REPO) && fs.existsSync(idx) && fs.statSync(idx).isFile()) return idxRel;
+    }
+  } catch (e) {
+    if (!path.extname(rel)) {
+      const idxRel = (rel.endsWith('/') ? rel : rel + '/') + 'index.html';
+      const idx = path.normalize(path.join(REPO, idxRel));
+      if (idx.startsWith(REPO) && fs.existsSync(idx) && fs.statSync(idx).isFile()) return idxRel;
+    }
+  }
+  return rel;
+}
+
 function startServer(port) {
   const server = http.createServer((req, res) => {
     const u = decodeURIComponent((req.url || '/').split('?')[0]);
-    const rel = u === '/' ? '/index.html' : u;
+    const rel = resolvePublicPath(u);
+    if (!rel) {
+      res.writeHead(403);
+      res.end();
+      return;
+    }
     const file = path.normalize(path.join(REPO, rel));
     if (!file.startsWith(REPO)) {
       res.writeHead(403);
@@ -97,7 +124,7 @@ function startServer(port) {
     }
     fs.readFile(file, (err, data) => {
       if (err) {
-        res.writeHead(404);
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('not found');
         return;
       }

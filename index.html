@@ -41349,6 +41349,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
         modal.classList.add('hidden');
         modal.style.display = 'none';
       }
+      if (typeof clearLegalPublicUrl === 'function') clearLegalPublicUrl();
     }
     window.closeTermsPoliciesModal = closeTermsPoliciesModal;
 
@@ -41370,6 +41371,112 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       });
     }
     window.switchPolicyTab = switchPolicyTab;
+
+    // Public Terms / Privacy links: /terms, /privacy, /terms.html, /privacy.html,
+    // ?legal=tos|privacy, and #terms|#privacy|#tos. Works signed-out and signed-in.
+    function legalSectionFromLocation(loc) {
+      loc = loc || window.location;
+      var path = '';
+      try { path = String(loc.pathname || ''); } catch (e) { path = ''; }
+      var normalized = path.replace(/\/index\.html$/i, '').replace(/\/+$/, '') || '/';
+      var last = normalized.toLowerCase();
+      if (last === '/terms' || last === '/terms.html') return 'tos';
+      if (last === '/privacy' || last === '/privacy.html') return 'privacy';
+      try {
+        var q = String(new URLSearchParams(loc.search).get('legal') || '').toLowerCase();
+        if (q === 'tos' || q === 'terms') return 'tos';
+        if (q === 'privacy') return 'privacy';
+      } catch (e2) {}
+      var h = '';
+      try { h = String(loc.hash || '').replace(/^#/, '').toLowerCase(); } catch (e3) {}
+      if (h === 'terms' || h === 'tos') return 'tos';
+      if (h === 'privacy' || h === 'privacy-policy') return 'privacy';
+      return '';
+    }
+    function legalPublicPath(section) {
+      return section === 'privacy' ? '/privacy' : (section === 'tos' ? '/terms' : '');
+    }
+    function canUsePublicLegalPath() {
+      var p = '';
+      try { p = String(window.location.pathname || ''); } catch (e) { return false; }
+      p = p.replace(/\/index\.html$/i, '').replace(/\/+$/, '') || '/';
+      return p === '/' || p === '/terms' || p === '/privacy' || p === '/terms.html' || p === '/privacy.html';
+    }
+    function homeUrlKeepingExtraQuery() {
+      var qs = '';
+      try {
+        var params = new URLSearchParams(window.location.search || '');
+        params.delete('legal');
+        qs = params.toString();
+      } catch (e) {}
+      var path = '/';
+      try {
+        var cur = String(window.location.pathname || '');
+        if (/\/index\.html$/i.test(cur) && canUsePublicLegalPath()) path = cur;
+      } catch (e2) {}
+      return path + (qs ? '?' + qs : '');
+    }
+    function clearLegalPublicUrl() {
+      if (!legalSectionFromLocation()) return;
+      try {
+        var dest = homeUrlKeepingExtraQuery();
+        if (window.history.state && window.history.state.pixlyLegal) {
+          window.history.back();
+          return;
+        }
+        window.history.replaceState({ pixlyLegal: '' }, document.title, dest);
+      } catch (e) {}
+    }
+    function openLegalFromLocation(opts) {
+      opts = opts || {};
+      var section = legalSectionFromLocation();
+      if (!section) return false;
+      if (typeof openTermsPoliciesModal === 'function') openTermsPoliciesModal(section);
+      if (opts.skipUrl) return true;
+      try {
+        if (canUsePublicLegalPath()) {
+          var dest = legalPublicPath(section);
+          var curPath = String(window.location.pathname || '').replace(/\/+$/, '') || '/';
+          var already = (curPath === dest || curPath === dest + '.html') && !window.location.hash;
+          var hasLegalQuery = false;
+          try { hasLegalQuery = !!(new URLSearchParams(window.location.search).get('legal')); } catch (e) {}
+          if (!already || hasLegalQuery) {
+            var search = '';
+            try {
+              var params = new URLSearchParams(window.location.search || '');
+              params.delete('legal');
+              search = params.toString();
+            } catch (e2) {}
+            var url = dest + (search ? '?' + search : '');
+            if (window.history.state && window.history.state.pixlyLegal === section && !hasLegalQuery) {
+              window.history.replaceState({ pixlyLegal: section }, document.title, url);
+            } else {
+              var home = homeUrlKeepingExtraQuery();
+              window.history.replaceState({ pixlyLegal: '' }, document.title, home);
+              window.history.pushState({ pixlyLegal: section }, document.title, url);
+            }
+          }
+        }
+      } catch (e3) {}
+      return true;
+    }
+    window.legalSectionFromLocation = legalSectionFromLocation;
+    window.openLegalFromLocation = openLegalFromLocation;
+    window.clearLegalPublicUrl = clearLegalPublicUrl;
+    window.addEventListener('popstate', function () {
+      var section = legalSectionFromLocation();
+      if (section) {
+        if (typeof openTermsPoliciesModal === 'function') openTermsPoliciesModal(section);
+      } else {
+        var modal = document.getElementById('modal-terms-policies');
+        if (modal) {
+          modal.classList.add('hidden');
+          modal.style.display = 'none';
+        }
+      }
+    });
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { openLegalFromLocation(); });
+    else openLegalFromLocation();
 
     function bindCancelMembershipUi() {
       if (window._pixlyCancelMembershipBound) return;
