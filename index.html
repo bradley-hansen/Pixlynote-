@@ -1112,6 +1112,10 @@
               <svg class="splash-copy-phone w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"/></svg>
             </button>
 
+            <button type="button" id="btn-splash-google" class="w-full py-2.5 px-4 text-xs sm:text-sm font-bold rounded-xl border border-neutral-200 bg-white text-neutral-800 hover:bg-neutral-50 transition flex items-center justify-center gap-2 cursor-pointer">
+              <svg class="w-4 h-4" viewBox="0 0 18 18" aria-hidden="true"><path fill="#4285F4" d="M17.64 9.2c0-.637-.057-1.251-.164-1.84H9v3.481h4.844c-.209 1.125-.843 2.078-1.796 2.717v2.258h2.908c1.702-1.567 2.684-3.874 2.684-6.615z"/><path fill="#34A853" d="M9 18c2.43 0 4.467-.806 5.956-2.184l-2.908-2.258c-.806.54-1.837.86-3.048.86-2.344 0-4.328-1.584-5.036-3.711H.957v2.332C2.438 15.983 5.482 18 9 18z"/><path fill="#FBBC05" d="M3.964 10.707c-.18-.54-.282-1.117-.282-1.707s.102-1.167.282-1.707V4.961H.957C.347 6.175 0 7.55 0 9s.348 2.825.957 4.039l3.007-2.332z"/><path fill="#EA4335" d="M9 3.58c1.321 0 2.508.454 3.44 1.345l2.582-2.58C13.463.891 11.426 0 9 0 5.482 0 2.438 2.017.957 4.961L3.964 7.293C4.672 5.163 6.656 3.58 9 3.58z"/></svg>
+              <span>Sign in with Google</span>
+            </button>
 
             <!-- I already have a profile -> Brings you to login page -->
             <button type="button" id="btn-splash-login" class="w-full py-2.5 px-3 text-xs sm:text-sm font-semibold text-neutral-600 hover:text-neutral-900 transition cursor-pointer flex items-center justify-center">
@@ -1209,6 +1213,17 @@
               <span>Log In</span>
             </button>
           </form>
+
+          <div id="login-alt-divider" class="flex items-center gap-2 pt-1" aria-hidden="true">
+            <span class="flex-1 h-px bg-neutral-200"></span>
+            <span class="text-[11px] text-neutral-400 font-medium">or</span>
+            <span class="flex-1 h-px bg-neutral-200"></span>
+          </div>
+
+          <button type="button" id="btn-login-google" class="w-full py-2.5 px-4 text-xs font-bold rounded-xl border border-neutral-200 bg-white text-neutral-800 hover:bg-neutral-50 transition flex items-center justify-center gap-2 cursor-pointer">
+            <svg class="w-4 h-4" viewBox="0 0 18 18" aria-hidden="true"><path fill="#4285F4" d="M17.64 9.2c0-.637-.057-1.251-.164-1.84H9v3.481h4.844c-.209 1.125-.843 2.078-1.796 2.717v2.258h2.908c1.702-1.567 2.684-3.874 2.684-6.615z"/><path fill="#34A853" d="M9 18c2.43 0 4.467-.806 5.956-2.184l-2.908-2.258c-.806.54-1.837.86-3.048.86-2.344 0-4.328-1.584-5.036-3.711H.957v2.332C2.438 15.983 5.482 18 9 18z"/><path fill="#FBBC05" d="M3.964 10.707c-.18-.54-.282-1.117-.282-1.707s.102-1.167.282-1.707V4.961H.957C.347 6.175 0 7.55 0 9s.348 2.825.957 4.039l3.007-2.332z"/><path fill="#EA4335" d="M9 3.58c1.321 0 2.508.454 3.44 1.345l2.582-2.58C13.463.891 11.426 0 9 0 5.482 0 2.438 2.017.957 4.961L3.964 7.293C4.672 5.163 6.656 3.58 9 3.58z"/></svg>
+            <span>Sign in with Google</span>
+          </button>
 
           <button type="button" id="btn-login-passkey" class="w-full py-2.5 px-4 text-xs font-bold rounded-xl border border-neutral-200 bg-white text-neutral-800 hover:bg-neutral-50 transition flex items-center justify-center gap-1.5 cursor-pointer">
             <svg class="w-4 h-4 text-violet-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/></svg>
@@ -6182,6 +6197,200 @@
         return 'logged-out';
       }
 
+      // ---- Google sign-in (home + login, alongside passkeys) ----
+      // Fails safe: canceled, blocked, network, and lookup errors never sign the app in
+      // or show a success toast. Existing accounts with this email must confirm their
+      // password before Google is linked. New Google users finish the regular sign-up form.
+      var GOOGLE_ERR = {
+        canceled: 'Google sign-in was canceled.',
+        blocked: 'Your browser blocked the Google sign-in window. Allow pop-ups for Pixlynote and try again.',
+        network: 'Could not reach Google to sign in. Please try again.',
+        unavailable: "Google sign-in isn't available right now. Use your password or a passkey.",
+        not_enabled: "Google sign-in isn't enabled yet. Use your password or a passkey.",
+        unauthorized: "This site isn't authorized for Google sign-in. Use your password or a passkey.",
+        failed: "Couldn't sign in with Google. Please try again.",
+        no_email: "Google didn't share an email address. Please try a different Google account, or use your password or a passkey."
+      };
+      function googleAuthReady() {
+        var fb = window.firebase;
+        return !!(window.firebaseReady && fb && fb.auth && typeof fb.signInWithPopup === 'function' && fb.GoogleAuthProvider);
+      }
+      function googleErrorCode(e) {
+        return String((e && (e.code || e.message)) || '');
+      }
+      function classifyGoogleError(e) {
+        var c = googleErrorCode(e);
+        if (/popup-closed-by-user|cancelled-popup-request|user-cancelled/i.test(c)) return 'canceled';
+        if (/popup-blocked/i.test(c)) return 'blocked';
+        if (/network-request-failed|network|unavailable|internal|timeout/i.test(c)) return 'network';
+        if (/operation-not-allowed/i.test(c)) return 'not_enabled';
+        if (/unauthorized-domain/i.test(c)) return 'unauthorized';
+        if (/web-storage-unsupported/i.test(c)) return 'unavailable';
+        return 'failed';
+      }
+      async function signOutGoogleQuiet() {
+        var fb = window.firebase;
+        try { if (fb && typeof fb.signOut === 'function') await fb.signOut(fb.auth); } catch (e) {}
+      }
+      function pendingGoogleLink(val) {
+        if (arguments.length) window._pixlyPendingGoogleLink = val || null;
+        return window._pixlyPendingGoogleLink || null;
+      }
+      function pendingGoogleSignup(val) {
+        if (arguments.length) window._pixlyGoogleSignup = val || null;
+        return window._pixlyGoogleSignup || null;
+      }
+      function hasPendingGoogleSignup() {
+        var p = pendingGoogleSignup();
+        var user = currentAuthUser();
+        return !!(p && user && !user.isAnonymous && user.uid === p.uid);
+      }
+      async function readUidIndexUsername(uid) {
+        var fb = window.firebase;
+        if (!fb || !fb.getDoc || !fb.doc || !fb.db || !uid) return '';
+        var snap = await fb.getDoc(fb.doc(fb.db, 'uidIndex', uid));
+        if (snap && snap.exists && snap.exists()) {
+          var u = normU((snap.data() || {}).username);
+          return u || '';
+        }
+        return '';
+      }
+      async function adoptGoogleSignupAuth(username, pw) {
+        var pending = pendingGoogleSignup();
+        var fb = window.firebase;
+        var user = currentAuthUser();
+        if (!pending || !user || user.isAnonymous || user.uid !== pending.uid) {
+          throw Object.assign(new Error('google-signup-expired'), { code: 'auth/unavailable' });
+        }
+        if (pw && typeof fb.updatePassword === 'function') {
+          try { await fb.updatePassword(user, authSecret(pw)); } catch (e) {}
+        }
+        var authEmail = pending.email || user.email || '';
+        window._pixlyAuthUsername = normU(username);
+        knownUids[normU(username)] = { uid: user.uid, authEmail: authEmail, delegateUids: [] };
+        linkUidIndex(username);
+        return { uid: user.uid, authEmail: authEmail };
+      }
+      async function linkPendingGoogleAfterPassword(username) {
+        var pending = pendingGoogleLink();
+        var fb = window.firebase;
+        var user = currentAuthUser();
+        if (!pending || !pending.credential || !user || user.isAnonymous) return { ok: false, code: 'missing' };
+        if (normU(username) !== normU(pending.username)) return { ok: false, code: 'mismatch' };
+        if (typeof fb.linkWithCredential !== 'function') return { ok: false, code: 'unavailable' };
+        try {
+          await fb.linkWithCredential(user, pending.credential);
+          linkUidIndex(username);
+          pendingGoogleLink(null);
+          return { ok: true };
+        } catch (e) {
+          var raw = googleErrorCode(e);
+          if (/credential-already-in-use|provider-already-linked|email-already-in-use/i.test(raw)) {
+            return { ok: false, code: 'in-use' };
+          }
+          return { ok: false, code: classifyGoogleError(e) === 'network' ? 'network' : 'failed' };
+        }
+      }
+      async function signInWithGoogle() {
+        pendingGoogleLink(null);
+        pendingGoogleSignup(null);
+        if (!googleAuthReady()) return { ok: false, code: 'unavailable', message: GOOGLE_ERR.unavailable };
+        var fb = window.firebase;
+        var result = null;
+        try {
+          var provider = new fb.GoogleAuthProvider();
+          if (provider.addScope) provider.addScope('email');
+          if (provider.setCustomParameters) provider.setCustomParameters({ prompt: 'select_account' });
+          result = await fb.signInWithPopup(fb.auth, provider);
+        } catch (e) {
+          var code = classifyGoogleError(e);
+          return { ok: false, code: code, message: GOOGLE_ERR[code] || GOOGLE_ERR.failed };
+        }
+        var user = result && result.user;
+        if (!user || user.isAnonymous) {
+          await signOutGoogleQuiet();
+          return { ok: false, code: 'failed', message: GOOGLE_ERR.failed };
+        }
+        var email = String((user.email || (user.providerData && user.providerData[0] && user.providerData[0].email) || '')).trim().toLowerCase();
+        if (!email) {
+          try {
+            if (typeof fb.deleteUser === 'function') await fb.deleteUser(user);
+            else if (typeof user.delete === 'function') await user.delete();
+          } catch (e) {}
+          await signOutGoogleQuiet();
+          return { ok: false, code: 'no_email', message: GOOGLE_ERR.no_email };
+        }
+        var credential = null;
+        try {
+          if (fb.GoogleAuthProvider && typeof fb.GoogleAuthProvider.credentialFromResult === 'function') {
+            credential = fb.GoogleAuthProvider.credentialFromResult(result);
+          }
+        } catch (e) {}
+        var linkedName = '';
+        try {
+          linkedName = await readUidIndexUsername(user.uid);
+        } catch (e) {
+          await signOutGoogleQuiet();
+          return { ok: false, code: 'network', message: GOOGLE_ERR.network };
+        }
+        if (linkedName) {
+          if (window.pixlyTwoFactor && typeof window.pixlyTwoFactor.afterPassword === 'function') {
+            var second = await window.pixlyTwoFactor.afterPassword(linkedName, user);
+            if (!second || !second.ok) {
+              await signOutGoogleQuiet();
+              return { ok: false, code: (second && second.code) || '2fa-cancelled', message: authLoginErrorMessage((second && second.code) || '2fa-cancelled', linkedName) };
+            }
+          }
+          window._pixlyAuthUsername = linkedName;
+          rememberAuthDoc(linkedName, { uid: user.uid, authEmail: email });
+          linkUidIndex(linkedName);
+          return { ok: true, code: 'signed-in', username: linkedName };
+        }
+        var owners = [];
+        try {
+          owners = await lookupContactOwners('email', email);
+        } catch (e) {
+          await signOutGoogleQuiet();
+          return { ok: false, code: 'network', message: GOOGLE_ERR.network };
+        }
+        var existing = (owners || []).map(normU).filter(Boolean)[0] || '';
+        if (existing) {
+          try {
+            if (typeof fb.deleteUser === 'function') await fb.deleteUser(user);
+            else if (typeof user.delete === 'function') await user.delete();
+          } catch (e) {
+            await signOutGoogleQuiet();
+            return { ok: false, code: 'failed', message: "Couldn't prepare Google for this account. Please try again, or log in with your password." };
+          }
+          await signOutGoogleQuiet();
+          if (!credential) {
+            return { ok: false, code: 'failed', message: "Couldn't keep the Google sign-in to link it. Please try again, or log in with your password." };
+          }
+          pendingGoogleLink({ credential: credential, email: email, username: existing });
+          return {
+            ok: false,
+            code: 'link_needed',
+            username: existing,
+            email: email,
+            message: 'This Google account matches @' + existing + '. Enter your password to link it and sign in.'
+          };
+        }
+        pendingGoogleSignup({
+          uid: user.uid,
+          email: email,
+          displayName: String(user.displayName || ''),
+          photoURL: String(user.photoURL || '')
+        });
+        window._pixlyAuthUsername = '';
+        return {
+          ok: false,
+          code: 'signup_needed',
+          email: email,
+          displayName: String(user.displayName || ''),
+          message: 'Finish creating your Pixlynote account.'
+        };
+      }
+
       window.installPixlyDataGuard = installPixlyDataGuard;
       window.pixlyGuard = {
         PRIVATE_USER_FIELDS: PRIVATE_USER_FIELDS,
@@ -6213,7 +6422,15 @@
         knownUids: knownUids,
         syncDelegateUid: syncDelegateUid,
         syncDelegateGrants: syncDelegateGrants,
-        checkSessionMatchesAccount: checkSessionMatchesAccount
+
+        checkSessionMatchesAccount: checkSessionMatchesAccount,
+        googleAuthReady: googleAuthReady,
+        signInWithGoogle: signInWithGoogle,
+        hasPendingGoogleSignup: hasPendingGoogleSignup,
+        adoptGoogleSignupAuth: adoptGoogleSignupAuth,
+        linkPendingGoogleAfterPassword: linkPendingGoogleAfterPassword,
+        pendingGoogleLink: pendingGoogleLink,
+        pendingGoogleSignup: pendingGoogleSignup
       };
     })();
 
@@ -6233,7 +6450,11 @@
           reauthenticateWithCredential,
           EmailAuthProvider,
           updateCurrentUser,
-          signInWithCustomToken
+          signInWithCustomToken,
+          GoogleAuthProvider,
+          signInWithPopup,
+          linkWithCredential,
+          deleteUser
         } = await import("https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js");
         
         const { 
@@ -6284,6 +6505,8 @@
           updatePassword, reauthenticateWithCredential, EmailAuthProvider,
           // Two-factor sign-in and passkeys: the Worker hands back a verified-session token after a code or passkey.
           signInWithCustomToken,
+          // Google sign-in on the signed-out home and login screens (alongside passkeys).
+          GoogleAuthProvider, signInWithPopup, linkWithCredential, deleteUser,
           // Owner switch-back keeps each owned account's sign-in in its own named Auth instance.
           updateCurrentUser, initializeApp, getApp, getAuth, firebaseConfig,
           collection, doc, setDoc, getDoc, getDocs,
@@ -33317,7 +33540,10 @@ function syncLikedStateToPosts() {
           const needsEmail = signupEmailLooksValid();
           const needsPhone = !!currentSignupPhone();
           if (!needsEmail && !needsPhone) return false;
-          if (needsEmail && !(v.emailVerified && v.email && v.email.toLowerCase() === currentSignupEmail().toLowerCase())) return false;
+          const g = window._pixlyGoogleSignup;
+          const emailNow = currentSignupEmail().toLowerCase();
+          const googleVerified = !!(g && g.email && String(g.email).toLowerCase() === emailNow);
+          if (needsEmail && !googleVerified && !(v.emailVerified && v.email && v.email.toLowerCase() === emailNow)) return false;
           if (needsPhone && !(v.phoneVerified && v.phone && v.phone === currentSignupPhone())) return false;
           return true;
         }
@@ -34726,7 +34952,11 @@ function syncLikedStateToPosts() {
           let authInfo = null;
           if (window.pixlyGuard && window.pixlyGuard.authReady()) {
             try {
-              authInfo = await window.pixlyGuard.createAuthAccount(u.toLowerCase(), pw);
+              if (typeof window.pixlyGuard.hasPendingGoogleSignup === 'function' && window.pixlyGuard.hasPendingGoogleSignup()) {
+                authInfo = await window.pixlyGuard.adoptGoogleSignupAuth(u.toLowerCase(), pw);
+              } else {
+                authInfo = await window.pixlyGuard.createAuthAccount(u.toLowerCase(), pw);
+              }
             } catch (e) {
               const code = String((e && e.code) || '');
               showToast(/network/.test(code) ? 'No connection. Please try again.' : 'Could not create your account right now. Please try again.');
@@ -34895,6 +35125,7 @@ function syncLikedStateToPosts() {
           if (window.pixlyTos) window.pixlyTos.rememberLocal(u.toLowerCase(), tosAcceptedAt, tosVersion);
           if (window.pixlySignupTos) window.pixlySignupTos.reset();
           window._lastLocalProfileWriteTs = Date.now();
+          if (window.pixlyGuard && typeof window.pixlyGuard.pendingGoogleSignup === 'function') window.pixlyGuard.pendingGoogleSignup(null);
           showToast(`🎉 Account created! Welcome, @${u}`);
           performLogin(u, fullName, em, null, phone, accountType);
           try {
@@ -34917,11 +35148,12 @@ function syncLikedStateToPosts() {
         // as that account (verified session), so there is no password to check.
         async function handleLoginAction(opts) {
           const viaPasskey = !!(opts && opts.viaPasskey && opts.username);
+          const viaGoogle = !!(opts && opts.viaGoogle && opts.username);
           const uInp = document.getElementById('login-username');
-          const rawInput = viaPasskey ? String(opts.username) : (uInp ? uInp.value : '').trim();
+          const rawInput = (viaPasskey || viaGoogle) ? String(opts.username) : (uInp ? uInp.value : '').trim();
           const u = rawInput.replace(/^@/, '');
           const pwInp = document.getElementById('login-password');
-          const pw = viaPasskey ? '' : (pwInp ? pwInp.value.trim() : '');
+          const pw = (viaPasskey || viaGoogle) ? '' : (pwInp ? pwInp.value.trim() : '');
 
           if (!u) {
             showToast('Please enter your username, business name, phone, or email');
@@ -34929,7 +35161,7 @@ function syncLikedStateToPosts() {
             return;
           }
 
-          if (!pw && !viaPasskey) {
+          if (!pw && !viaPasskey && !viaGoogle) {
             showToast('Please enter your password to continue');
             if (pwInp) pwInp.focus();
             return;
@@ -35030,8 +35262,8 @@ function syncLikedStateToPosts() {
             } catch (e) {}
           };
 
-          if (viaPasskey) {
-            // Passkey login: the account is exactly the one the passkey was checked for.
+          if (viaPasskey || viaGoogle) {
+            // Passkey or already-linked Google login: the account is exactly the one just verified.
             const pkU = normalizeUsername(u);
             if (matchedAccount && normalizeUsername(matchedAccount.username || '') !== pkU) matchedAccount = null;
             await fillFromMergedDoc(pkU);
@@ -35175,10 +35407,22 @@ function syncLikedStateToPosts() {
             localStorage.setItem('pixlynote_user_' + targetKey, JSON.stringify(Object.assign({}, existingUserRec, lightAccRec)));
           } catch(e) {}
 
-          showToast(`Welcome back, @${targetUsername}!`);
+          let googleLinkResult = null;
+          if (!viaPasskey && !viaGoogle && window.pixlyGuard && typeof window.pixlyGuard.linkPendingGoogleAfterPassword === 'function') {
+            const pending = (typeof window.pixlyGuard.pendingGoogleLink === 'function') ? window.pixlyGuard.pendingGoogleLink() : window._pixlyPendingGoogleLink;
+            if (pending && pending.username && normalizeUsername(pending.username) === normalizeUsername(targetUsername)) {
+              googleLinkResult = await window.pixlyGuard.linkPendingGoogleAfterPassword(targetUsername);
+            }
+          }
+          if (!(googleLinkResult && googleLinkResult.ok === false)) {
+            showToast(`Welcome back, @${targetUsername}!`);
+          }
           accRec.uid = accRec.uid || normalizeUsername(targetUsername);
           performLogin(targetUsername, targetFullName, targetEmail, null, targetPhone, targetType, accRec);
-          recordLoginActivityEvent('login', viaPasskey ? 'Signed in with a passkey' : 'Signed in with active password', targetUsername);
+          recordLoginActivityEvent('login', viaPasskey ? 'Signed in with a passkey' : (viaGoogle ? 'Signed in with Google' : 'Signed in with active password'), targetUsername);
+          if (googleLinkResult && googleLinkResult.ok === false) {
+            showToast("You're signed in as @" + targetUsername + ", but Google couldn't be linked. Please try Sign in with Google again.");
+          }
 
           if (window.firebaseReady && window.firebase && window.firebase.db) {
             const { db, doc, setDoc } = window.firebase;
@@ -35220,6 +35464,77 @@ function syncLikedStateToPosts() {
               await handleLoginAction({ viaPasskey: true, username: r.username });
             } finally { passkeyLoginBtn.dataset.busy = ''; passkeyLoginBtn.disabled = false; }
           });
+        }
+
+        function prefillGoogleSignup(r) {
+          const em = (r && r.email) ? String(r.email) : '';
+          const name = (r && r.displayName) ? String(r.displayName) : '';
+          const emailEl = document.getElementById('login-email');
+          if (emailEl) {
+            emailEl.value = em;
+            emailEl.readOnly = !!em;
+            emailEl.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          const nameEl = document.getElementById('login-fullname');
+          if (nameEl && name && !(nameEl.value || '').trim()) {
+            nameEl.value = name;
+            nameEl.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          try {
+            state.signupVerify = Object.assign({}, state.signupVerify || {}, { email: em, emailVerified: !!em });
+          } catch (e) {}
+        }
+
+        async function handleGoogleSignIn(ev) {
+          if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+          if (window._pixlyGoogleBusy) return;
+          window._pixlyGoogleBusy = true;
+          const ids = ['btn-splash-google', 'btn-login-google'];
+          const btns = ids.map((id) => document.getElementById(id) || (typeof getLoginEl === 'function' ? getLoginEl(id) : null)).filter(Boolean);
+          btns.forEach((b) => { b.dataset.busy = '1'; b.disabled = true; });
+          try {
+            if (!window.pixlyGuard || typeof window.pixlyGuard.signInWithGoogle !== 'function') {
+              showToast("Google sign-in isn't available right now. Use your password or a passkey.");
+              return;
+            }
+            const r = await window.pixlyGuard.signInWithGoogle();
+            if (r && r.ok && r.username) {
+              await handleLoginAction({ viaGoogle: true, username: r.username });
+              return;
+            }
+            if (r && r.code === 'link_needed' && r.username) {
+              setAuthMode('login');
+              const uEl = getLoginEl('login-username') || document.getElementById('login-username');
+              if (uEl) uEl.value = r.username;
+              const pEl = getLoginEl('login-password') || document.getElementById('login-password');
+              if (pEl) pEl.focus();
+              showToast(r.message || ('This Google account matches @' + r.username + '. Enter your password to link it and sign in.'));
+              return;
+            }
+            if (r && r.code === 'signup_needed') {
+              setAuthMode('signup');
+              prefillGoogleSignup(r);
+              showToast(r.message || 'Finish creating your Pixlynote account.');
+              return;
+            }
+            showToast((r && r.message) || "Couldn't sign in with Google. Please try again.");
+          } catch (e) {
+            showToast("Couldn't sign in with Google. Please try again.");
+          } finally {
+            window._pixlyGoogleBusy = false;
+            btns.forEach((b) => { b.dataset.busy = ''; b.disabled = false; });
+          }
+        }
+        window.handleGoogleSignIn = handleGoogleSignIn;
+        const splashGoogleBtn = document.getElementById('btn-splash-google');
+        if (splashGoogleBtn && !splashGoogleBtn.dataset.clickBound) {
+          splashGoogleBtn.dataset.clickBound = '1';
+          splashGoogleBtn.addEventListener('click', handleGoogleSignIn);
+        }
+        const loginGoogleBtn = getLoginEl('btn-login-google') || document.getElementById('btn-login-google');
+        if (loginGoogleBtn && !loginGoogleBtn.dataset.clickBound) {
+          loginGoogleBtn.dataset.clickBound = '1';
+          loginGoogleBtn.addEventListener('click', handleGoogleSignIn);
         }
 
         const authSubmitBtn = getLoginEl('btn-auth-submit');
