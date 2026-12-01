@@ -28410,10 +28410,16 @@ function syncLikedStateToPosts() {
           if (!modal || !inp || !sub || !cancel) { resolve({ ok: false, code: '2fa-unavailable' }); return; }
           if (who) who.textContent = '@' + username;
           inp.value = ''; setMsg('login-2fa-msg', '');
+          // The prompt lives in the login card's markup. A sign-in that starts elsewhere (Sign in with Google on the
+          // signed-out home, where that card is hidden) would show nothing and wait forever, so it is shown from <body>.
+          if (modal.parentNode !== document.body) { try { document.body.appendChild(modal); } catch (e) {} }
           modal.classList.remove('hidden'); modal.classList.add('flex');
           setTimeout(() => { try { inp.focus(); } catch (e) {} }, 30);
           let busy = false;
           const finish = (r) => { modal.classList.add('hidden'); modal.classList.remove('flex'); sub.onclick = null; cancel.onclick = null; inp.onkeydown = null; resolve(r); };
+          // Never wait on a prompt nobody can see: if it did not render, stop with an honest error.
+          const box = modal.getBoundingClientRect ? modal.getBoundingClientRect() : { width: 1, height: 1 };
+          if (!(box.width > 0 && box.height > 0)) { finish({ ok: false, code: '2fa-unavailable' }); return; }
           const submit = async () => {
             if (busy) return;
             const raw = inp.value.trim(), code = raw.replace(/\s+/g, '');
