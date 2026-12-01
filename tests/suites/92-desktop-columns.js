@@ -13,7 +13,7 @@ const path = require('path');
 const SHOTS = path.join(__dirname, '..', '..', 'shots', 'desktop-columns');
 const COVERS = [
   'el:#desk-left', 'el:#desk-right', 'el:#desk-nav-feed', 'el:#desk-nav-explore', 'el:#desk-nav-notifications', 'el:#desk-nav-messages',
-  'el:#desk-nav-ai', 'el:#desk-nav-profile', 'el:#desk-new-post', 'el:#desk-me', 'el:#desk-search-input', 'el:#desk-search-results',
+  'el:#desk-nav-ai', 'el:#desk-nav-profile', 'el:#desk-new-post', 'el:#desk-me', 'el:#desk-search-card', 'el:#desk-search-form', 'el:#desk-search-input', 'el:#desk-search-results', 'el:#explore-search-form', 'el:#explore-search-input',
   'el:#desk-suggest-list', 'el:#desk-trending-list', 'el:#desk-plus-btn', 'el:#desk-link-privacy', 'el:#desk-link-tos',
   'el:#desk-link-guidelines', 'el:#desk-link-cookies', 'el:#desk-link-dmca', 'el:#desk-link-help', 'el:#bottom-dock', 'el:#header-search-wrap'
 ];
@@ -222,6 +222,133 @@ module.exports = {
           a.equal(await page.inputValue('#explore-search-input'), 'fresh');
         } finally {
           await page.evaluate(() => { if (window.__deskDir) window._exploreUserDir = window.__deskDir; window._exploreUserDirLastFail = window.__deskFail || 0; delete window.__deskDir; const i = document.getElementById('desk-search-input'); if (i) { i.value = ''; i.dispatchEvent(new Event('input')); } const e = document.getElementById('explore-search-input'); if (e) e.value = ''; }).catch(() => {});
+          await phone(page); await h.gotoMainTab(page, 'feed');
+        }
+      }
+    },
+    {
+      name: 'Desktop Explore: only one search box (the Explore one); the right-margin search stays on Feed and Profile; phones unchanged; inputs do not request password autofill',
+      accounts: ['personal'],
+      covers: COVERS,
+      async run({ page, h, a }) {
+        const autofillOk = (info, label) => {
+          a.equal(info.type, 'search', label + ': type=search');
+          a.equal((info.autocomplete || '').toLowerCase(), 'off', label + ': autocomplete=off');
+          a.ok(info.name && !/user(name)?|email|password|login|tel/i.test(info.name), label + ': name is not a credential field (' + info.name + ')');
+          a.ok(!info.inPasswordForm, label + ': not inside a form that has a password field');
+          a.ok(!info.badAutocomplete, label + ': no username/password/email autocomplete token');
+        };
+        const readSearch = (sel) => page.evaluate((s) => {
+          const el = document.querySelector(s);
+          if (!el) return null;
+          const form = el.closest('form');
+          const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
+          return {
+            type: (el.getAttribute('type') || el.type || '').toLowerCase(),
+            autocomplete: ac,
+            name: el.getAttribute('name') || '',
+            id: el.id,
+            inPasswordForm: !!(form && form.querySelector('input[type="password"], input[autocomplete="current-password"], input[autocomplete="new-password"]')),
+            badAutocomplete: /^(username|current-password|new-password|email|tel|one-time-code)$/i.test(ac)
+          };
+        }, sel);
+        const vis = async (sel) => visible(page, sel);
+        try {
+          for (const w of [1024, 1280]) {
+            await size(page, w);
+            await h.gotoMainTab(page, 'feed'); await tick(page, 250);
+            a.ok(await vis('#desk-search-input'), w + ' feed: right-margin search shown');
+            a.ok(await vis('#desk-search-card'), w + ' feed: search card shown');
+            a.ok(!(await vis('#explore-search-input')), w + ' feed: Explore search not on screen');
+            a.ok(await vis('#desk-right'), w + ' feed: right column stays');
+            await h.gotoMainTab(page, 'profile'); await tick(page, 250);
+            a.ok(await vis('#desk-search-input'), w + ' profile: right-margin search shown');
+            a.ok(!(await vis('#explore-search-input')), w + ' profile: Explore search not on screen');
+            await h.gotoMainTab(page, 'explore'); await tick(page, 300);
+            a.ok(await vis('#explore-search-input'), w + ' explore: Explore search shown');
+            a.ok(await vis('#tab-explore'), w + ' explore: Explore content shown');
+            a.ok(!(await vis('#desk-search-input')), w + ' explore: right-margin search hidden');
+            a.ok(!(await vis('#desk-search-card')), w + ' explore: right-margin search card hidden');
+            a.ok(await vis('#desk-right'), w + ' explore: the rest of the right column stays');
+            a.ok(await vis('#desk-suggest-card') || await vis('#desk-trending-card'), w + ' explore: suggestions/trending still there');
+            const both = await page.evaluate(() => {
+              const shown = (s) => { const el = document.querySelector(s); if (!el) return false; const cs = getComputedStyle(el); const r = el.getBoundingClientRect(); return cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0; };
+              return ['#explore-search-input', '#desk-search-input', '#header-search-input'].filter(shown);
+            });
+            a.equal(JSON.stringify(both), JSON.stringify(['#explore-search-input']), w + ' explore: exactly one search box ' + JSON.stringify(both));
+            await shot(page, 'explore-one-search-' + w);
+          }
+          autofillOk(await readSearch('#desk-search-input'), 'desk search');
+          autofillOk(await readSearch('#explore-search-input'), 'explore search');
+          // Phones: still no right column, Explore still has its one search box, main layout unchanged.
+          await size(page, 390, 812);
+          await h.gotoMainTab(page, 'feed'); await tick(page, 200);
+          const phoneFeed = await layout(page);
+          a.ok(!phoneFeed.left.shown && !phoneFeed.right.shown, 'phone feed: no side columns');
+          a.ok(phoneFeed.dock && phoneFeed.dock.shown, 'phone feed: bottom dock shown');
+          a.ok(!(await vis('#desk-search-input')), 'phone feed: no right-margin search');
+          a.equal(phoneFeed.main.x, 0, 'phone feed: main at left edge'); a.equal(phoneFeed.main.w, 390, 'phone feed: main full width');
+          await h.gotoMainTab(page, 'explore'); await tick(page, 300);
+          a.ok(await vis('#explore-search-input'), 'phone explore: Explore search shown');
+          a.ok(!(await vis('#desk-search-input')), 'phone explore: no right-margin search');
+          a.ok(!(await vis('#desk-right')) && !(await vis('#desk-search-card')), 'phone explore: right column stays hidden');
+          const phoneExplore = await layout(page);
+          a.ok(phoneExplore.dock && phoneExplore.dock.shown, 'phone explore: dock still shown');
+          a.equal(phoneExplore.main.x, 0); a.equal(phoneExplore.main.w, 390);
+          await shot(page, 'phone-explore-one-search-390');
+        } finally { await phone(page); await h.gotoMainTab(page, 'feed'); }
+      }
+    },
+    {
+      name: 'Desktop Explore search: lists matches as you type; empty query, no results, and a failed read are honest (never fake results)',
+      accounts: ['personal'],
+      covers: COVERS,
+      async run({ page, h, a }) {
+        try {
+          await size(page, 1280);
+          await h.gotoMainTab(page, 'explore'); await tick(page, 300);
+          a.ok(await visible(page, '#explore-search-input'), 'Explore search is the one on screen');
+          a.ok(!(await visible(page, '#desk-search-input')), 'right-margin search is hidden on Explore');
+          // Empty query: no "no accounts found" empty-search message; no leftover query results.
+          await page.fill('#explore-search-input', '');
+          await page.evaluate(() => { const i = document.getElementById('explore-search-input'); if (i) i.dispatchEvent(new Event('input', { bubbles: true })); if (typeof renderExplore === 'function') renderExplore(''); });
+          await tick(page, 300);
+          const emptyQ = await page.evaluate(() => {
+            const box = document.getElementById('explore-creators-container');
+            return { text: box ? box.textContent.replace(/\s+/g, ' ').trim() : '', rows: document.querySelectorAll('#explore-creators-container .explore-account-row').length };
+          });
+          a.ok(!/No accounts found matching/.test(emptyQ.text), 'empty query: not a no-results message (' + emptyQ.text.slice(0, 120) + ')');
+          await shot(page, 'explore-search-empty-query-1280');
+          // Matches.
+          await page.fill('#explore-search-input', 'fresh');
+          await page.evaluate(() => { const i = document.getElementById('explore-search-input'); if (i) i.dispatchEvent(new Event('input', { bubbles: true })); if (typeof renderExplore === 'function') renderExplore((i && i.value) || 'fresh'); });
+          await tick(page, 400);
+          const rows = await page.evaluate(() => Array.from(document.querySelectorAll('#explore-creators-container .explore-account-row, #explore-creators-container [data-username]')).map((r) => r.dataset.username));
+          a.ok(rows.includes('fresh_creator'), 'matching account listed ' + JSON.stringify(rows));
+          a.match(await txt(page, '#explore-creators-container'), /found/, 'result count shown');
+          await shot(page, 'explore-search-results-1280');
+          // No results.
+          await page.fill('#explore-search-input', 'zzqx-nobody');
+          await page.evaluate(() => { const i = document.getElementById('explore-search-input'); if (i) i.dispatchEvent(new Event('input', { bubbles: true })); if (typeof renderExplore === 'function') renderExplore((i && i.value) || 'zzqx-nobody'); });
+          await tick(page, 400);
+          a.match(await txt(page, '#explore-creators-container'), /No accounts found matching "zzqx-nobody"/, 'no match: honest');
+          a.equal(await page.evaluate(() => document.querySelectorAll('#explore-creators-container .explore-account-row, #explore-creators-container [data-username]').length), 0, 'no fake rows');
+          await shot(page, 'explore-search-no-results-1280');
+          // Failed read: no directory and the last read failed — no fake accounts.
+          await page.evaluate(() => { window.__deskDir = window._exploreUserDir; window.__deskFail = window._exploreUserDirLastFail; window._exploreUserDir = null; window._exploreUserDirLastFail = Date.now(); });
+          await page.fill('#explore-search-input', 'fresh');
+          await page.evaluate(() => { const i = document.getElementById('explore-search-input'); if (i) i.dispatchEvent(new Event('input', { bubbles: true })); if (typeof renderExplore === 'function') renderExplore((i && i.value) || 'fresh'); });
+          await tick(page, 400);
+          const failed = await page.evaluate(() => ({
+            text: (document.getElementById('explore-creators-container') || {}).textContent || '',
+            rows: document.querySelectorAll('#explore-creators-container .explore-account-row, #explore-creators-container [data-username]').length
+          }));
+          a.equal(failed.rows, 0, 'failed read: no fake accounts');
+          a.ok(!/fresh_creator/.test(failed.text), 'failed read: does not show a leftover match');
+          a.ok(/Searching accounts|Couldn't search/.test(failed.text.replace(/\s+/g, ' ')), 'failed read: does not claim success (' + failed.text.replace(/\s+/g, ' ').trim().slice(0, 160) + ')');
+          await shot(page, 'explore-search-failed-1280');
+        } finally {
+          await page.evaluate(() => { if (window.__deskDir) window._exploreUserDir = window.__deskDir; window._exploreUserDirLastFail = window.__deskFail || 0; delete window.__deskDir; delete window.__deskFail; const e = document.getElementById('explore-search-input'); if (e) { e.value = ''; e.dispatchEvent(new Event('input', { bubbles: true })); } if (typeof renderExplore === 'function') renderExplore(''); }).catch(() => {});
           await phone(page); await h.gotoMainTab(page, 'feed');
         }
       }
