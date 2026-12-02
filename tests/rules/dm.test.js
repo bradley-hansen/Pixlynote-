@@ -266,6 +266,19 @@ test('deny: a Showcase account never starts a conversation; it may reply once so
 });
 
 // ---------- deny: media and text limits ----------
+test('allow: a photo and a PDF exactly at the size limits go through; one byte over does not', async () => {
+  const db = real('alice');
+  const n = 940000 - 'data:image/jpeg;base64,'.length;
+  await assertSucceeds(rawFirst(db, 'alice', 'bob', { mid: 'edge1', msg: { kind: 'image', text: '', media: { mime: 'image/jpeg', name: 'edge.jpg', size: 700000, dataUrl: jpeg(n) } },
+    thread: { lastMessage: { id: 'edge1', sender: 'alice', kind: 'image', preview: '📷 Photo', at: serverTimestamp() } } }));
+  await env.clearFirestore(); await seed();
+  await assertFails(rawFirst(db, 'alice', 'bob', { mid: 'edge2', msg: { kind: 'image', text: '', media: { mime: 'image/jpeg', name: 'edge.jpg', size: 700000, dataUrl: jpeg(n + 1) } },
+    thread: { lastMessage: { id: 'edge2', sender: 'alice', kind: 'image', preview: '📷 Photo', at: serverTimestamp() } } }));
+  const m = 700000 - 'data:application/pdf;base64,'.length;
+  await assertSucceeds(rawFirst(db, 'alice', 'bob', { mid: 'edge3', msg: { kind: 'file', text: '', media: { mime: 'application/pdf', name: 'edge.pdf', size: 512000, dataUrl: 'data:application/pdf;base64,' + B64(m) } },
+    thread: { lastMessage: { id: 'edge3', sender: 'alice', kind: 'file', preview: '📎 edge.pdf', at: serverTimestamp() } } }));
+});
+
 test('deny: oversize photo/file, wrong type (SVG, ZIP, mismatched data URL), text over 2000 characters', async () => {
   const db = real('alice');
   const img = (md) => rawFirst(db, 'alice', 'bob', { msg: { kind: 'image', text: '', media: md }, thread: { lastMessage: { id: 'm1', sender: 'alice', kind: 'image', preview: '📷 Photo', at: serverTimestamp() } } });
@@ -281,6 +294,11 @@ test('deny: oversize photo/file, wrong type (SVG, ZIP, mismatched data URL), tex
   await assertFails(file({ mime: 'application/x-msdownload', name: 'x.exe', size: 100, dataUrl: 'data:application/x-msdownload;base64,' + B64(100) }));
   await assertFails(file({ mime: 'application/pdf', name: 'big.pdf', size: 512001, dataUrl: 'data:application/pdf;base64,' + B64(1000) }));
   await assertFails(file({ mime: 'application/pdf', name: 'big.pdf', size: 1000, dataUrl: 'data:application/pdf;base64,' + B64(700001) }));
+  // an image passed off as a "file", absurd dimensions, a long file name, media riding on a text message
+  await assertFails(file({ mime: 'image/jpeg', name: 'x.jpg', size: 100, dataUrl: jpeg(100) }));
+  await assertFails(img({ mime: 'image/jpeg', name: 'x.jpg', size: 100, dataUrl: jpeg(100), w: 5000, h: 10 }));
+  await assertFails(img({ mime: 'image/jpeg', name: 'n'.repeat(121), size: 100, dataUrl: jpeg(100) }));
+  await assertFails(rawFirst(db, 'alice', 'bob', { msg: { kind: 'text', text: 'hi', media: { mime: 'image/jpeg', name: 'x.jpg', size: 100, dataUrl: jpeg(100) } } }));
   await assertFails(rawFirst(db, 'alice', 'bob', { msg: { kind: 'text', text: 'x'.repeat(2001) } }));
   await assertFails(rawFirst(db, 'alice', 'bob', { msg: { kind: 'text', text: '' } }));
   await assertFails(rawFirst(db, 'alice', 'bob', { msg: { kind: 'html', text: 'x' } }));
