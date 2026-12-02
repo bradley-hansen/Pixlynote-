@@ -82,6 +82,9 @@ function contentType(file) {
   if (file.endsWith('.jpg') || file.endsWith('.jpeg')) return 'image/jpeg';
   if (file.endsWith('.svg')) return 'image/svg+xml';
   if (file.endsWith('.json')) return 'application/json';
+  if (file.endsWith('.txt')) return 'text/plain; charset=utf-8';
+  if (file.endsWith('.xml')) return 'application/xml; charset=utf-8';
+  if (file.endsWith('.webp')) return 'image/webp';
   return 'application/octet-stream';
 }
 

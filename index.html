@@ -7,7 +7,47 @@
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
-  <title>Pixlynote - Social Photo Feed & Profile</title>
+  <title>Pixlynote — Capture. Share. Remember.</title>
+  <meta name="description" content="Pixlynote is a social photo app for photos, stories, and the people you care about. Capture. Share. Remember.">
+  <meta name="robots" id="pixly-meta-robots" content="index,follow">
+  <link rel="canonical" id="pixly-canonical" href="https://pixlynote.com/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Pixlynote">
+  <meta property="og:title" id="pixly-og-title" content="Pixlynote — Capture. Share. Remember.">
+  <meta property="og:description" id="pixly-og-description" content="Pixlynote is a social photo app for photos, stories, and the people you care about. Capture. Share. Remember.">
+  <meta property="og:url" id="pixly-og-url" content="https://pixlynote.com/">
+  <meta property="og:image" content="https://pixlynote.com/assets/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Pixlynote — Capture. Share. Remember.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" id="pixly-twitter-title" content="Pixlynote — Capture. Share. Remember.">
+  <meta name="twitter:description" id="pixly-twitter-description" content="Pixlynote is a social photo app for photos, stories, and the people you care about. Capture. Share. Remember.">
+  <meta name="twitter:image" content="https://pixlynote.com/assets/og-image.png">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "Organization",
+        "@id": "https://pixlynote.com/#organization",
+        "name": "Pixlynote",
+        "url": "https://pixlynote.com/",
+        "logo": "https://pixlynote.com/pixlynote_icon.png",
+        "description": "Pixlynote is a social photo app for photos, stories, and the people you care about."
+      },
+      {
+        "@type": "WebSite",
+        "@id": "https://pixlynote.com/#website",
+        "name": "Pixlynote",
+        "url": "https://pixlynote.com/",
+        "publisher": { "@id": "https://pixlynote.com/#organization" },
+        "inLanguage": "en",
+        "description": "Pixlynote is a social photo app for photos, stories, and the people you care about. Capture. Share. Remember."
+      }
+    ]
+  }
+  </script>
   <link rel="icon" type="image/png" href="pixlynote_icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -28060,6 +28100,7 @@ function syncLikedStateToPosts() {
       if (loginPwInp) loginPwInp.value = '';
 
       state.isLoggedIn = false;
+      try { if (typeof updatePixlySeo === 'function') updatePixlySeo(); } catch (eSeo) {}
       const authView = document.getElementById('auth-view');
       const mainView = document.getElementById('main-view');
       if (authView) {
@@ -33749,6 +33790,7 @@ function syncLikedStateToPosts() {
         window._pixlyDeletedUsernames = new Set();
       }
       state.isLoggedIn = true;
+      try { if (typeof updatePixlySeo === 'function') updatePixlySeo(); } catch (eSeo) {}
       try { state.feedTab = null; } catch (e) {}
       try {
         localStorage.setItem('pixly_is_logged_in', '1');
@@ -34319,6 +34361,7 @@ function syncLikedStateToPosts() {
         } catch(e) {}
       }
       state.isLoggedIn = false;
+      try { if (typeof updatePixlySeo === 'function') updatePixlySeo(); } catch (eSeo) {}
       try {
         localStorage.removeItem('pixly_is_logged_in');
         localStorage.removeItem('pixly_active_username');
@@ -43963,6 +44006,71 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
     }
     window.switchPolicyTab = switchPolicyTab;
 
+    // Public SEO: keep crawlers on https://pixlynote.com (apex). Index the signed-out
+    // home and the public Terms / Privacy URLs; noindex the signed-in app.
+    var PIXLY_SEO_APEX = 'https://pixlynote.com';
+    var PIXLY_SEO_HOME = {
+      title: 'Pixlynote — Capture. Share. Remember.',
+      description: 'Pixlynote is a social photo app for photos, stories, and the people you care about. Capture. Share. Remember.',
+      canonical: 'https://pixlynote.com/',
+      robots: 'index,follow'
+    };
+    var PIXLY_SEO_TOS = {
+      title: 'Terms of Service — Pixlynote',
+      description: 'Pixlynote Terms of Service.',
+      canonical: 'https://pixlynote.com/terms',
+      robots: 'index,follow'
+    };
+    var PIXLY_SEO_PRIVACY = {
+      title: 'Privacy Policy — Pixlynote',
+      description: 'Pixlynote Privacy Policy.',
+      canonical: 'https://pixlynote.com/privacy',
+      robots: 'index,follow'
+    };
+    function setMetaById(id, attr, value) {
+      var el = document.getElementById(id);
+      if (el) el.setAttribute(attr, value);
+    }
+    function applyPixlySeoState(spec) {
+      try {
+        if (spec.title) document.title = spec.title;
+        var desc = document.querySelector('meta[name="description"]');
+        if (desc && spec.description) desc.setAttribute('content', spec.description);
+        setMetaById('pixly-meta-robots', 'content', spec.robots);
+        setMetaById('pixly-canonical', 'href', spec.canonical);
+        setMetaById('pixly-og-title', 'content', spec.title);
+        setMetaById('pixly-og-description', 'content', spec.description);
+        setMetaById('pixly-og-url', 'content', spec.canonical);
+        setMetaById('pixly-twitter-title', 'content', spec.title);
+        setMetaById('pixly-twitter-description', 'content', spec.description);
+      } catch (e) {}
+    }
+    function updatePixlySeo() {
+      var section = (typeof legalSectionFromLocation === 'function') ? legalSectionFromLocation() : '';
+      if (section === 'tos') {
+        applyPixlySeoState(PIXLY_SEO_TOS);
+        return 'tos';
+      }
+      if (section === 'privacy') {
+        applyPixlySeoState(PIXLY_SEO_PRIVACY);
+        return 'privacy';
+      }
+      var loggedIn = false;
+      try { loggedIn = !!(window.state && state.isLoggedIn); } catch (e) {}
+      if (loggedIn) {
+        applyPixlySeoState({
+          title: PIXLY_SEO_HOME.title,
+          description: PIXLY_SEO_HOME.description,
+          canonical: PIXLY_SEO_HOME.canonical,
+          robots: 'noindex,nofollow'
+        });
+        return 'app';
+      }
+      applyPixlySeoState(PIXLY_SEO_HOME);
+      return 'home';
+    }
+    window.updatePixlySeo = updatePixlySeo;
+
     // Public Terms / Privacy links: /terms, /privacy, /terms.html, /privacy.html,
     // ?legal=tos|privacy, and #terms|#privacy|#tos. Works signed-out and signed-in.
     function legalSectionFromLocation(loc) {
@@ -44017,6 +44125,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
         }
         window.history.replaceState({ pixlyLegal: '' }, document.title, dest);
       } catch (e) {}
+      try { updatePixlySeo(); } catch (eSeo) {}
     }
     function openLegalFromLocation(opts) {
       opts = opts || {};
@@ -44049,6 +44158,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
           }
         }
       } catch (e3) {}
+      try { updatePixlySeo(); } catch (eSeo) {}
       return true;
     }
     window.legalSectionFromLocation = legalSectionFromLocation;
@@ -44065,9 +44175,10 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
           modal.style.display = 'none';
         }
       }
+      try { updatePixlySeo(); } catch (eSeo) {}
     });
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { openLegalFromLocation(); });
-    else openLegalFromLocation();
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { openLegalFromLocation(); try { updatePixlySeo(); } catch (eSeo) {} });
+    else { openLegalFromLocation(); try { updatePixlySeo(); } catch (eSeo) {} }
 
     function bindCancelMembershipUi() {
       if (window._pixlyCancelMembershipBound) return;
