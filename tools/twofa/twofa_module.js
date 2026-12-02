@@ -545,6 +545,7 @@ async function handlePasskeyLoginVerify(req, env, cors, body) {
 async function handleGoogleLogin(req, env, cors, body) {
   if (!tfaAdminReady(env)) return json({ ok: false, error: "unavailable" }, 503, cors);
   const who = await tfaCaller(env, body);
+  if (who && who.down) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
   if (!who) return json({ ok: false, error: "unauthorized" }, 401, cors);
   if (who.provider !== "google.com") return json({ ok: false, error: "not_google" }, 401, cors);
   if (!(await tfaLimit(env, req, who.uid, "google"))) return json({ ok: false, error: "rate_limited" }, 429, cors);

@@ -276,3 +276,62 @@ test('Promote checkout fails safely: Google keys or the account lookup unreachab
   const ok = await checkout('promo_down', mint(uid, { kid: 'k4' }));
   assert.equal(ok.status, 200, 'works again once Google answers ' + JSON.stringify(ok.body));
 });
+
+// ---- Regression Dec 1 (trusted-device ship made every 2FA route answer 401 "log in again to change this" in production):
+// the shipped Worker was built from a module older than production's session fix, so it went back to accounts:lookup?key=.
+// This runs the whole password + 2FA login and a Google sign-in through the production path (no emulator shortcuts).
+function b32dec(x) { const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'; let bits = 0, val = 0; const out = []; for (const ch of x) { val = (val << 5) | A.indexOf(ch); bits += 5; if (bits >= 8) { out.push((val >>> (bits - 8)) & 255); bits -= 8; } } return Buffer.from(out); }
+function totp(secret, step) {
+  const msg = Buffer.alloc(8); msg.writeBigUInt64BE(BigInt(step));
+  const h = crypto.createHmac('sha1', b32dec(secret)).update(msg).digest();
+  const o = h[h.length - 1] & 15;
+  return String(((h.readUInt32BE(o) & 0x7fffffff) % 1000000)).padStart(6, '0');
+}
+const claimsOf = (jwt) => JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString());
+test('2FA on (production path): password login -> 2FA code -> verified session; Two-factor and passkeys stay available at every step; a trusted device lets Google skip the code', async () => {
+  const uid = await makeUser('sess_full', { providerUserInfo: [{ providerId: 'google.com' }, { providerId: 'password' }] });
+  const secret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
+  await fsPut('authFactors/' + uid, { totpSecret: secret, backup: '[]', username: 'sess_full' });
+  const GOOGLE = { firebase: { identities: {}, sign_in_provider: 'google.com' }, pxtfa: true };
+  const pw = () => mint(uid, { claims: { pxtfa: true } });
+  const kBefore = calls.keyed;
+  // 1) Password login with 2FA on, before the code: the Account Center can read its status (not "Unavailable").
+  const st = await call('/2fa/status', { idToken: pw() });
+  assert.ok(isStatusOk(st), 'status ok before the code ' + JSON.stringify(st)); assert.equal(st.body.totp, true); assert.equal(st.body.sessionVerified, false);
+  // changing passkeys needs the code first (verify_first, which the app says plainly), but is NOT "unauthorized"
+  const pre = await call('/passkey/register/options', { idToken: pw() });
+  assert.equal(pre.status, 403); assert.equal(pre.body.error, 'verify_first');
+  // 2) The 2FA prompt: a wrong code is wrong_code (never unauthorized); the right code, with a device token, verifies.
+  const dev = crypto.randomBytes(32).toString('base64url');
+  const step = Math.floor(Date.now() / 30000);
+  const wrong = await call('/2fa/verify', { idToken: pw(), code: totp(secret, step) === '000000' ? '111111' : '000000', deviceToken: dev });
+  assert.equal(wrong.body.error, 'wrong_code', JSON.stringify(wrong));
+  const v = await call('/2fa/verify', { idToken: pw(), code: totp(secret, step), deviceToken: dev });
+  assert.equal(v.status, 200, JSON.stringify(v.body)); assert.ok(v.body.ok && v.body.customToken); assert.equal(v.body.deviceTrusted, true);
+  assert.equal(claimsOf(v.body.customToken).claims.pxmfa, true, 'the custom token carries pxmfa');
+  // 3) The verified session (pxmfa) can use Two-factor and passkeys.
+  const mfa = () => mint(uid, { claims: { pxtfa: true, pxmfa: true } });
+  const st2 = await call('/2fa/status', { idToken: mfa() });
+  assert.ok(isStatusOk(st2)); assert.equal(st2.body.sessionVerified, true);
+  const reg = await call('/passkey/register/options', { idToken: mfa() });
+  assert.equal(reg.status, 200, JSON.stringify(reg.body)); assert.ok(reg.body.ok && reg.body.options);
+  // 4) Google sign-in on that device: no code needed, pxmfa minted; its own pre-verify session still reads status.
+  assert.ok(isStatusOk(await call('/2fa/status', { idToken: mint(uid, { claims: GOOGLE }) })), 'google session: status ok, not Unavailable');
+  const g = await call('/google/login', { idToken: mint(uid, { claims: GOOGLE }), deviceToken: dev });
+  assert.equal(g.status, 200, JSON.stringify(g.body)); assert.ok(g.body.ok && g.body.trusted && g.body.customToken); assert.equal(claimsOf(g.body.customToken).claims.pxmfa, true);
+  // a new device (no token, or a token never verified) must pass 2FA first
+  for (const body of [{}, { deviceToken: crypto.randomBytes(32).toString('base64url') }]) {
+    const n = await call('/google/login', Object.assign({ idToken: mint(uid, { claims: GOOGLE }) }, body));
+    assert.equal(n.status, 401); assert.equal(n.body.error, 'verify_first'); assert.ok(!n.body.customToken);
+  }
+  // a password session cannot use /google/login
+  const notG = await call('/google/login', { idToken: pw(), deviceToken: dev });
+  assert.equal(notG.body.error, 'not_google');
+  // 5) Google keys unreachable -> "not available right now" (503), never a pxmfa token
+  addKey('k5'); jwksDown = true;
+  try {
+    const d = await call('/google/login', { idToken: mint(uid, { kid: 'k5', claims: GOOGLE }), deviceToken: dev });
+    assert.equal(d.status, 503); assert.ok(!d.body.customToken);
+  } finally { jwksDown = false; }
+  assert.equal(calls.keyed, kBefore, 'no step used accounts:lookup?key= (403 from a server)');
+});
