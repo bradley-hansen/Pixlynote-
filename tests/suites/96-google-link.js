@@ -317,6 +317,8 @@ module.exports = {
       covers: COVERS,
       async run({ page, h, a }) {
         try {
+          // Earlier tests in the full run may have left a local history entry for this account; start clean.
+          await page.evaluate(() => { try { localStorage.removeItem('pixly_profile_history_reg_personal'); window._profileHistory = null; } catch (e) {} });
           await installAuthModel(page, { googleEmail: 'brad.other@gmail.com', accounts: JSON.parse(JSON.stringify(ACC)) });
           await page.evaluate(() => { if (typeof setAuthMode === 'function') setAuthMode('splash'); });
           await page.click('#btn-splash-google');
@@ -340,6 +342,11 @@ module.exports = {
           a.equal(JSON.stringify(M.links), JSON.stringify(['uid-reg-personal']), 'Google was linked to that account, once');
           a.ok(!M.pending, 'nothing is left waiting to link');
           a.ok(/now linked/i.test(st.toast) && /brad\.other@gmail\.com/.test(st.toast), 'linked toast names the Google address (got ' + st.toast + ')');
+          // COS-69: the first link is logged under Account Info > Profile History > Google sign-in changes.
+          const hist = await page.evaluate(() => { try { return JSON.parse(localStorage.getItem('pixly_profile_history_reg_personal') || '{}'); } catch (e) { return {}; } });
+          const gl = (hist.google || []);
+          a.equal(gl.length, 1, 'one Google history entry for the link (got ' + JSON.stringify(hist) + ')');
+          a.ok(gl[0] && gl[0].from === '' && gl[0].to === 'brad.other@gmail.com', 'entry is link -> brad.other@gmail.com (got ' + JSON.stringify(gl[0]) + ')');
 
           // Logout, then Google again: no password, no sign-up, straight in.
           await logoutToLogin(page, h);

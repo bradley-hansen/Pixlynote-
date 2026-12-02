@@ -6,7 +6,7 @@ Usage: python3 tools/twofa/patch_worker.py <deployed worker.js> <out.js>
 Adds tools/twofa/twofa_module.js and these POST routes (Origin-checked like every other POST route):
   /2fa/status /2fa/setup /2fa/enable /2fa/verify /2fa/disable
   /passkey/register/options /passkey/register/verify /passkey/remove /passkey/login/options /passkey/login/verify
-  /google/login
+  /google/login /google/remove
 /promote/checkout uses the same ID token check (tfaVerifyIdToken).
 /health gains two_factor and passkeys. Needs no new secret: it uses FIREBASE_SA_JSON (already bound).
 Optional plain variables: PASSKEY_RP_ID (default pixlynote.com), PASSKEY_ORIGINS (default the pixlynote.com origins).
@@ -49,6 +49,7 @@ def main():
         '      if (path === "/passkey/login/options") return handlePasskeyLoginOptions(req, env, cors, body);\n'
         '      if (path === "/passkey/login/verify") return handlePasskeyLoginVerify(req, env, cors, body);\n'
         '      if (path === "/google/login") return handleGoogleLogin(req, env, cors, body);\n'
+        '      if (path === "/google/remove") return handleGoogleRemove(req, env, cors, body);\n'
         '      if (path === "/") {\n        if (env.LEGACY_EMAIL !== "on")')
     # Promote checkout had the same broken check (accounts:lookup with the referrer-restricted web key -> 403 from the
     # Worker -> sign_in_required for everyone). Same shared token check; nothing else in Promote changes.

@@ -815,6 +815,39 @@
     <button type="button" id="toast-action" class="hidden ml-2 px-2 py-0.5 rounded-full bg-white/15 hover:bg-white/25 text-violet-200 font-bold text-xs cursor-pointer">Undo</button>
   </div>
 
+  <!-- Google sign-in: change or remove the Google address linked to this account (Account Info) -->
+  <div id="google-manage-modal" class="hidden fixed inset-0 z-[10060] items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-labelledby="gm-title">
+    <div class="w-full max-w-sm bg-white rounded-2xl shadow-xl p-5 space-y-3 text-left">
+      <div>
+        <div id="gm-title" class="text-sm font-bold text-neutral-900">Remove Google sign-in</div>
+        <div id="gm-intro" class="text-[11px] text-neutral-500 leading-snug mt-1"></div>
+      </div>
+      <div id="gm-verify" class="space-y-2">
+        <div id="gm-pw-wrap">
+          <label for="gm-password" class="block text-[11px] font-bold text-neutral-700 mb-1">Your Pixlynote password</label>
+          <input type="password" id="gm-password" autocomplete="current-password" placeholder="Enter your password" class="w-full px-3 py-2.5 text-sm bg-neutral-50 border border-neutral-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-neutral-300">
+        </div>
+        <div id="gm-code-wrap" class="hidden">
+          <label for="gm-code" class="block text-[11px] font-bold text-neutral-700 mb-1">Two-factor code (or a backup code)</label>
+          <input type="text" id="gm-code" inputmode="text" autocomplete="one-time-code" maxlength="12" placeholder="123456" class="w-full px-3 py-2.5 text-base tracking-widest text-center bg-neutral-50 border border-neutral-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-neutral-300">
+        </div>
+      </div>
+      <p id="gm-msg" role="status" aria-live="polite" class="hidden text-[11px] font-medium rounded-lg px-3 py-2 border"></p>
+      <div id="gm-actions-verify" class="flex gap-2">
+        <button type="button" id="btn-gm-cancel" class="flex-1 py-2.5 text-xs font-semibold rounded-xl text-neutral-700 bg-neutral-100 hover:bg-neutral-200 cursor-pointer">Cancel</button>
+        <button type="button" id="btn-gm-confirm" class="flex-1 py-2.5 text-xs font-bold rounded-xl text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-60 cursor-pointer">Remove Google</button>
+      </div>
+      <div id="gm-actions-link" class="hidden flex gap-2">
+        <button type="button" id="btn-gm-later" class="flex-1 py-2.5 text-xs font-semibold rounded-xl text-neutral-700 bg-neutral-100 hover:bg-neutral-200 cursor-pointer">Not now</button>
+        <button type="button" id="btn-gm-choose" class="flex-1 py-2.5 text-xs font-bold rounded-xl text-white bg-violet-600 hover:bg-violet-700 disabled:opacity-60 cursor-pointer">Choose Google account</button>
+      </div>
+      <div id="gm-actions-done" class="hidden flex gap-2">
+        <button type="button" id="btn-gm-done" class="flex-1 py-2.5 text-xs font-bold rounded-xl text-white bg-neutral-900 hover:bg-neutral-800 cursor-pointer">Done</button>
+      </div>
+    </div>
+  </div>
+
+
   <!-- Feed post "..." options popover -->
   <div id="post-options-menu" role="menu" aria-label="Post options" class="hidden fixed w-52 bg-white border border-neutral-200 rounded-xl shadow-2xl py-1 text-xs text-neutral-800" style="display: none; z-index: 70;">
     <button type="button" id="btn-post-menu-copy" role="menuitem" onclick="handlePostMenuCopy()" class="w-full text-left px-3.5 py-2.5 hover:bg-neutral-50 flex items-center gap-2.5 cursor-pointer">
@@ -4880,6 +4913,7 @@
             <option value="name">Name changes</option>
             <option value="username">Username changes</option>
             <option value="email">Email changes</option>
+            <option value="google" id="ac-history-opt-google" hidden disabled>Google sign-in changes</option>
             <option value="phone">Phone number changes</option>
             <option value="bio">Bio changes</option>
             <option value="website">Website changes</option>
@@ -4957,6 +4991,10 @@
           <div id="ac-info-google-row" class="hidden flex items-center justify-between px-4 py-3 text-xs">
             <span class="font-semibold text-neutral-500 shrink-0">Google sign-in</span>
             <span id="ac-info-google" class="font-semibold text-neutral-900 text-right min-w-0 ml-4" style="white-space: pre-line; overflow-wrap: anywhere;"></span>
+          </div>
+          <div id="ac-info-google-actions" class="hidden px-4 pb-3 -mt-1 flex items-center justify-end gap-2 text-xs">
+            <button type="button" id="btn-ac-google-change" onclick="window.pixlyGoogleManage && window.pixlyGoogleManage.open('change')" class="px-3 py-1.5 rounded-lg font-bold text-neutral-800 bg-neutral-100 hover:bg-neutral-200 cursor-pointer">Change</button>
+            <button type="button" id="btn-ac-google-remove" onclick="window.pixlyGoogleManage && window.pixlyGoogleManage.open('remove')" class="px-3 py-1.5 rounded-lg font-bold text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 cursor-pointer">Remove</button>
           </div>
           <div class="flex items-center justify-between px-4 py-3 text-xs">
             <span class="font-semibold text-neutral-500">Country</span>
@@ -6766,7 +6804,12 @@
           return { ok: true, email: String(pending.email || '') };
         } catch (e) {
           var raw = googleErrorCode(e);
-          if (/credential-already-in-use|provider-already-linked|email-already-in-use/i.test(raw)) {
+          // This account already has a (different) Google account linked: Firebase allows one per account.
+          if (/provider-already-linked/i.test(raw)) {
+            return { ok: false, code: 'has-google', current: linkedGoogleEmail(username) };
+          }
+          // That Google account belongs to a different Pixlynote account (one Google account links to only one).
+          if (/credential-already-in-use|email-already-in-use/i.test(raw)) {
             return { ok: false, code: 'in-use' };
           }
           return { ok: false, code: classifyGoogleError(e) === 'network' ? 'network' : 'failed' };
@@ -6949,6 +6992,7 @@
           GoogleAuthProvider,
           signInWithPopup,
           linkWithCredential,
+          linkWithPopup,
           deleteUser
         } = await import("https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js");
         
@@ -7001,7 +7045,7 @@
           // Two-factor sign-in and passkeys: the Worker hands back a verified-session token after a code or passkey.
           signInWithCustomToken,
           // Google sign-in on the signed-out home and login screens (alongside passkeys).
-          GoogleAuthProvider, signInWithPopup, linkWithCredential, deleteUser,
+          GoogleAuthProvider, signInWithPopup, linkWithCredential, linkWithPopup, deleteUser,
           // Owner switch-back keeps each owned account's sign-in in its own named Auth instance.
           updateCurrentUser, initializeApp, getApp, getAuth, firebaseConfig,
           collection, doc, setDoc, getDoc, getDocs,
@@ -28289,13 +28333,7 @@ function syncLikedStateToPosts() {
         if (pEl) pEl.textContent = (state.currentUser && state.currentUser.phone) ? state.currentUser.phone : 'Not set';
         if (eEl) eEl.textContent = (state.currentUser && state.currentUser.email) ? state.currentUser.email : 'Not set';
         if (cEl) cEl.textContent = (state.currentUser && state.currentUser.country) ? state.currentUser.country : 'United States';
-        // Google sign-in row: only when this account's own Firebase session has Google linked.
-        const gRow = document.getElementById('ac-info-google-row');
-        const gEl = document.getElementById('ac-info-google');
-        let gEmail = '';
-        try { gEmail = (window.pixlyGuard && typeof window.pixlyGuard.linkedGoogleEmail === 'function') ? window.pixlyGuard.linkedGoogleEmail(curU) : ''; } catch (e) { gEmail = ''; }
-        if (gEl) { gEl.textContent = gEmail ? ('Linked to\n' + gEmail) : ''; gEl.title = gEmail; }
-        if (gRow) { gRow.classList.toggle('hidden', !gEmail); gRow.style.display = gEmail ? '' : 'none'; }
+        renderAccountInfoGoogle(curU);
       } else if (viewName === 'changePassword') {
         if (backBtn) { backBtn.classList.remove('hidden'); backBtn.dataset.target = 'yourAccount'; }
         if (iconEl) iconEl.classList.add('hidden');
@@ -28698,6 +28736,28 @@ function syncLikedStateToPosts() {
       const pn = document.getElementById('ac-contact-phone-note'); if (pn) pn.classList.toggle('hidden', !!h.phone);
     }
     window.renderContactPrefsPanel = renderContactPrefsPanel;
+    // Login finished but the pending Google sign-in could not be linked: say exactly why (never "linked").
+    function googleLinkFailedMessage(username, res) {
+      const head = "You're signed in as @" + username + ", but ";
+      if (res && res.code === 'in-use') return head + "that Google account is already linked to a different Pixlynote account, so it wasn't linked.";
+      if (res && res.code === 'has-google') return head + "this account already has a Google account linked" + (res.current ? " (" + res.current + ")" : "") + ", so the new one wasn't linked. To replace it, open Account Info > Google sign-in > Change.";
+      return head + "Google couldn't be linked. Please try Sign in with Google again.";
+    }
+    window.googleLinkFailedMessage = googleLinkFailedMessage;
+    // Account Info > Google sign-in row: only when this account's own Firebase session has Google linked.
+    // Change / Remove buttons show with it. Safe to call any time (after a remove or change too).
+    function renderAccountInfoGoogle(curU) {
+      const gRow = document.getElementById('ac-info-google-row');
+      const gEl = document.getElementById('ac-info-google');
+      const gAct = document.getElementById('ac-info-google-actions');
+      const name = curU || (state.currentUser && state.currentUser.username) || '';
+      let gEmail = '';
+      try { gEmail = (window.pixlyGuard && typeof window.pixlyGuard.linkedGoogleEmail === 'function') ? window.pixlyGuard.linkedGoogleEmail(name) : ''; } catch (e) { gEmail = ''; }
+      if (gEl) { gEl.textContent = gEmail ? ('Linked to\n' + gEmail) : ''; gEl.title = gEmail; }
+      if (gRow) { gRow.classList.toggle('hidden', !gEmail); gRow.style.display = gEmail ? '' : 'none'; }
+      if (gAct) { gAct.classList.toggle('hidden', !gEmail); gAct.style.display = gEmail ? '' : 'none'; }
+    }
+    window.renderAccountInfoGoogle = renderAccountInfoGoogle;
     function setAccountInfoTab(tab) {
       // Business History is only for Business accounts (and @pixlynote); anyone else lands on Details.
       const showBiz = businessHistoryTabAllowed();
@@ -28979,7 +29039,7 @@ function syncLikedStateToPosts() {
     // ---- Profile History: profileHistory/{username} = { username, updatedAt, fields: { name:[{from,to,at}], ... } } ----
     // Kept in its own small doc (not users/{u}, which is already large for some accounts). Newest first, 20 per field.
     // 'status' = Public / Private account changes (recorded by setAccountPrivacy).
-    const PROFILE_HISTORY_FIELDS = ['name', 'username', 'email', 'phone', 'bio', 'website', 'status'];
+    const PROFILE_HISTORY_FIELDS = ['name', 'username', 'email', 'phone', 'bio', 'website', 'status', 'google'];
     const PROFILE_HISTORY_CAP = 20;
     const PROFILE_HISTORY_MAXLEN = 500;
     function normalizeProfileHistory(raw) {
@@ -29002,6 +29062,8 @@ function syncLikedStateToPosts() {
       const out = normalizeProfileHistory({ fields });
       (changes || []).forEach(c => {
         if (!c || PROFILE_HISTORY_FIELDS.indexOf(c.field) < 0) return;
+        // replaceAt: a Google "change" replaces the "removed" entry written a moment earlier in the same dialog.
+        if (c.replaceAt) out[c.field] = out[c.field].filter(e => e.at !== Number(c.replaceAt));
         out[c.field] = [{ from: historyClip(c.from), to: historyClip(c.to), at: Number(c.at) || Date.now() }].concat(out[c.field]).sort((a, b) => b.at - a.at).slice(0, PROFILE_HISTORY_CAP);
       });
       return out;
@@ -29105,7 +29167,13 @@ function syncLikedStateToPosts() {
       const sel = document.getElementById('ac-history-field');
       if (!list || !sel) return;
       const u = profileHistoryOwnerKey();
-      const field = PROFILE_HISTORY_FIELDS.indexOf(sel.value) >= 0 ? sel.value : 'name';
+      // Google sign-in changes are for the account's own login only (not a Privileged Access session).
+      const gOpt = document.getElementById('ac-history-opt-google');
+      let gOk = false;
+      try { gOk = !!(window.pixlyGoogleManage && window.pixlyGoogleManage.ownSession()); } catch (e) { gOk = false; }
+      if (gOpt) { gOpt.hidden = !gOk; gOpt.disabled = !gOk; }
+      let field = PROFILE_HISTORY_FIELDS.indexOf(sel.value) >= 0 ? sel.value : 'name';
+      if (field === 'google' && !gOk) { field = 'name'; sel.value = 'name'; }
       const entries = u ? (getLocalProfileHistory(u)[field] || []) : [];
       list.innerHTML = '';
       if (!entries.length) {
@@ -29116,15 +29184,21 @@ function syncLikedStateToPosts() {
         list.appendChild(empty);
         return;
       }
-      const show = (v) => v === '' ? '(empty)' : (field === 'username' ? '@' + v : v);
+      const show = (v) => v === '' ? (field === 'google' ? '(not linked)' : '(empty)') : (field === 'username' ? '@' + v : v);
       entries.forEach(e => {
         const row = document.createElement('div');
         row.className = 'ac-history-entry px-4 py-3 space-y-1';
+        if (field === 'google') {
+          const kind = document.createElement('div');
+          kind.className = 'ac-history-kind text-[10px] font-bold uppercase tracking-wide text-neutral-500';
+          kind.textContent = e.from === '' ? 'Linked' : (e.to === '' ? 'Removed' : 'Changed');
+          row.appendChild(kind);
+        }
         const vals = document.createElement('div');
         vals.className = 'text-xs text-neutral-900 break-words';
         const from = document.createElement('span'); from.className = 'ac-history-from text-neutral-500 line-through decoration-neutral-300'; from.textContent = show(e.from);
         const arrow = document.createElement('span'); arrow.className = 'mx-1.5 text-neutral-400'; arrow.textContent = '→';
-        const to = document.createElement('span'); to.className = 'ac-history-to font-semibold'; to.textContent = show(e.to);
+        const to = document.createElement('span'); to.className = 'ac-history-to font-semibold'; to.textContent = (field === 'google' && e.to === '') ? '(removed)' : show(e.to);
         vals.append(from, arrow, to);
         const when = document.createElement('div');
         when.className = 'ac-history-at text-[10px] text-neutral-400 font-medium';
@@ -29935,6 +30009,228 @@ function syncLikedStateToPosts() {
       // Signing out or switching accounts forgets the loaded status.
       function reset() { S.loaded = false; S.available = null; S.reason = ''; S.totp = false; S.backupCodesLeft = 0; S.passkeys = []; S.setup = null; S.backupShown = null; }
       return { state: S, open, refresh, render, reset, summaryText, afterPassword, afterGoogle, passkeyLogin, drawQr, _post: post, _swap: swapToVerifiedSession };
+    })();
+
+    // ---- Google sign-in: change or remove the Google address linked to this account (Account Info) ----
+    // Remove = a fresh check (current password, or a two-factor code when 2FA is on), then the Worker deletes the
+    // Google identity from the Firebase Auth user and forgets every trusted device. Change = Remove, then link the new
+    // Google account (one Google account links to one Pixlynote account; Firebase refuses a second one). The page
+    // never says "removed" / "linked" unless the Worker / Firebase answered ok. Each link, change and remove is
+    // written to Profile History (field "google": {from,to,at}; from "" = linked, to "" = removed).
+    window.pixlyGoogleManage = (function () {
+      const S = { mode: 'remove', stage: 'verify', email: '', tfa: false, busy: false, removedAt: 0, linkUntil: 0, user: null };
+      const LINK_WINDOW_MS = 10 * 60 * 1000;
+      const $ = (id) => document.getElementById(id);
+      const ERR = {
+        wrong_code: "That code didn't work. Check that your phone's time is correct and try again.",
+        code_required: 'Enter the 6-digit code from your authenticator app (or a backup code).',
+        verify_first: 'For your security, log out and log in again with your two-factor code, then try again.',
+        recent_login: 'For your security, enter your password again and try again.',
+        rate_limited: 'Too many tries. Please wait 15 minutes and try again.',
+        not_linked: 'No Google account is linked to this account anymore.',
+        unauthorized: 'For your security, log in again to change this.',
+        save_failed: "Couldn't remove Google, so nothing was changed. Please try again.",
+        try_again: "Couldn't remove Google, so nothing was changed. Please try again.",
+        network: "Couldn't reach Pixlynote, so nothing was changed. Please try again.",
+        unavailable: "Removing Google isn't available right now. Nothing was changed."
+      };
+      function sess() {
+        const fb = window.firebase, u = fb && fb.auth && fb.auth.currentUser, cu = window.state && window.state.currentUser;
+        if (!u || u.isAnonymous || !cu || !cu.username) return null;
+        const me = String(window._pixlyAuthUsername || '').toLowerCase().replace(/^@/, '');
+        return me && me === String(cu.username).toLowerCase().replace(/^@/, '') ? { user: u, username: me } : null;
+      }
+      function ownSession() { return !!sess(); }
+      function setMsg(text, kind) {
+        const el = $('gm-msg'); if (!el) return;
+        el.textContent = text || '';
+        el.classList.toggle('hidden', !text);
+        el.className = el.className.replace(/\b(text|bg|border)-(rose|emerald|neutral|amber)-\d+\b/g, '').trim();
+        el.classList.add(...(kind === 'ok' ? ['text-emerald-700', 'bg-emerald-50', 'border-emerald-100'] : kind === 'info' ? ['text-neutral-600', 'bg-neutral-50', 'border-neutral-100'] : ['text-rose-700', 'bg-rose-50', 'border-rose-100']));
+      }
+      function show(id, on) { const el = $(id); if (el) el.classList.toggle('hidden', !on); }
+      function setBusy(on) {
+        S.busy = !!on;
+        ['btn-gm-confirm', 'btn-gm-choose', 'btn-gm-cancel', 'btn-gm-later', 'btn-gm-done'].forEach((id) => { const b = $(id); if (b) b.disabled = !!on; });
+      }
+      function render() {
+        const title = $('gm-title'), intro = $('gm-intro'), conf = $('btn-gm-confirm');
+        const change = S.mode === 'change';
+        if (S.stage === 'verify') {
+          if (title) title.textContent = change ? 'Change Google sign-in' : 'Remove Google sign-in';
+          const who = '@' + ((sess() || {}).username || '');
+          if (intro) intro.textContent = (change
+            ? 'Step 1 removes ' + S.email + ' from ' + who + '. Step 2 links the Google account you choose instead. '
+            : S.email + ' will no longer sign in to ' + who + '. You can still log in with your password or a passkey. ')
+            + (S.tfa ? 'To confirm, enter a code from your authenticator app (or a backup code).' : 'To confirm, enter your Pixlynote password.');
+          if (conf) conf.textContent = change ? 'Remove and continue' : 'Remove Google';
+          show('gm-pw-wrap', !S.tfa); show('gm-code-wrap', S.tfa); show('gm-verify', true);
+          show('gm-actions-verify', true); show('gm-actions-link', false); show('gm-actions-done', false);
+        } else if (S.stage === 'link') {
+          if (title) title.textContent = 'Choose the new Google account';
+          if (intro) intro.textContent = S.email + ' was removed. Choose the Google account you want to use instead. One Google account can link to only one Pixlynote account.';
+          show('gm-verify', false); show('gm-actions-verify', false); show('gm-actions-link', true); show('gm-actions-done', false);
+        } else {
+          if (title) title.textContent = change ? 'Google sign-in changed' : 'Google sign-in updated';
+          if (intro) intro.textContent = '';
+          show('gm-verify', false); show('gm-actions-verify', false); show('gm-actions-link', false); show('gm-actions-done', true);
+        }
+      }
+      function close() {
+        const m = $('google-manage-modal'); if (!m) return;
+        m.classList.add('hidden'); m.classList.remove('flex');
+        const pw = $('gm-password'), cd = $('gm-code'); if (pw) pw.value = ''; if (cd) cd.value = '';
+        setMsg(''); S.user = null; setBusy(false);
+      }
+      async function open(mode) {
+        if (S.busy) return;
+        const k = sess();
+        if (!k) { showToast('Log in to your own account to change Google sign-in.'); return; }
+        const email = (window.pixlyGuard && window.pixlyGuard.linkedGoogleEmail) ? window.pixlyGuard.linkedGoogleEmail(k.username) : '';
+        if (!email) { renderAccountInfoGoogle(k.username); showToast('No Google account is linked to this account.'); return; }
+        const m = $('google-manage-modal'); if (!m) return;
+        S.mode = mode === 'change' ? 'change' : 'remove'; S.stage = 'verify'; S.email = email; S.removedAt = 0; S.linkUntil = 0;
+        let tfa = false;
+        try { const r = await k.user.getIdTokenResult(); tfa = !!(r && r.claims && r.claims.pxtfa === true); } catch (e) { tfa = false; }
+        S.tfa = tfa;
+        const pw = $('gm-password'), cd = $('gm-code'); if (pw) pw.value = ''; if (cd) cd.value = '';
+        setMsg(''); setBusy(false); render();
+        if (m.parentNode !== document.body) { try { document.body.appendChild(m); } catch (e) {} }
+        m.classList.remove('hidden'); m.classList.add('flex');
+        setTimeout(() => { try { (S.tfa ? cd : pw).focus(); } catch (e) {} }, 30);
+      }
+      function historyNote(ok) { return ok ? '' : " It couldn't be saved to Profile History."; }
+      async function logHistory(change) {
+        try { return !!(await window.recordProfileHistory(sess() ? sess().username : '', [Object.assign({ field: 'google' }, change)])); } catch (e) { return false; }
+      }
+      async function confirm() {
+        if (S.busy || S.stage !== 'verify') return;
+        const k = sess();
+        if (!k) { setMsg(ERR.unauthorized); return; }
+        const fb = window.firebase;
+        const body = {};
+        if (S.tfa) {
+          const raw = ($('gm-code') || {}).value || '';
+          const code = raw.trim().replace(/\s+/g, '');
+          if (!/^\d{6}$/.test(code) && raw.toLowerCase().replace(/[^a-z0-9]/g, '').length !== 8) { setMsg(ERR.code_required); return; }
+          if (/^\d{6}$/.test(code)) body.code = code; else body.backupCode = raw.trim();
+        } else {
+          const pw = ($('gm-password') || {}).value || '';
+          if (!pw) { setMsg('Enter your password to continue.'); return; }
+          body.__pw = pw;
+        }
+        setBusy(true); setMsg('Checking…', 'info');
+        try {
+          if (body.__pw !== undefined) {
+            const g = window.pixlyGuard || {};
+            const info = (g.knownUids && g.knownUids[k.username]) || {};
+            if (!fb || typeof fb.reauthenticateWithCredential !== 'function' || !fb.EmailAuthProvider || typeof g.authSecret !== 'function') { setMsg(ERR.unavailable); return; }
+            try {
+              await fb.reauthenticateWithCredential(k.user, fb.EmailAuthProvider.credential(info.authEmail || k.user.email, g.authSecret(body.__pw)));
+            } catch (e) {
+              setMsg(/network/.test(String((e && e.code) || '')) ? 'No connection. Nothing was changed. Please try again.' : 'That password is incorrect. Nothing was changed.');
+              return;
+            }
+            delete body.__pw;
+          }
+          let t = '';
+          try { t = await k.user.getIdToken(true); } catch (e) { t = ''; }
+          if (!t) { setMsg(ERR.network); return; }
+          body.idToken = t;
+          const post = window.pixlyTwoFactor && window.pixlyTwoFactor._post;
+          if (typeof post !== 'function') { setMsg(ERR.unavailable); return; }
+          const r = await post('/google/remove', body);
+          const d = (r && r.data) || {};
+          if (!(d.ok === true && d.removed === true)) {
+            if (d.error === 'not_linked') { try { await k.user.reload(); } catch (e) {} renderAccountInfoGoogle(k.username); }
+            setMsg(ERR[d.error] || ERR.unavailable);
+            return;
+          }
+          // The Worker removed it. Refresh what this page knows; if the reload fails, drop the entry locally so the row never lies.
+          try { await k.user.reload(); } catch (e) {}
+          if (Array.isArray(k.user.providerData)) { for (let i = k.user.providerData.length - 1; i >= 0; i--) { if (k.user.providerData[i] && k.user.providerData[i].providerId === 'google.com') k.user.providerData.splice(i, 1); } }
+          try { localStorage.removeItem('pixly_google_device_' + k.user.uid); } catch (e) {}
+          const oldEmail = S.email;
+          S.removedAt = Date.now();
+          const logged = await logHistory({ from: oldEmail, to: '', at: S.removedAt });
+          renderAccountInfoGoogle(k.username);
+          if (S.mode === 'change') {
+            S.stage = 'link'; S.linkUntil = Date.now() + LINK_WINDOW_MS; render();
+            setMsg(oldEmail + ' was removed.' + historyNote(logged), 'ok');
+          } else {
+            S.stage = 'done'; render();
+            setMsg(oldEmail + ' was removed. Sign in with Google again later to link a Google account (your password, and your 2FA code if it is on, are asked the first time).' + historyNote(logged), 'ok');
+            showToast('Google sign-in removed.');
+          }
+        } finally { setBusy(false); }
+      }
+      function linkErrorMessage(e) {
+        const c = String((e && (e.code || e.message)) || '');
+        if (/popup-closed-by-user|cancelled-popup-request|user-cancelled/i.test(c)) return 'Canceled. Google is still removed from this account. Choose a Google account to link, or tap Not now.';
+        if (/popup-blocked/i.test(c)) return 'Your browser blocked the Google window. Allow pop-ups for Pixlynote and try again.';
+        if (/network|unavailable|internal|timeout/i.test(c)) return 'Could not reach Google. Nothing was linked. Please try again.';
+        if (/credential-already-in-use|email-already-in-use/i.test(c)) return "That Google account is already linked to a different Pixlynote account, so it can't be linked here. Choose another Google account.";
+        if (/provider-already-linked/i.test(c)) return 'This account already has a Google account linked. Close this and open Account Info again.';
+        if (/requires-recent-login/i.test(c)) return 'For your security, log out, log in again, and try again.';
+        if (/operation-not-allowed/i.test(c)) return "Google sign-in isn't enabled yet. Nothing was linked.";
+        if (/unauthorized-domain/i.test(c)) return "This site isn't authorized for Google sign-in. Nothing was linked.";
+        return "Couldn't link that Google account. Nothing was linked. Please try again.";
+      }
+      async function choose() {
+        if (S.busy || S.stage !== 'link') return;
+        const k = sess();
+        if (!k) { setMsg(ERR.unauthorized); return; }
+        if (Date.now() > S.linkUntil) {
+          S.stage = 'done'; render();
+          setMsg('That took too long, so for your security Google was not linked. Sign in with Google from the login screen to link one (your password, and your 2FA code if it is on, are asked the first time).');
+          return;
+        }
+        const fb = window.firebase;
+        if (!fb || typeof fb.linkWithPopup !== 'function' || !fb.GoogleAuthProvider) { setMsg("Google sign-in isn't available right now. Nothing was linked."); return; }
+        setBusy(true); setMsg('Opening Google…', 'info');
+        try {
+          let res = null;
+          try {
+            const provider = new fb.GoogleAuthProvider();
+            if (provider.addScope) provider.addScope('email');
+            if (provider.setCustomParameters) provider.setCustomParameters({ prompt: 'select_account' });
+            res = await fb.linkWithPopup(k.user, provider);
+          } catch (e) {
+            if (/provider-already-linked/i.test(String((e && (e.code || e.message)) || ''))) renderAccountInfoGoogle(k.username);
+            setMsg(linkErrorMessage(e));
+            return;
+          }
+          const linkedUser = (res && res.user) || k.user;
+          try { await k.user.reload(); } catch (e) {}
+          const pd = Array.isArray(linkedUser.providerData) ? linkedUser.providerData : [];
+          const g = pd.find((p) => p && p.providerId === 'google.com');
+          if (!res || !g) { setMsg("Couldn't link that Google account. Nothing was linked. Please try again."); renderAccountInfoGoogle(k.username); return; }
+          const newEmail = String(g.email || linkedUser.email || '').trim().toLowerCase() || 'Google account';
+          const oldEmail = S.email;
+          const same = newEmail === String(oldEmail || '').toLowerCase();
+          const logged = await logHistory(same ? { from: '', to: newEmail, at: Date.now() } : { from: oldEmail, to: newEmail, at: Date.now(), replaceAt: S.removedAt });
+          renderAccountInfoGoogle(k.username);
+          S.stage = 'done'; render();
+          setMsg('Google sign-in changed from ' + oldEmail + ' to ' + newEmail + '.' + historyNote(logged), 'ok');
+          showToast('Google sign-in changed.');
+        } finally { setBusy(false); }
+      }
+      function later() {
+        if (S.busy) return;
+        showToast('Google was removed. Sign in with Google later to link a Google account.');
+        close();
+      }
+      function bind() {
+        const on = (id, fn) => { const el = $(id); if (el && !el.__gmBound) { el.__gmBound = true; el.addEventListener('click', fn); } };
+        on('btn-gm-cancel', () => { if (!S.busy) close(); });
+        on('btn-gm-confirm', confirm);
+        on('btn-gm-choose', choose);
+        on('btn-gm-later', later);
+        on('btn-gm-done', () => { if (!S.busy) close(); });
+        ['gm-password', 'gm-code'].forEach((id) => { const el = $(id); if (el && !el.__gmKey) { el.__gmKey = true; el.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); confirm(); } else if (ev.key === 'Escape' && !S.busy) close(); }); } });
+      }
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind); else bind();
+      return { open, close, ownSession, state: S, _confirm: confirm, _choose: choose };
     })();
 
     function renderSecurityAccessSummary() {
@@ -36908,10 +37204,12 @@ function syncLikedStateToPosts() {
           // Database lockdown: every new account gets its own Firebase Auth user before anything is saved.
           // If that fails, nothing is created and the person can simply try again (fails safe).
           let authInfo = null;
+          let googleSignupLinked = false;
           if (window.pixlyGuard && window.pixlyGuard.authReady()) {
             try {
               if (typeof window.pixlyGuard.hasPendingGoogleSignup === 'function' && window.pixlyGuard.hasPendingGoogleSignup()) {
                 authInfo = await window.pixlyGuard.adoptGoogleSignupAuth(u.toLowerCase(), pw);
+                googleSignupLinked = true;
               } else {
                 authInfo = await window.pixlyGuard.createAuthAccount(u.toLowerCase(), pw);
               }
@@ -37086,6 +37384,12 @@ function syncLikedStateToPosts() {
           if (window.pixlyGuard && typeof window.pixlyGuard.pendingGoogleSignup === 'function') window.pixlyGuard.pendingGoogleSignup(null);
           showToast(`🎉 Account created! Welcome, @${u}`);
           performLogin(u, fullName, em, null, phone, accountType);
+          if (googleSignupLinked) {
+            try {
+              const ge = (window.pixlyGuard && window.pixlyGuard.linkedGoogleEmail) ? window.pixlyGuard.linkedGoogleEmail(u.toLowerCase()) : '';
+              if (typeof window.recordProfileHistory === 'function') window.recordProfileHistory(u, [{ field: 'google', from: '', to: ge || 'Google account', at: Date.now() }]);
+            } catch (e) {}
+          }
           try {
             if (avatar && state.currentUser && normalizeUsername(state.currentUser.username) === normalizeUsername(u)) {
               state.currentUser.avatar = avatar;
@@ -37391,11 +37695,11 @@ function syncLikedStateToPosts() {
           performLogin(targetUsername, targetFullName, targetEmail, null, targetPhone, targetType, accRec);
           recordLoginActivityEvent('login', viaPasskey ? 'Signed in with a passkey' : (viaGoogle ? 'Signed in with Google' : 'Signed in with active password'), targetUsername);
           if (googleLinkResult && googleLinkResult.ok === false) {
-            showToast(googleLinkResult.code === 'in-use'
-              ? "You're signed in as @" + targetUsername + ", but that Google account is already linked to a different Pixlynote account, so it wasn't linked."
-              : "You're signed in as @" + targetUsername + ", but Google couldn't be linked. Please try Sign in with Google again.");
+            showToast(googleLinkFailedMessage(targetUsername, googleLinkResult));
           } else if (googleLinkResult && googleLinkResult.ok) {
             showToast('Welcome back, @' + targetUsername + '! Google' + (googleLinkResult.email ? ' (' + googleLinkResult.email + ')' : '') + ' is now linked. Next time, Sign in with Google signs you in.');
+            // Profile History > Google sign-in changes: a link event (only after Firebase said it linked).
+            try { if (typeof window.recordProfileHistory === 'function') window.recordProfileHistory(targetUsername, [{ field: 'google', from: '', to: String(googleLinkResult.email || '').trim().toLowerCase() || 'Google account', at: Date.now() }]); } catch (e) {}
           }
 
           if (window.firebaseReady && window.firebase && window.firebase.db) {

@@ -160,7 +160,7 @@ async function tfaCaller(env, body) {
   const c = tfaJwtPayload(t);
   if (c.sub && c.sub !== uid) return null;
   if (c.firebase && c.firebase.sign_in_provider === "anonymous") return null;
-  return { uid, mfa: c.pxmfa === true, tfaClaim: c.pxtfa === true, provider: (c.firebase && c.firebase.sign_in_provider) || "" };
+  return { uid, mfa: c.pxmfa === true, tfaClaim: c.pxtfa === true, provider: (c.firebase && c.firebase.sign_in_provider) || "", authTime: Number(c.auth_time) || 0 };
 }
 function tfaAuthBase(env) {
   return env.AUTH_EMULATOR_BASE ? env.AUTH_EMULATOR_BASE.replace(/\/+$/, "") + "/identitytoolkit.googleapis.com" : "https://identitytoolkit.googleapis.com";
@@ -568,4 +568,48 @@ async function handleGoogleLogin(req, env, cors, body) {
   }
   const customToken = await tfaCustomToken(env, who.uid);
   return json({ ok: true, customToken, uid: who.uid, username, twoFactor: false }, 200, cors);
+}
+
+// Remove the Google identity from the caller's own Pixlynote account (Account Info > Google sign-in > Remove / Change).
+// Fresh check, decided here and not by the page:
+//  - 2FA on: the session must have passed 2FA (pxmfa) AND the request carries a current code or an unused backup code.
+//  - 2FA off: a password login in the last 5 minutes (the page re-enters the password first, which refreshes auth_time
+//    and makes the token a "password" token). A Google-signed-in token or an older login is refused (recent_login).
+// Then: the Google identity is deleted from the Firebase Auth user and every trusted device hash for this uid is cleared,
+// so a later Google sign-in re-links through password (and 2FA) like the first time. The device hashes and the used
+// code are written first; if the unlink then fails nothing visible changed (devices just pass 2FA once more).
+const TFA_FRESH_SECONDS = 300;
+async function handleGoogleRemove(req, env, cors, body) {
+  if (!tfaAdminReady(env)) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
+  const who = await tfaCaller(env, body);
+  if (who && who.down) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
+  if (!who) return json({ ok: false, error: "unauthorized" }, 401, cors);
+  if (!(await tfaLimit(env, req, who.uid, "gremove"))) return json({ ok: false, error: "rate_limited" }, 429, cors);
+  const username = await tfaUsernameOf(env, who.uid);
+  if (!username) return json({ ok: false, error: "no_account" }, 404, cors);
+  const { f, updateTime } = await afGet(env, who.uid);
+  const twoFactor = !!(who.tfaClaim || f.totpSecret);
+  let use = null;
+  if (twoFactor) {
+    if (!who.mfa) return json({ ok: false, error: "verify_first" }, 403, cors);
+    if (!String(body.code || body.backupCode || "").trim()) return json({ ok: false, error: "code_required" }, 403, cors);
+    if (!f.totpSecret) return json({ ok: false, error: "unavailable" }, 409, cors);
+    use = await tfaCheckSecond(who.uid, f, body);
+    if (!use) return json({ ok: false, error: "wrong_code" }, 400, cors);
+  } else {
+    const age = Math.floor(Date.now() / 1000) - who.authTime;
+    if (who.provider !== "password" || !who.authTime || age > TFA_FRESH_SECONDS || age < -TFA_SKEW) return json({ ok: false, error: "recent_login" }, 403, cors);
+  }
+  const u = await tfaAdminLookup(env, who.uid);
+  if (!u) return json({ ok: false, error: "unavailable" }, 503, cors);
+  const google = (Array.isArray(u.providerUserInfo) ? u.providerUserInfo : []).find(p => p && p.providerId === "google.com");
+  if (!google) return json({ ok: false, error: "not_linked" }, 409, cors);
+  try {
+    if (use || f.trustedGoogle) {
+      const set = { ...(use ? use.set : {}), updatedAt: Date.now() };
+      if (!(await afWrite(env, who.uid, set, ["trustedGoogle"], updateTime))) return json({ ok: false, error: "try_again" }, 409, cors);
+    }
+  } catch (e) { return json({ ok: false, error: "save_failed" }, 502, cors); }
+  if (!(await authAdminUpdate(env, who.uid, { deleteProvider: ["google.com"] }))) return json({ ok: false, error: "save_failed" }, 502, cors);
+  return json({ ok: true, removed: true, email: String(google.email || "") }, 200, cors);
 }
