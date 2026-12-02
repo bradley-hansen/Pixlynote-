@@ -317,6 +317,8 @@ module.exports = {
       covers: COVERS,
       async run({ page, h, a }) {
         try {
+          // Earlier tests in the full run may have left a local history entry for this account; start clean.
+          await page.evaluate(() => { try { localStorage.removeItem('pixly_profile_history_reg_personal'); window._profileHistory = null; } catch (e) {} });
           await installAuthModel(page, { googleEmail: 'brad.other@gmail.com', accounts: JSON.parse(JSON.stringify(ACC)) });
           await page.evaluate(() => { if (typeof setAuthMode === 'function') setAuthMode('splash'); });
           await page.click('#btn-splash-google');
