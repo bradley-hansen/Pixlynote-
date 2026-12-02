@@ -3,13 +3,10 @@
 // - Secrets live in authFactors/{uid}. Firestore rules deny every client (the owner, delegates and @pixlynote);
 //   only this Worker (service account) reads or writes it. Responses never include a stored secret.
 // - "2FA is on" is the Firebase Auth custom claim pxtfa on the account (set and cleared only here).
-// - A session that proved a code, a backup code, a passkey, or a linked Google sign-in on a trusted device gets pxmfa
-//   in a custom token minted here. Firestore rules treat a pxtfa account without pxmfa as signed out.
-//   Trusted devices: after a Pixlynote 2FA code succeeds, /2fa/verify may store the SHA-256 of a random per-uid
-//   device token (pxtd1:uid:token) in authFactors. /google/login mints pxmfa without a code only when that hash
-//   matches. A new or cleared device must pass 2FA once. The raw token is never stored on the server.
+// - A session that proved a code, a backup code or a passkey gets pxmfa in a custom token minted here.
+//   Firestore rules treat a pxtfa account without pxmfa as signed out, so a password alone cannot use it.
 const TFA_ISSUER = "Pixlynote";
-const TFA_STEP = 30, TFA_DIGITS = 6, TFA_WINDOW = 1, TFA_DEVICE_MAX = 10;
+const TFA_STEP = 30, TFA_DIGITS = 6, TFA_WINDOW = 1;
 const TFA_PENDING_TTL = 10 * 60 * 1000, PK_CHALLENGE_TTL = 5 * 60 * 1000;
 const TFA_BACKUP_COUNT = 10, PK_MAX = 10;
 const TFA_B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -64,20 +61,6 @@ async function tfaTotpMatch(secretB32, code, lastStep) {
 }
 const tfaNormBackup = c => String(c || "").toLowerCase().replace(/[^a-z0-9]/g, "");
 async function tfaBackupHash(uid, code) { return sha256("pxbk1:" + uid + ":" + tfaNormBackup(code)); }
-async function tfaDeviceHash(uid, token) { return sha256("pxtd1:" + uid + ":" + String(token || "")); }
-function tfaDeviceTokenOk(t) { return /^[A-Za-z0-9_-]{43}$/.test(String(t || "")); }
-function tfaTrustUpsert(list, hash) {
-  const now = Date.now();
-  const out = (Array.isArray(list) ? list : []).filter(d => d && d.h);
-  const i = out.findIndex(d => tfaEq(d.h, hash));
-  if (i >= 0) { out[i].lastUsedAt = now; return out; }
-  out.push({ h: hash, createdAt: now, lastUsedAt: now });
-  if (out.length > TFA_DEVICE_MAX) {
-    out.sort((a, b) => Number(a.lastUsedAt || 0) - Number(b.lastUsedAt || 0));
-    return out.slice(out.length - TFA_DEVICE_MAX);
-  }
-  return out;
-}
 function tfaBackupCodes() {
   const out = [];
   while (out.length < TFA_BACKUP_COUNT) {
@@ -98,7 +81,7 @@ async function tfaCaller(env, body) {
   const c = tfaJwtPayload(t);
   if (c.sub && c.sub !== uid) return null;
   if (c.firebase && c.firebase.sign_in_provider === "anonymous") return null;
-  return { uid, mfa: c.pxmfa === true, tfaClaim: c.pxtfa === true, provider: (c.firebase && c.firebase.sign_in_provider) || "" };
+  return { uid, mfa: c.pxmfa === true, tfaClaim: c.pxtfa === true };
 }
 function tfaAuthBase(env) {
   return env.AUTH_EMULATOR_BASE ? env.AUTH_EMULATOR_BASE.replace(/\/+$/, "") + "/identitytoolkit.googleapis.com" : "https://identitytoolkit.googleapis.com";
@@ -254,15 +237,8 @@ async function handleTfaVerify(req, env, cors, body) {
   const use = await tfaCheckSecond(who.uid, f, body);
   if (!use) return json({ ok: false, error: "wrong_code" }, 400, cors);
   const customToken = await tfaCustomToken(env, who.uid);
-  const set = { ...use.set, updatedAt: Date.now() };
-  let deviceTrusted = false;
-  if (tfaDeviceTokenOk(body.deviceToken)) {
-    const h = await tfaDeviceHash(who.uid, body.deviceToken);
-    set.trustedGoogle = JSON.stringify(tfaTrustUpsert(afList(f, "trustedGoogle"), h));
-    deviceTrusted = true;
-  }
-  if (!(await afWrite(env, who.uid, set, use.del, updateTime))) return json({ ok: false, error: "try_again" }, 409, cors);
-  return json({ ok: true, customToken, usedBackupCode: use.backup, backupCodesLeft: use.backup ? use.left : afList(f, "backup").length, deviceTrusted }, 200, cors);
+  if (!(await afWrite(env, who.uid, { ...use.set, updatedAt: Date.now() }, use.del, updateTime))) return json({ ok: false, error: "try_again" }, 409, cors);
+  return json({ ok: true, customToken, usedBackupCode: use.backup, backupCodesLeft: use.backup ? use.left : afList(f, "backup").length }, 200, cors);
 }
 async function handleTfaDisable(req, env, cors, body) {
   if (!tfaAdminReady(env)) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
@@ -273,8 +249,8 @@ async function handleTfaDisable(req, env, cors, body) {
   if (!f.totpSecret) return json({ ok: false, error: "not_on" }, 409, cors);
   const use = await tfaCheckSecond(who.uid, f, body);
   if (!use) return json({ ok: false, error: "wrong_code" }, 400, cors);
-  const prev = { totpSecret: f.totpSecret, totpLastStep: Number(f.totpLastStep || 0), backup: f.backup || "[]", totpEnabledAt: Number(f.totpEnabledAt || 0), trustedGoogle: f.trustedGoogle || "[]" };
-  if (!(await afWrite(env, who.uid, { updatedAt: Date.now() }, ["totpSecret", "totpLastStep", "backup", "totpEnabledAt", "totpPending", "totpPendingExp", "trustedGoogle"], updateTime))) return json({ ok: false, error: "try_again" }, 409, cors);
+  const prev = { totpSecret: f.totpSecret, totpLastStep: Number(f.totpLastStep || 0), backup: f.backup || "[]", totpEnabledAt: Number(f.totpEnabledAt || 0) };
+  if (!(await afWrite(env, who.uid, { updatedAt: Date.now() }, ["totpSecret", "totpLastStep", "backup", "totpEnabledAt", "totpPending", "totpPendingExp"], updateTime))) return json({ ok: false, error: "try_again" }, 409, cors);
   if (!(await tfaSetClaim(env, who.uid, false))) {
     await afWrite(env, who.uid, { ...prev, updatedAt: Date.now() }, [], null, true).catch(() => {});
     return json({ ok: false, error: "save_failed" }, 502, cors);
@@ -466,35 +442,4 @@ async function handlePasskeyLoginVerify(req, env, cors, body) {
   pk.signCount = ad.signCount; pk.lastUsedAt = Date.now();
   if (!(await afWrite(env, acct.uid, { passkeys: JSON.stringify(list), updatedAt: Date.now() }, ["loginChallenge", "loginChallengeExp"], updateTime))) return json({ ok: false, error: "try_again" }, 409, cors);
   return json({ ok: true, customToken, uid: acct.uid }, 200, cors);
-}
-
-// Linked Google sign-in: the ID token must be a Google session for an account in uidIndex.
-// A password session is refused. An unlinked (temporary) Google-only user has no uidIndex and is refused.
-// If 2FA is on, a pxmfa token is minted only when body.deviceToken hashes to a stored trustedGoogle entry
-// (this device already passed Pixlynote 2FA for this uid). Otherwise the client must prompt for a code.
-async function handleGoogleLogin(req, env, cors, body) {
-  if (!tfaAdminReady(env)) return json({ ok: false, error: "unavailable" }, 503, cors);
-  const who = await tfaCaller(env, body);
-  if (!who) return json({ ok: false, error: "unauthorized" }, 401, cors);
-  if (who.provider !== "google.com") return json({ ok: false, error: "not_google" }, 401, cors);
-  if (!(await tfaLimit(env, req, who.uid, "google"))) return json({ ok: false, error: "rate_limited" }, 429, cors);
-  const username = await tfaUsernameOf(env, who.uid);
-  if (!username) return json({ ok: false, error: "not_linked" }, 404, cors);
-  const u = await tfaAdminLookup(env, who.uid);
-  const providers = (u && Array.isArray(u.providerUserInfo)) ? u.providerUserInfo : [];
-  if (!providers.some(p => p && p.providerId === "google.com")) return json({ ok: false, error: "not_google" }, 401, cors);
-  const { f, updateTime } = await afGet(env, who.uid);
-  const twoFactor = !!(who.tfaClaim || f.totpSecret);
-  if (twoFactor) {
-    if (!tfaDeviceTokenOk(body.deviceToken)) return json({ ok: false, error: "verify_first" }, 401, cors);
-    const h = await tfaDeviceHash(who.uid, body.deviceToken);
-    const list = afList(f, "trustedGoogle");
-    if (!list.some(d => d && tfaEq(d.h, h))) return json({ ok: false, error: "verify_first" }, 401, cors);
-    const customToken = await tfaCustomToken(env, who.uid);
-    const next = tfaTrustUpsert(list, h);
-    await afWrite(env, who.uid, { trustedGoogle: JSON.stringify(next), updatedAt: Date.now() }, [], updateTime).catch(() => {});
-    return json({ ok: true, customToken, uid: who.uid, username, trusted: true, twoFactor: true }, 200, cors);
-  }
-  const customToken = await tfaCustomToken(env, who.uid);
-  return json({ ok: true, customToken, uid: who.uid, username, twoFactor: false }, 200, cors);
 }

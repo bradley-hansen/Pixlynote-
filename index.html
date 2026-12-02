@@ -6408,15 +6408,11 @@
           return { ok: false, code: 'network', message: GOOGLE_ERR.network };
         }
         if (linkedName) {
-          if (window.pixlyTwoFactor && typeof window.pixlyTwoFactor.afterGoogle === 'function') {
-            var second = await window.pixlyTwoFactor.afterGoogle(linkedName, user);
+          if (window.pixlyTwoFactor && typeof window.pixlyTwoFactor.afterPassword === 'function') {
+            var second = await window.pixlyTwoFactor.afterPassword(linkedName, user);
             if (!second || !second.ok) {
               await signOutGoogleQuiet();
-              var gCode = (second && second.code) || 'failed';
-              var gMsg = (gCode === 'failed')
-                ? "Couldn't finish signing in with Google. Please try again, or use your password or a passkey."
-                : authLoginErrorMessage(gCode, linkedName);
-              return { ok: false, code: gCode, message: gMsg };
+              return { ok: false, code: (second && second.code) || '2fa-cancelled', message: authLoginErrorMessage((second && second.code) || '2fa-cancelled', linkedName) };
             }
           }
           window._pixlyAuthUsername = linkedName;
@@ -28159,7 +28155,7 @@ function syncLikedStateToPosts() {
           let data = null; try { data = await res.json(); } catch (e) { data = null; }
           if (!data || typeof data !== 'object') data = { ok: false, error: 'network' };
           // A Worker without these routes (before the deploy) answers not_found / 404: treat as unavailable.
-          if ((res.status === 404 && (data.error === 'not_found' || !data.error) && /^\/(2fa|passkey|google)\/(status|setup|login\/options|register\/options|login)?$/.test(path)) || res.status === 503) data = { ok: false, error: 'unavailable' };
+          if ((res.status === 404 && (data.error === 'not_found' || !data.error) && /^\/(2fa|passkey)\/(status|setup|login\/options|register\/options)$/.test(path)) || res.status === 503) data = { ok: false, error: 'unavailable' };
           return { status: res.status, data };
         } catch (e) { return { status: 0, data: { ok: false, error: 'network' } }; }
       }
@@ -28407,27 +28403,8 @@ function syncLikedStateToPosts() {
         if (ok) cancelPasskeysOff();
       }
 
-      // Per-uid trusted-device token for linked Google sign-in. Survives logout (performLogout does not
-      // remove pixly_google_device_*). The Worker stores only sha256("pxtd1:"+uid+":"+token), never the raw token.
-      const DEVICE_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
-      function deviceKey(uid) { return 'pixly_google_device_' + String(uid || ''); }
-      function readDeviceToken(uid) {
-        if (!uid) return '';
-        try { const t = localStorage.getItem(deviceKey(uid)) || ''; return DEVICE_TOKEN_RE.test(t) ? t : ''; } catch (e) { return ''; }
-      }
-      function writeDeviceToken(uid, token) {
-        if (!uid || !DEVICE_TOKEN_RE.test(token)) return;
-        try { localStorage.setItem(deviceKey(uid), token); } catch (e) {}
-      }
-      function newDeviceToken() {
-        const b = new Uint8Array(32);
-        (window.crypto || crypto).getRandomValues(b);
-        return b64u(b);
-      }
-
       // ---- Log in: second step after a correct password, when the account has 2FA on ----
-      function loginPrompt(username, user, opts) {
-        const deviceToken = (opts && DEVICE_TOKEN_RE.test(opts.deviceToken)) ? opts.deviceToken : '';
+      function loginPrompt(username, user) {
         return new Promise((resolve) => {
           const modal = $('login-2fa-modal'), inp = $('login-2fa-code'), sub = $('btn-login-2fa-submit'), cancel = $('btn-login-2fa-cancel'), who = $('login-2fa-username');
           if (!modal || !inp || !sub || !cancel) { resolve({ ok: false, code: '2fa-unavailable' }); return; }
@@ -28450,17 +28427,14 @@ function syncLikedStateToPosts() {
             busy = true; sub.disabled = true; setMsg('login-2fa-msg', 'Checking…', 'info');
             try {
               let t = ''; try { t = await user.getIdToken(); } catch (e) { t = ''; }
-              const body = { idToken: t, code: /^\d{6}$/.test(code) ? code : raw };
-              if (deviceToken) body.deviceToken = deviceToken;
-              const r = await post('/2fa/verify', body);
+              const r = await post('/2fa/verify', { idToken: t, code: /^\d{6}$/.test(code) ? code : raw });
               if (!r.data.ok || !r.data.customToken) {
                 setMsg('login-2fa-msg', r.data.error === 'wrong_code' ? "That code didn't work. Try again, or use a backup code." : msgOf(r.data.error));
                 inp.value = ''; inp.focus(); return;
               }
               const swapped = await swapToVerifiedSession(r.data.customToken, user.uid);
               if (!swapped) { setMsg('login-2fa-msg', ERR.network); return; }
-              if (deviceToken && r.data.deviceTrusted) writeDeviceToken(user.uid, deviceToken);
-              finish({ ok: true, usedBackupCode: !!r.data.usedBackupCode, backupCodesLeft: Number(r.data.backupCodesLeft || 0), deviceTrusted: !!r.data.deviceTrusted });
+              finish({ ok: true, usedBackupCode: !!r.data.usedBackupCode, backupCodesLeft: Number(r.data.backupCodesLeft || 0) });
             } finally { busy = false; sub.disabled = false; }
           };
           sub.onclick = (e) => { e.preventDefault(); submit(); };
@@ -28469,50 +28443,17 @@ function syncLikedStateToPosts() {
         });
       }
       // Called right after Firebase accepted the password. Accounts without 2FA return at once (as before).
-      // A successful 2FA here also trusts this device for a later linked Google sign-in (same uid).
       async function afterPassword(username, user) {
         if (!user || typeof user.getIdTokenResult !== 'function') return { ok: true }; // no token claims, so no 2FA
         let claims = null;
         try { claims = (await user.getIdTokenResult()).claims || {}; } catch (e) { claims = null; }
         if (!claims) return { ok: false, code: 'network' };
         if (claims.pxtfa !== true || claims.pxmfa === true) return { ok: true };
-        const r = await loginPrompt(username, user, { deviceToken: readDeviceToken(user.uid) || newDeviceToken() });
+        const r = await loginPrompt(username, user);
         if (r.ok && r.usedBackupCode) {
           setTimeout(() => { if (typeof showToast === 'function') showToast('Backup code used. ' + r.backupCodesLeft + (r.backupCodesLeft === 1 ? ' backup code' : ' backup codes') + ' left.'); }, 600);
         }
         return r;
-      }
-      // Linked Google sign-in skips the 2FA prompt only on a device that already passed Pixlynote 2FA for this uid.
-      // The Worker checks a hash of the stored device token and mints pxmfa (same claim a passkey gets). A new or
-      // cleared device is asked once, then trusted. 2FA off means no prompt. Failures return an honest code; they never hang.
-      async function afterGoogle(username, user) {
-        if (!user || typeof user.getIdTokenResult !== 'function') return { ok: true }; // no claims, so no 2FA
-        let claims = null;
-        try { claims = (await user.getIdTokenResult()).claims || {}; } catch (e) { claims = null; }
-        if (!claims) return { ok: false, code: 'network' };
-        if (claims.pxtfa !== true || claims.pxmfa === true) return { ok: true };
-        let t = '';
-        try { if (typeof user.getIdToken === 'function') t = await user.getIdToken(); } catch (e) { t = ''; }
-        if (!t) return { ok: false, code: 'network' };
-        const stored = readDeviceToken(user.uid);
-        const r = await post('/google/login', stored ? { idToken: t, deviceToken: stored } : { idToken: t });
-        const err = (r && r.data && r.data.error) || '';
-        if (r && r.data && r.data.ok && r.data.customToken) {
-          if (!(await swapToVerifiedSession(r.data.customToken, user.uid))) return { ok: false, code: 'network' };
-          return { ok: true };
-        }
-        if (err === 'verify_first') {
-          const token = stored || newDeviceToken();
-          const second = await loginPrompt(username, user, { deviceToken: token });
-          if (second.ok && second.usedBackupCode) {
-            setTimeout(() => { if (typeof showToast === 'function') showToast('Backup code used. ' + second.backupCodesLeft + (second.backupCodesLeft === 1 ? ' backup code' : ' backup codes') + ' left.'); }, 600);
-          }
-          return second;
-        }
-        if (err === 'unavailable' || (r && (r.status === 404 || r.status === 503))) return { ok: false, code: '2fa-unavailable' };
-        if (err === 'rate_limited') return { ok: false, code: 'too-many' };
-        if (err === 'network' || (r && r.status === 0)) return { ok: false, code: 'network' };
-        return { ok: false, code: 'failed' };
       }
 
       // ---- Log in with a passkey (the username field says which account) ----
@@ -28563,7 +28504,7 @@ function syncLikedStateToPosts() {
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind); else bind();
       // Signing out or switching accounts forgets the loaded status.
       function reset() { S.loaded = false; S.available = null; S.reason = ''; S.totp = false; S.backupCodesLeft = 0; S.passkeys = []; S.setup = null; S.backupShown = null; }
-      return { state: S, open, refresh, render, reset, summaryText, afterPassword, afterGoogle, passkeyLogin, drawQr, _post: post, _swap: swapToVerifiedSession };
+      return { state: S, open, refresh, render, reset, summaryText, afterPassword, passkeyLogin, drawQr, _post: post, _swap: swapToVerifiedSession };
     })();
 
     function renderSecurityAccessSummary() {
