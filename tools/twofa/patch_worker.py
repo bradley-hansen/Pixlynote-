@@ -6,6 +6,7 @@ Usage: python3 tools/twofa/patch_worker.py <deployed worker.js> <out.js>
 Adds tools/twofa/twofa_module.js and these POST routes (Origin-checked like every other POST route):
   /2fa/status /2fa/setup /2fa/enable /2fa/verify /2fa/disable
   /passkey/register/options /passkey/register/verify /passkey/remove /passkey/login/options /passkey/login/verify
+  /google/login
 /health gains two_factor and passkeys. Needs no new secret: it uses FIREBASE_SA_JSON (already bound).
 Optional plain variables: PASSKEY_RP_ID (default pixlynote.com), PASSKEY_ORIGINS (default the pixlynote.com origins).
 Nothing is deployed by this script.
@@ -46,6 +47,7 @@ def main():
         '      if (path === "/passkey/remove") return handlePasskeyRemove(req, env, cors, body);\n'
         '      if (path === "/passkey/login/options") return handlePasskeyLoginOptions(req, env, cors, body);\n'
         '      if (path === "/passkey/login/verify") return handlePasskeyLoginVerify(req, env, cors, body);\n'
+        '      if (path === "/google/login") return handleGoogleLogin(req, env, cors, body);\n'
         '      if (path === "/") {\n        if (env.LEGACY_EMAIL !== "on")')
     rep('return json({ ok: true, signup_verify: true,',
         'return json({ ok: true, two_factor: tfaAdminReady(env), passkeys: tfaAdminReady(env), signup_verify: true,')

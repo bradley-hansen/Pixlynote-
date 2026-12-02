@@ -135,7 +135,7 @@ test('2FA: /health reports two_factor and passkeys; the patch adds no refund/cha
   const h = await (await mod.default.fetch(req, env)).json();
   assert.equal(h.two_factor, true); assert.equal(h.passkeys, true);
   const src = fs.readFileSync(OUT, 'utf8'), base = fs.readFileSync(BASE, 'utf8');
-  for (const r of ['/auth/reset-password', '/email/signup-verify', '/promote/checkout', '/sync-subscription']) assert.ok(src.includes('"' + r + '"'), r + ' kept');
+  for (const r of ['/auth/reset-password', '/email/signup-verify', '/promote/checkout', '/sync-subscription', '/google/login']) assert.ok(src.includes('"' + r + '"'), r + ' kept');
   assert.equal((src.match(/refunds/g) || []).length, (base.match(/refunds/g) || []).length, 'no new refund code');
   const noSa = { ...env }; delete noSa.AUTH_EMULATOR_BASE;
   const r = await mod.default.fetch(new Request('https://worker.test/2fa/status', { method: 'POST', headers: { Origin: ORIGIN, 'Content-Type': 'application/json' }, body: '{}' }), noSa);
@@ -143,7 +143,7 @@ test('2FA: /health reports two_factor and passkeys; the patch adds no refund/cha
 });
 
 test('2FA: every endpoint refuses without a valid ID token, from a foreign origin, or for an anonymous session', async () => {
-  for (const p of ['/2fa/status', '/2fa/setup', '/2fa/enable', '/2fa/verify', '/2fa/disable', '/passkey/register/options', '/passkey/register/verify', '/passkey/remove']) {
+  for (const p of ['/2fa/status', '/2fa/setup', '/2fa/enable', '/2fa/verify', '/2fa/disable', '/passkey/register/options', '/passkey/register/verify', '/passkey/remove', '/google/login']) {
     const r = await call(p, { idToken: 'not-a-token-at-all-xxxxxxxx', code: '123456' });
     assert.equal(r.status, 401, p + ' unauthorized');
   }
@@ -374,4 +374,117 @@ test('Passkeys with 2FA on: a verified session can add one; signing in with it s
   const li = await call('/passkey/login/verify', { username: 'pk_erin', credential: assertion(a, lo.body.options.challenge, u.uid) });
   const c = claimsOf(await customSignIn(li.body.customToken));
   assert.deepEqual([c.pxtfa, c.pxmfa], [true, true]);
+});
+
+async function googleToken(sub, email, linkTo) {
+  const body = {
+    requestUri: 'https://pixlynote.com',
+    postBody: 'id_token=' + encodeURIComponent(JSON.stringify({ sub, email, email_verified: true })) + '&providerId=google.com',
+    returnSecureToken: true
+  };
+  if (linkTo) body.idToken = linkTo;
+  const r = await authPost('/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=fake', body);
+  assert.ok(r.j.idToken, 'google sign-in ' + JSON.stringify(r.j.error || r.j));
+  return { idToken: r.j.idToken, uid: r.j.localId };
+}
+
+test('Google login (2FA off): a linked Google session gets a pxmfa custom token; password and unlinked Google are refused', async () => {
+  freshGuard();
+  const u = await makeUser('glogin_ok');
+  const pw = await passwordToken(u);
+  assert.equal((await call('/google/login', { idToken: pw })).status, 401, 'a password session cannot skip 2FA through this route');
+  assert.equal((await call('/google/login', { idToken: pw })).body.error, 'not_google');
+
+  const g = await googleToken('gsub-' + u.uid, 'glogin.ok@gmail.com', pw);
+  assert.equal(g.uid, u.uid, 'Google was linked to the existing account');
+  const ok = await call('/google/login', { idToken: g.idToken });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.equal(ok.body.ok, true);
+  assert.equal(ok.body.uid, u.uid);
+  assert.equal(ok.body.username, 'glogin_ok');
+  assert.ok(ok.body.customToken, 'minted a custom token');
+  const t = await customSignIn(ok.body.customToken);
+  assert.equal(claimsOf(t).pxmfa, true, 'the session has pxmfa, same as a passkey');
+
+  const orphan = await googleToken('gsub-orphan', 'orphan.g@gmail.com');
+  const no = await call('/google/login', { idToken: orphan.idToken });
+  assert.equal(no.status, 404, 'unlinked Google-only user is refused');
+  assert.equal(no.body.error, 'not_linked');
+});
+
+function deviceToken() { return crypto.randomBytes(32).toString('base64url'); }
+function deviceHash(uid, token) { return crypto.createHash('sha256').update('pxtd1:' + uid + ':' + token).digest('hex'); }
+function trustedList(fields) {
+  const raw = fields && fields.trustedGoogle && fields.trustedGoogle.stringValue;
+  if (!raw) return [];
+  try { const v = JSON.parse(raw); return Array.isArray(v) ? v : []; } catch (e) { return []; }
+}
+
+test('Google login (trusted device): 2FA on returns verify_first until a correct code stores the device hash; wrong code never trusts; another uid is not trusted; disable clears it', async () => {
+  freshGuard();
+  const u = await makeUser('gtrust_a');
+  const t0 = await passwordToken(u);
+  await awayFromStepEdge();
+  const setup = await call('/2fa/setup', { idToken: t0 });
+  const on = await call('/2fa/enable', { idToken: t0, code: totp(setup.body.secret, nowStep()) });
+  assert.equal(on.status, 200, JSON.stringify(on.body));
+  const g = await googleToken('gsub-' + u.uid, 'gtrust.a@gmail.com', t0);
+  assert.equal(g.uid, u.uid, 'Google was linked to the existing account');
+
+  const none = await call('/google/login', { idToken: g.idToken });
+  assert.deepEqual([none.status, none.body.error], [401, 'verify_first']);
+  assert.ok(!none.body.customToken, 'no custom token until the device is trusted');
+
+  const tok = deviceToken();
+  assert.equal(tok.length, 43, '32-byte base64url token');
+  assert.equal((await call('/google/login', { idToken: g.idToken, deviceToken: tok })).body.error, 'verify_first', 'an unknown token is not trusted');
+  assert.equal((await call('/google/login', { idToken: g.idToken, deviceToken: 'short' })).body.error, 'verify_first', 'a malformed token is not trusted');
+
+  const pw = await passwordToken(u);
+  const wrongCode = '000000' === totp(setup.body.secret, nowStep()) ? '111111' : '000000';
+  const wrong = await call('/2fa/verify', { idToken: pw, code: wrongCode, deviceToken: tok });
+  assert.deepEqual([wrong.status, wrong.body.error], [400, 'wrong_code']);
+  assert.deepEqual(trustedList(await afDoc(u.uid)), [], 'wrong code never stores a device hash');
+  assert.equal((await call('/google/login', { idToken: g.idToken, deviceToken: tok })).body.error, 'verify_first');
+
+  await awayFromStepEdge();
+  const okv = await call('/2fa/verify', { idToken: pw, code: totp(setup.body.secret, nowStep()), deviceToken: tok });
+  assert.equal(okv.status, 200, JSON.stringify(okv.body));
+  assert.equal(okv.body.deviceTrusted, true);
+  assert.equal(claimsOf(await customSignIn(okv.body.customToken)).pxmfa, true);
+  const list = trustedList(await afDoc(u.uid));
+  assert.equal(list.length, 1, 'one trusted device');
+  assert.equal(list[0].h, deviceHash(u.uid, tok), 'stored value is sha256(pxtd1:uid:token), not the raw token');
+  assert.ok(!JSON.stringify(list).includes(tok), 'raw token is not stored');
+
+  const ok = await call('/google/login', { idToken: g.idToken, deviceToken: tok });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.equal(ok.body.trusted, true);
+  assert.equal(ok.body.twoFactor, true);
+  assert.equal(claimsOf(await customSignIn(ok.body.customToken)).pxmfa, true, 'trusted device gets pxmfa, same as a passkey');
+
+  const b = await makeUser('gtrust_b');
+  const tb = await passwordToken(b);
+  await awayFromStepEdge();
+  const sb = await call('/2fa/setup', { idToken: tb });
+  const onb = await call('/2fa/enable', { idToken: tb, code: totp(sb.body.secret, nowStep()) });
+  assert.equal(onb.status, 200, JSON.stringify(onb.body));
+  const gb = await googleToken('gsub-' + b.uid, 'gtrust.b@gmail.com', tb);
+  const cross = await call('/google/login', { idToken: gb.idToken, deviceToken: tok });
+  assert.equal(cross.status, 401);
+  assert.equal(cross.body.error, 'verify_first', 'a token trusted for another uid is refused');
+  assert.ok(!cross.body.customToken);
+
+  const p2 = await passwordToken(u);
+  const off = await call('/2fa/disable', { idToken: p2, code: on.body.backupCodes[0] });
+  assert.equal(off.status, 200, JSON.stringify(off.body));
+  assert.deepEqual(trustedList(await afDoc(u.uid)), [], 'disabling 2FA clears trusted devices');
+
+  const t3 = await passwordToken(u);
+  await awayFromStepEdge();
+  const s3 = await call('/2fa/setup', { idToken: t3 });
+  const on3 = await call('/2fa/enable', { idToken: t3, code: totp(s3.body.secret, nowStep()) });
+  assert.equal(on3.status, 200, JSON.stringify(on3.body));
+  const again = await call('/google/login', { idToken: g.idToken, deviceToken: tok });
+  assert.equal(again.body.error, 'verify_first', 'a previously trusted token is not kept after 2FA is turned off');
 });
