@@ -307,7 +307,7 @@ module.exports = {
       }
     },
     {
-      name: '2FA cancel after Google: stay signed out, no success',
+      name: 'Linked Google: a failed verified-session exchange stays signed out, no success',
       accounts: ['signed-out'],
       covers: ['handler:handleGoogleSignIn'],
       async run(ctx) {
@@ -322,17 +322,17 @@ module.exports = {
           });
           await page.evaluate(() => {
             window.__prevTwoFactor = window.pixlyTwoFactor;
-            window.pixlyTwoFactor = {
-              afterPassword: async () => ({ ok: false, code: '2fa-cancelled' })
-            };
+            window.pixlyTwoFactor = Object.assign({}, window.pixlyTwoFactor || {}, {
+              afterGoogle: async () => ({ ok: false, code: '2fa-unavailable' })
+            });
           });
           await clearToast(page);
           await page.click('#btn-login-google');
           await tick(page, 300);
           const st = await loginState(page);
-          a.ok(!st.loggedIn && !st.mainShown, '2FA cancel does not sign in');
-          a.ok(!/Welcome back|Account created/i.test(st.toast), 'no success toast when 2FA is canceled');
-          a.ok(/two-factor|canceled|cancelled/i.test(st.toast), '2FA cancel message (got ' + st.toast + ')');
+          a.ok(!st.loggedIn && !st.mainShown, 'failed Google session exchange does not sign in');
+          a.ok(!/Welcome back|Account created/i.test(st.toast), 'no success toast when the exchange fails');
+          a.ok(/isn't available|try again|password or a passkey/i.test(st.toast), 'honest failure message (got ' + st.toast + ')');
         } finally {
           await page.evaluate(() => {
             if (window.__prevTwoFactor !== undefined) window.pixlyTwoFactor = window.__prevTwoFactor;
