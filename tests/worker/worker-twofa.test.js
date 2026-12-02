@@ -426,7 +426,7 @@ test('Google login (trusted device): 2FA on returns verify_first until a correct
   const t0 = await passwordToken(u);
   await awayFromStepEdge();
   const setup = await call('/2fa/setup', { idToken: t0 });
-  const on = await call('/2fa/enable', { idToken: t0, code: totp(setup.body.secret, nowStep()) });
+  const on = await call('/2fa/enable', { idToken: t0, code: totp(setup.body.secret, nowStep() - 1) });
   assert.equal(on.status, 200, JSON.stringify(on.body));
   const g = await googleToken('gsub-' + u.uid, 'gtrust.a@gmail.com', t0);
   assert.equal(g.uid, u.uid, 'Google was linked to the existing account');
