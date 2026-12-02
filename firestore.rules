@@ -615,10 +615,168 @@ service cloud.firestore {
       allow create, update: if request.resource.data.keys().hasOnly(['views']) && plusOneView();
       allow delete: if isAdmin();
     }
+    // ---- Direct Messages (COS-71) ----
+    // dmThreads/{a:b}: one thread per pair of accounts, id = the two usernames sorted and joined by ':'
+    // (':' is never in a username). Only the two participants can read or write it; @pixlynote admin tools
+    // can NOT (kept out of the admin catch-all below). Messages live in dmThreads/{id}/messages/{msgId}.
+    // - A thread from someone the recipient does not follow (no users/{sender}/followers/{recipient} edge) starts
+    //   as a message request (status 'request', requestTo = recipient). Only its creator can send until the
+    //   recipient accepts; the recipient can accept or decline. A declined request takes no more messages.
+    // - Nobody can message while either account blocks or mutes the other, or while either account is deactivated
+    //   (suspended/disabled for any reason). Showcase accounts never start a thread (they may only reply).
+    // - Every message is written in the same transaction as the thread's lastMessage/unread bump, and the sender
+    //   is always the signed-in account. Photos/files ride inside the message as a size-capped data URL.
+    function dmThreadPath(t) { return /databases/$(database)/documents/dmThreads/$(t); }
+    function dmMsgPath(t, m) { return /databases/$(database)/documents/dmThreads/$(t)/messages/$(m); }
+    function dmMutedBy(owner, other) {
+      let p = /databases/$(database)/documents/mutes/$(owner);
+      return exists(p) && get(p).data.get('users', []) is list && get(p).data.get('users', []).hasAny([other]);
+    }
+    function dmUserActive(u) {
+      return exists(userPath(u)) && get(userPath(u)).data.get('deactivated', false) != true;
+    }
+    function dmOther(parts, me) { return parts[0] == me ? parts[1] : parts[0]; }
+    // The pair may exchange messages at all (blocks, mutes, deactivation).
+    function dmPairOk(me, other) {
+      return me != other && !blockedEither(me, other) && !dmMutedBy(me, other) && !dmMutedBy(other, me)
+          && dmUserActive(me) && dmUserActive(other);
+    }
+    function dmParticipantsOk(t, parts) {
+      return parts is list && parts.size() == 2 && parts[0] is string && parts[1] is string
+          && parts[0] < parts[1] && t == parts[0] + ':' + parts[1];
+    }
+    // The thread (as it will be after this write) lets `me` send.
+    function dmMaySend(td, me) {
+      return td.participants.hasAny([me])
+          && (td.status == 'active' || (td.status == 'request' && td.createdBy == me))
+          && dmPairOk(me, dmOther(td.participants, me));
+    }
+    function dmPreviewOk(lm, me, t, fresh) {
+      return lm is map && lm.keys().hasOnly(['id', 'sender', 'kind', 'preview', 'at'])
+          && lm.keys().hasAll(['id', 'sender', 'kind', 'preview', 'at'])
+          && lm.sender == me && lm.at == request.time
+          && lm.kind in ['text', 'image', 'file', 'share']
+          && lm.preview is string && lm.preview.size() <= 160
+          && lm.id is string && lm.id.size() > 0 && lm.id.size() <= 64
+          && (fresh || !exists(dmMsgPath(t, lm.id))) && existsAfter(dmMsgPath(t, lm.id));
+    }
+    function dmImageMimes() { return ['image/jpeg', 'image/png', 'image/webp', 'image/gif']; }
+    function dmFileMimes() { return ['application/pdf', 'text/plain']; }
+    function dmMediaOk(md, kind) {
+      return md is map && md.keys().hasOnly(['mime', 'name', 'size', 'dataUrl', 'w', 'h'])
+          && md.keys().hasAll(['mime', 'name', 'size', 'dataUrl'])
+          && md.mime is string && md.name is string && md.name.size() <= 120
+          && md.size is int && md.size > 0 && md.dataUrl is string
+          && md.get('w', 0) is int && md.get('w', 0) <= 4096 && md.get('h', 0) is int && md.get('h', 0) <= 4096
+          && ((kind == 'image' && md.mime in dmImageMimes() && md.size <= 700000 && md.dataUrl.size() <= 940000)
+              || (kind == 'file' && md.mime in dmFileMimes() && md.size <= 512000 && md.dataUrl.size() <= 700000))
+          && md.dataUrl.matches('^data:' + md.mime + ';base64,[A-Za-z0-9+/=]+$');
+    }
+    function dmShareOk(sh) {
+      return sh is map && sh.keys().hasOnly(['type', 'id', 'author', 'text', 'image'])
+          && sh.type in ['post', 'note'] && (sh.id is string || sh.id is int)
+          && sh.get('author', '') is string && sh.get('author', '').size() <= 60
+          && sh.get('text', '') is string && sh.get('text', '').size() <= 300
+          && sh.get('image', '') is string && sh.get('image', '').size() <= 300000
+          && (sh.get('image', '') == '' || sh.get('image', '').matches('^(https://|data:image/(jpeg|png|webp|gif);base64,).*'));
+    }
+    function dmMessageOk(d, t, m, me) {
+      return d.keys().hasOnly(['id', 'sender', 'kind', 'text', 'media', 'share', 'createdAt'])
+          && d.keys().hasAll(['id', 'sender', 'kind', 'text', 'createdAt'])
+          && d.id == m && d.sender == me && d.createdAt == request.time
+          && d.text is string && d.text.size() <= 2000
+          && ((d.kind == 'text' && d.text.size() > 0 && !('media' in d) && !('share' in d))
+              || (d.kind in ['image', 'file'] && !('share' in d) && dmMediaOk(d.get('media', null), d.kind))
+              || (d.kind == 'share' && !('media' in d) && dmShareOk(d.get('share', null))));
+    }
+    match /dmThreads/{threadId} {
+      // Reading a thread that does not exist yet (the send transaction checks first) is allowed for the two
+      // accounts named in its id. Lists must ask where('participants', 'array-contains', <me>).
+      allow get: if realUser() && myName() != '__none__'
+                 && (resource == null ? threadId.split(':').hasAny([myName()]) : resource.data.participants.hasAny([myName()]));
+      allow list: if realUser() && myName() != '__none__' && myName() in resource.data.participants;
+      allow create: if realUser() && myName() != '__none__'
+        && dmParticipantsOk(threadId, request.resource.data.participants)
+        && request.resource.data.participants.hasAny([myName()])
+        && request.resource.data.keys().hasOnly(['participants', 'createdBy', 'createdAt', 'status', 'requestTo',
+                                                 'lastMessage', 'updatedAt', 'unread', 'readAt'])
+        && request.resource.data.createdBy == myName()
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && notShowcase(myName())
+        && dmPairOk(myName(), dmOther(request.resource.data.participants, myName()))
+        // Active only when the recipient follows the sender; otherwise it is a request to the recipient.
+        && ((request.resource.data.status == 'request'
+             && request.resource.data.requestTo == dmOther(request.resource.data.participants, myName()))
+            || (request.resource.data.status == 'active' && request.resource.data.requestTo == ''
+                && exists(/databases/$(database)/documents/users/$(myName())/followers/$(dmOther(request.resource.data.participants, myName())))))
+        && request.resource.data.unread is map
+        && request.resource.data.unread.keys().hasOnly([myName(), dmOther(request.resource.data.participants, myName())])
+        && request.resource.data.unread.get(myName(), 0) == 0
+        && request.resource.data.unread.get(dmOther(request.resource.data.participants, myName()), -1) == 1
+        && request.resource.data.readAt is map && request.resource.data.readAt.keys().hasOnly([myName()])
+        && request.resource.data.readAt[myName()] == request.time
+        && dmPreviewOk(request.resource.data.lastMessage, myName(), threadId, true);
+      allow update: if realUser() && myName() != '__none__' && resource.data.participants.hasAny([myName()])
+        && request.resource.data.participants == resource.data.participants
+        && (
+          // Send: one new message (written in the same transaction) bumps the other side's unread by exactly one.
+          (changed().hasOnly(['lastMessage', 'updatedAt', 'unread', 'readAt'])
+            && dmMaySend(request.resource.data, myName())
+            && request.resource.data.updatedAt == request.time
+            && dmPreviewOk(request.resource.data.lastMessage, myName(), threadId, false)
+            && request.resource.data.unread is map && request.resource.data.readAt is map
+            && request.resource.data.unread.keys().hasOnly(resource.data.participants)
+            && request.resource.data.readAt.keys().hasOnly(resource.data.participants)
+            && request.resource.data.unread.get(myName(), 0) == 0
+            && request.resource.data.unread.get(dmOther(resource.data.participants, myName()), 0)
+               == resource.data.unread.get(dmOther(resource.data.participants, myName()), 0) + 1
+            && request.resource.data.readAt.get(myName(), null) == request.time
+            && request.resource.data.readAt.get(dmOther(resource.data.participants, myName()), null)
+               == resource.data.readAt.get(dmOther(resource.data.participants, myName()), null))
+          // Read: only my own unread (to 0) and my own read time (now).
+          || (changed().hasOnly(['unread', 'readAt'])
+            && request.resource.data.unread is map && request.resource.data.readAt is map
+            && request.resource.data.unread.keys().hasOnly(resource.data.participants)
+            && request.resource.data.readAt.keys().hasOnly(resource.data.participants)
+            && request.resource.data.unread.get(myName(), 0) == 0
+            && request.resource.data.unread.get(dmOther(resource.data.participants, myName()), 0)
+               == resource.data.unread.get(dmOther(resource.data.participants, myName()), 0)
+            && request.resource.data.readAt.get(myName(), null) == request.time
+            && request.resource.data.readAt.get(dmOther(resource.data.participants, myName()), null)
+               == resource.data.readAt.get(dmOther(resource.data.participants, myName()), null))
+          // Accept a request sent to me (also re-opens one I declined).
+          || (changed().hasOnly(['status', 'requestTo', 'acceptedAt'])
+            && resource.data.status in ['request', 'declined'] && resource.data.requestTo == myName()
+            && request.resource.data.status == 'active' && request.resource.data.requestTo == ''
+            && request.resource.data.acceptedAt == request.time)
+          // Decline a request sent to me.
+          || (changed().hasOnly(['status', 'declinedAt'])
+            && resource.data.status == 'request' && resource.data.requestTo == myName()
+            && request.resource.data.status == 'declined' && request.resource.data.declinedAt == request.time)
+          // Delete conversation (for me only): hide everything up to now.
+          || (changed().hasOnly(['hiddenAt'])
+            && request.resource.data.hiddenAt is map
+            && request.resource.data.hiddenAt.keys().hasOnly(resource.data.participants)
+            && request.resource.data.hiddenAt.get(myName(), null) == request.time
+            && request.resource.data.hiddenAt.get(dmOther(resource.data.participants, myName()), null)
+               == resource.data.get('hiddenAt', {}).get(dmOther(resource.data.participants, myName()), null))
+        );
+      allow delete: if false;
+      match /messages/{msgId} {
+        allow read: if realUser() && myName() != '__none__'
+                    && get(dmThreadPath(threadId)).data.participants.hasAny([myName()]);
+        allow create: if realUser() && myName() != '__none__'
+          && dmMessageOk(request.resource.data, threadId, msgId, myName())
+          && dmMaySend(getAfter(dmThreadPath(threadId)).data, myName())
+          && getAfter(dmThreadPath(threadId)).data.lastMessage.id == msgId;
+        allow update, delete: if false;
+      }
+    }
     match /{collection}/{document=**} {
       // Admin tools only. posts/ and users/ have their own rules above (the admin bypass of private content is
-      // a separate decision: adminSeesPrivate()).
-      allow read, write: if isAdmin() && !(collection in ['posts', 'users', 'promoteSettings']) && collection != 'authFactors';
+      // a separate decision: adminSeesPrivate()). dmThreads/ (Direct Messages) are participants-only, never admin.
+      allow read, write: if isAdmin() && !(collection in ['posts', 'users', 'promoteSettings', 'dmThreads']) && collection != 'authFactors';
     }
   }
 }
