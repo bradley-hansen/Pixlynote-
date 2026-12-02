@@ -253,9 +253,13 @@ module.exports = {
           await openThread(page, 'cy_live');
           a.ok(!(await shown(page, '#dm-send-form')) && /You muted @cy_live/.test(await page.evaluate(() => document.getElementById('dm-thread-banner-text').textContent)), 'muted: cannot send, says why');
           await page.evaluate(() => setPrivacyListMember('mutes', 'cy_live', false));
+          // (the Requests test blocks gone_live and Block lists persist on the device; this check is about deactivation)
+          await page.evaluate(() => setPrivacyListMember('blocks', 'gone_live', false));
           await openThread(page, 'gone_live');
-          await page.waitForTimeout(250);
-          a.ok(!(await shown(page, '#dm-send-form')) && /isn't available/.test(await page.evaluate(() => document.getElementById('dm-thread-banner-text').textContent)), 'deactivated account: cannot send, says why');
+          // the account's profile loads from Firestore first; wait for it (up to 3 s) rather than a fixed delay
+          await page.waitForFunction(() => /isn't available/.test(document.getElementById('dm-thread-banner-text').textContent), null, { timeout: 3000 }).catch(() => {});
+          const goneState = await page.evaluate(() => ({ banner: document.getElementById('dm-thread-banner-text').textContent, user: (state.messages[state.activeDmThreadIndex] || {}).user }));
+          a.ok(!(await shown(page, '#dm-send-form')) && /isn't available/.test(goneState.banner), 'deactivated account: cannot send, says why: ' + JSON.stringify(goneState));
           // first message to someone who doesn't follow me goes out as a request and says so
           await openThread(page, 'zed_live');
           await typeAndSend(page, 'hello zed');
