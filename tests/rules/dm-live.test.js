@@ -7,7 +7,8 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const { initializeTestEnvironment } = require('@firebase/rules-unit-testing');
-const { doc, getDoc, setDoc, disableNetwork, enableNetwork } = require('firebase/firestore');
+const { doc, getDoc, setDoc, getFirestore, connectFirestoreEmulator, terminate } = require('firebase/firestore');
+const { initializeApp, deleteApp } = require('firebase/app');
 const { loadCoreFactory, fbFor } = require('../helpers/dm-core-loader');
 
 const createCore = loadCoreFactory();
@@ -111,16 +112,20 @@ test('live: blocking mid-conversation stops both sides; nothing is written', asy
 });
 
 test('live: offline send fails fast as "offline" and writes nothing; retrying the same message online sends it once', async () => {
-  const ana = client('ana_live');
-  await disableNetwork(ana.db);
+  // Offline = a client whose server is unreachable (port 9 is closed). disableNetwork() is not used: in Node the
+  // SDK still runs transactions over the wire while the network is "disabled", so it would not be offline at all.
+  const offApp = initializeApp({ projectId: 'demo-pixlynote-dm-live' }, 'offline-' + Date.now());
+  const offDb = getFirestore(offApp);
+  connectFirestoreEmulator(offDb, '127.0.0.1', 9, { mockUserToken: { user_id: UID.ana_live, sub: UID.ana_live, firebase: { sign_in_provider: 'password' } } });
+  const offline = createCore(fbFor(offDb), { sendTimeoutMs: 3000 });
   const t0 = Date.now();
-  await assert.rejects(ana.dm.send('ana_live', 'ben_live', { kind: 'text', text: 'offline msg' }, 'mOff1'), (e) => ['offline', 'timeout'].includes(e.dmCode));
-  assert.ok(Date.now() - t0 < 9000, 'fails within the send timeout');
+  await assert.rejects(offline.send('ana_live', 'ben_live', { kind: 'text', text: 'offline msg' }, 'mOff1'), (e) => ['offline', 'timeout'].includes(e.dmCode));
+  assert.ok(Date.now() - t0 < 6000, 'fails within the send timeout');
+  await terminate(offDb);
+  await deleteApp(offApp);
   assert.equal(await read('dmThreads/ana_live:ben_live'), undefined, 'no thread written while offline');
-  await enableNetwork(ana.db);
-  // give a queued write (if any) a moment: there must be none
-  await new Promise((r) => setTimeout(r, 1200));
-  assert.equal(await read('dmThreads/ana_live:ben_live'), undefined, 'offline send was not queued as a ghost send');
+  // back online (a working connection): the same message id goes through exactly once
+  const ana = client('ana_live');
   const r = await ana.dm.send('ana_live', 'ben_live', { kind: 'text', text: 'offline msg' }, 'mOff1');
   assert.equal(r.id, 'mOff1');
   const again = await ana.dm.send('ana_live', 'ben_live', { kind: 'text', text: 'offline msg' }, 'mOff1');
