@@ -3113,6 +3113,53 @@
     </div>
   </div>
 
+  <style id="profile-crop-css">
+    #profile-crop-overlay, #profile-crop-box, #profile-crop-canvas-wrap, .profile-crop-handle { touch-action: none; }
+    #profile-crop-canvas-wrap { overflow: hidden; border-radius: 0.75rem; }
+    #profile-crop-box {
+      position: absolute;
+      border: 2px solid #fff;
+      border-radius: 50%;
+      box-shadow: 0 0 0 9999px rgba(0,0,0,0.55);
+      cursor: move;
+      touch-action: none;
+    }
+    .profile-crop-handle {
+      position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; padding: 0;
+      background: #fff; border: 2px solid #171717; border-radius: 9999px;
+      box-shadow: 0 0 0 10px rgba(0,0,0,0); touch-action: none; cursor: pointer;
+    }
+  </style>
+  <div id="profile-crop-overlay" class="hidden fixed inset-0 bg-neutral-950 text-white flex-col" style="display: none; z-index: 80;" role="dialog" aria-modal="true" aria-label="Crop profile photo">
+    <div class="flex items-center justify-between px-3 py-3">
+      <button type="button" id="btn-profile-crop-cancel-top" onclick="cancelProfilePhotoCrop()" class="px-2 py-1 text-sm font-semibold text-white/85 hover:text-white cursor-pointer">Cancel</button>
+      <span class="text-sm font-bold">Crop profile photo</span>
+      <span class="px-2 py-1 text-sm font-semibold invisible">Cancel</span>
+    </div>
+    <div id="profile-crop-stage" class="flex-1 min-h-0 flex items-center justify-center px-3 relative">
+      <div id="profile-crop-canvas-wrap" class="relative inline-block max-w-full max-h-full">
+        <canvas id="profile-crop-canvas" class="block max-w-full max-h-full" style="max-width: 100%; max-height: 100%;"></canvas>
+        <div id="profile-crop-guide" class="absolute inset-0 z-10" style="touch-action: none;">
+          <div id="profile-crop-box" data-handle="move" class="absolute">
+            <button type="button" class="profile-crop-handle" data-handle="nw" aria-label="Resize crop from the top left" style="left:0;top:0;cursor:nwse-resize;"></button>
+            <button type="button" class="profile-crop-handle" data-handle="n" aria-label="Resize crop from the top" style="left:50%;top:0;cursor:ns-resize;"></button>
+            <button type="button" class="profile-crop-handle" data-handle="ne" aria-label="Resize crop from the top right" style="left:100%;top:0;cursor:nesw-resize;"></button>
+            <button type="button" class="profile-crop-handle" data-handle="e" aria-label="Resize crop from the right" style="left:100%;top:50%;cursor:ew-resize;"></button>
+            <button type="button" class="profile-crop-handle" data-handle="se" aria-label="Resize crop from the bottom right" style="left:100%;top:100%;cursor:nwse-resize;"></button>
+            <button type="button" class="profile-crop-handle" data-handle="s" aria-label="Resize crop from the bottom" style="left:50%;top:100%;cursor:ns-resize;"></button>
+            <button type="button" class="profile-crop-handle" data-handle="sw" aria-label="Resize crop from the bottom left" style="left:0;top:100%;cursor:nwse-resize;"></button>
+            <button type="button" class="profile-crop-handle" data-handle="w" aria-label="Resize crop from the left" style="left:0;top:50%;cursor:ew-resize;"></button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div id="profile-crop-note" class="hidden text-xs text-amber-200 text-center pt-2 px-4"></div>
+    <div class="flex items-center justify-center gap-2 p-4 pb-6">
+      <button type="button" id="btn-profile-crop-cancel" onclick="cancelProfilePhotoCrop()" class="px-4 py-2 rounded-full text-sm font-semibold text-white/85 bg-white/10 hover:bg-white/15 cursor-pointer">Cancel</button>
+      <button type="button" id="btn-profile-crop-apply" onclick="applyProfilePhotoCrop()" class="px-5 py-2 rounded-full text-sm font-bold text-white bg-gradient-to-r from-violet-600 to-pink-500 cursor-pointer">Apply</button>
+    </div>
+  </div>
+
   <!-- MODAL 3: STORY VIEWER -->
   <div id="modal-story-viewer" class="hidden fixed inset-0 z-50 bg-black/95 items-center justify-center" style="display: none;">
     <div class="relative w-full max-w-sm h-full max-h-[85vh] bg-neutral-900 rounded-2xl overflow-hidden flex flex-col justify-between p-4 shadow-2xl">
@@ -10364,7 +10411,7 @@ function syncLikedStateToPosts() {
         try {
           const { db, doc, setDoc } = window.firebase;
           const activeU = getActiveFirestoreUsername();
-          if (!activeU) return dataUrl;
+          if (!activeU) return { ok: true, dataUrl: dataUrl, skipped: true };
           const avPayload = { 
             photoURL: dataUrl, 
             avatar: dataUrl, 
@@ -10374,9 +10421,10 @@ function syncLikedStateToPosts() {
           console.log("Saved avatar directly to Firestore users/" + activeU);
         } catch(e) {
           console.warn("Firestore avatar save notice:", e);
+          return { ok: false, error: e, dataUrl: dataUrl };
         }
       }
-      return dataUrl;
+      return { ok: true, dataUrl: dataUrl };
     }
 
     // Helper: Save post directly to Cloud Firestore (100% Free Spark Plan - No Storage required)
@@ -22622,7 +22670,7 @@ function syncLikedStateToPosts() {
       const el = document.getElementById(id);
       if (!el) return;
       el.textContent = text || '';
-      if (id === 'photo-review-note' || id === 'photo-ears-note' || id === 'photo-crop-note') el.classList.toggle('hidden', !text);
+      if (id === 'photo-review-note' || id === 'photo-ears-note' || id === 'photo-crop-note' || id === 'profile-crop-note') el.classList.toggle('hidden', !text);
     }
 
     function openPhotoReview(dataUrl, opts) {
@@ -23078,6 +23126,420 @@ function syncLikedStateToPosts() {
       } catch (e) {}
     }
     window.setPhotoEditTool = setPhotoEditTool;
+
+
+    const PIXLY_PROFILE_CROP_SIZE = 512;
+    const PIXLY_PROFILE_CROP_MAX_DIM = 2048;
+    const pixlyProfileCrop = {
+      src: null,
+      cropWork: null,
+      cropDrag: null,
+      pinch: null,
+      pointers: {},
+      oldAvatar: '',
+      busy: false
+    };
+    window.pixlyProfileCrop = pixlyProfileCrop;
+    window.PIXLY_PROFILE_CROP_SIZE = PIXLY_PROFILE_CROP_SIZE;
+
+    function pixlyResetProfilePhotoInputs() {
+      ['profile-avatar-direct-upload', 'edit-profile-avatar-file'].forEach((id) => {
+        const inp = document.getElementById(id);
+        if (inp) { try { inp.value = ''; } catch (e) {} }
+      });
+    }
+
+    function pixlySetProfileCropNote(text) {
+      pixlySetNote('profile-crop-note', text || '');
+    }
+
+    function pixlyProfileCropImageSize() {
+      const c = document.getElementById('profile-crop-canvas');
+      if (c && c.width > 1 && c.height > 1) return { w: c.width, h: c.height };
+      return { w: 1, h: 1 };
+    }
+
+    function pixlyLayoutProfileCropOverlay() {
+      const wrap = document.getElementById('profile-crop-canvas-wrap');
+      const canvas = document.getElementById('profile-crop-canvas');
+      const box = document.getElementById('profile-crop-box');
+      if (!wrap || !canvas || !box) return;
+      const cw = canvas.clientWidth || canvas.width;
+      const ch = canvas.clientHeight || canvas.height;
+      wrap.style.width = cw + 'px';
+      wrap.style.height = ch + 'px';
+      const work = pixlyProfileCrop.cropWork || pixlyDefaultCropForRatio('1:1', canvas.width, canvas.height);
+      box.style.left = (work.x * cw) + 'px';
+      box.style.top = (work.y * ch) + 'px';
+      box.style.width = (work.w * cw) + 'px';
+      box.style.height = (work.h * ch) + 'px';
+    }
+    window.pixlyLayoutProfileCropOverlay = pixlyLayoutProfileCropOverlay;
+
+    function pixlyLoadProfilePhotoFile(file) {
+      return new Promise((resolve, reject) => {
+        if (!file) return reject(new Error('empty'));
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('bad'));
+        reader.onload = () => {
+          const img = new Image();
+          img.onload = () => {
+            const w0 = img.naturalWidth || img.width;
+            const h0 = img.naturalHeight || img.height;
+            if (!w0 || !h0) return reject(new Error('bad'));
+            if (w0 < PIXLY_CROP_MIN_PX || h0 < PIXLY_CROP_MIN_PX) return reject(new Error('tiny'));
+            let w = w0, h = h0;
+            const maxDim = PIXLY_PROFILE_CROP_MAX_DIM;
+            if (w > maxDim || h > maxDim) {
+              if (w > h) { h = Math.round((h * maxDim) / w); w = maxDim; }
+              else { w = Math.round((w * maxDim) / h); h = maxDim; }
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, w, h);
+            resolve(canvas.toDataURL('image/jpeg', 0.92));
+          };
+          img.onerror = () => reject(new Error('bad'));
+          img.src = reader.result;
+        };
+        try { reader.readAsDataURL(file); } catch (e) { reject(new Error('bad')); }
+      });
+    }
+
+    function pixlyDrawProfileCropSource(dataUrl) {
+      return new Promise((resolve, reject) => {
+        const canvas = document.getElementById('profile-crop-canvas');
+        if (!canvas || !dataUrl) return reject(new Error('bad'));
+        const img = new Image();
+        img.onload = () => {
+          const w = img.naturalWidth || img.width;
+          const h = img.naturalHeight || img.height;
+          if (!w || !h) return reject(new Error('bad'));
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve({ w: w, h: h });
+        };
+        img.onerror = () => reject(new Error('bad'));
+        img.src = dataUrl;
+      });
+    }
+
+    function pixlyExportProfileCropJpeg() {
+      const canvas = document.getElementById('profile-crop-canvas');
+      const work = pixlyProfileCrop.cropWork;
+      if (!canvas || !work) return null;
+      const size = pixlyProfileCropImageSize();
+      if (work.w * size.w < PIXLY_CROP_MIN_PX || work.h * size.h < PIXLY_CROP_MIN_PX || work.w < PIXLY_CROP_MIN_NORM || work.h < PIXLY_CROP_MIN_NORM) {
+        return { error: 'tiny' };
+      }
+      const next = pixlyNormalizeCrop(work, '1:1', size.w, size.h);
+      if (!next) return { error: 'tiny' };
+      const cropped = pixlyApplyCropToCanvas(canvas, next);
+      if (!cropped) return { error: 'tiny' };
+      const out = document.createElement('canvas');
+      out.width = PIXLY_PROFILE_CROP_SIZE;
+      out.height = PIXLY_PROFILE_CROP_SIZE;
+      const ctx = out.getContext('2d');
+      ctx.imageSmoothingEnabled = true;
+      try { ctx.imageSmoothingQuality = 'high'; } catch (e) {}
+      ctx.drawImage(cropped, 0, 0, PIXLY_PROFILE_CROP_SIZE, PIXLY_PROFILE_CROP_SIZE);
+      return { dataUrl: out.toDataURL('image/jpeg', 0.9), crop: next };
+    }
+
+    async function commitProfileAvatar(newAv) {
+      if (!state.currentUser) return false;
+      if (typeof isUsableAvatar === 'function' && !isUsableAvatar(newAv)) {
+        showToast('That photo could not be saved. Your current photo was kept.');
+        return false;
+      }
+      try {
+        const persisted = await persistAvatarToFirebase(newAv);
+        if (persisted && persisted.ok === false) {
+          showToast('Could not save your profile photo. Your current photo was kept.');
+          return false;
+        }
+      } catch (e) {
+        showToast('Could not save your profile photo. Your current photo was kept.');
+        return false;
+      }
+      state.currentUser.avatar = newAv;
+      const prev = document.getElementById('edit-profile-avatar-preview'); if (prev) prev.src = newAv;
+      if (typeof paintSignedInChromeAvatars === 'function') paintSignedInChromeAvatars();
+      const pAv = document.getElementById('profile-page-avatar'); if (pAv) pAv.src = newAv;
+      if (state.stories && state.stories[0]) state.stories[0].avatar = newAv;
+      state.posts.forEach((p) => { if (p.author === state.currentUser.username) p.authorAvatar = newAv; });
+      saveUserProfile();
+      persistState();
+      try { renderStories(); } catch (e) {}
+      try { renderFeed(); } catch (e) {}
+      try { renderProfile(); } catch (e) {}
+      showToast('Profile photo updated & synced!');
+      return true;
+    }
+    window.commitProfileAvatar = commitProfileAvatar;
+
+    function pixlyCloseProfileCropOverlay() {
+      pixlyShowOverlay('profile-crop-overlay', false);
+      pixlyProfileCrop.src = null;
+      pixlyProfileCrop.cropWork = null;
+      pixlyProfileCrop.cropDrag = null;
+      pixlyProfileCrop.pinch = null;
+      pixlyProfileCrop.pointers = {};
+      pixlyProfileCrop.busy = false;
+      pixlySetProfileCropNote('');
+      pixlyResetProfilePhotoInputs();
+    }
+
+    function cancelProfilePhotoCrop() {
+      try {
+        pixlyCloseProfileCropOverlay();
+        return true;
+      } catch (e) {
+        return false;
+      }
+    }
+    window.cancelProfilePhotoCrop = cancelProfilePhotoCrop;
+
+    async function applyProfilePhotoCrop() {
+      if (pixlyProfileCrop.busy) return false;
+      try {
+        const exported = pixlyExportProfileCropJpeg();
+        if (!exported || exported.error === 'tiny') {
+          pixlySetProfileCropNote('That crop is too small. Try a larger area.');
+          return false;
+        }
+        if (!exported.dataUrl) {
+          pixlySetProfileCropNote('That crop could not be applied.');
+          return false;
+        }
+        pixlyProfileCrop.busy = true;
+        const ok = await commitProfileAvatar(exported.dataUrl);
+        pixlyProfileCrop.busy = false;
+        if (!ok) {
+          // Upload failed: close the cropper and keep the old photo (never written).
+          pixlyCloseProfileCropOverlay();
+          return false;
+        }
+        pixlyCloseProfileCropOverlay();
+        return true;
+      } catch (e) {
+        pixlyProfileCrop.busy = false;
+        pixlySetProfileCropNote('That crop could not be applied.');
+        return false;
+      }
+    }
+    window.applyProfilePhotoCrop = applyProfilePhotoCrop;
+
+    function pixlyScaleProfileCrop(factor, cx, cy) {
+      const work = pixlyProfileCrop.cropWork;
+      const size = pixlyProfileCropImageSize();
+      if (!work) return false;
+      const ccx = (cx != null && isFinite(cx)) ? cx : (work.x + work.w / 2);
+      const ccy = (cy != null && isFinite(cy)) ? cy : (work.y + work.h / 2);
+      let w = work.w * factor;
+      let h = work.h * factor;
+      const next = pixlyNormalizeCrop({ x: ccx - w / 2, y: ccy - h / 2, w: w, h: h }, '1:1', size.w, size.h);
+      if (!next) return false;
+      pixlyProfileCrop.cropWork = { x: next.x, y: next.y, w: next.w, h: next.h, ratio: '1:1' };
+      pixlyLayoutProfileCropOverlay();
+      return true;
+    }
+    window.pixlyScaleProfileCrop = pixlyScaleProfileCrop;
+
+    function pixlyProfilePointerList() {
+      const pts = [];
+      const map = pixlyProfileCrop.pointers || {};
+      Object.keys(map).forEach((k) => { pts.push(map[k]); });
+      return pts;
+    }
+
+    function pixlyOnProfileCropPointerDown(ev) {
+      try {
+        if (!pixlyProfileCrop.cropWork) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        try { ev.currentTarget.setPointerCapture(ev.pointerId); } catch (e) {}
+        pixlyProfileCrop.pointers = pixlyProfileCrop.pointers || {};
+        pixlyProfileCrop.pointers[ev.pointerId] = { x: ev.clientX, y: ev.clientY };
+        const pts = pixlyProfilePointerList();
+        if (pts.length >= 2) {
+          const dx = pts[0].x - pts[1].x, dy = pts[0].y - pts[1].y;
+          pixlyProfileCrop.pinch = { dist: Math.sqrt(dx * dx + dy * dy) || 1, orig: pixlyCopyCrop(pixlyProfileCrop.cropWork) };
+          pixlyProfileCrop.cropDrag = null;
+          return;
+        }
+        const handle = ev.currentTarget && ev.currentTarget.getAttribute && ev.currentTarget.getAttribute('data-handle');
+        const wrap = document.getElementById('profile-crop-canvas-wrap');
+        if (!wrap) return;
+        const rect = wrap.getBoundingClientRect();
+        if (rect.width < 2 || rect.height < 2) return;
+        pixlyProfileCrop.cropDrag = {
+          mode: handle || 'move',
+          startX: ev.clientX,
+          startY: ev.clientY,
+          orig: pixlyCopyCrop(pixlyProfileCrop.cropWork),
+          ratio: '1:1',
+          wrapW: rect.width,
+          wrapH: rect.height
+        };
+      } catch (e) {}
+    }
+
+    function pixlyOnProfileCropPointerMove(ev) {
+      try {
+        if (pixlyProfileCrop.pointers && pixlyProfileCrop.pointers[ev.pointerId]) {
+          pixlyProfileCrop.pointers[ev.pointerId] = { x: ev.clientX, y: ev.clientY };
+        }
+        const pts = pixlyProfilePointerList();
+        if (pixlyProfileCrop.pinch && pts.length >= 2) {
+          ev.preventDefault();
+          const dx = pts[0].x - pts[1].x, dy = pts[0].y - pts[1].y;
+          const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+          const factor = (pixlyProfileCrop.pinch.dist || 1) / dist;
+          // Pinch out (fingers apart) zooms in: a tighter crop of the photo.
+          pixlyProfileCrop.cropWork = pixlyCopyCrop(pixlyProfileCrop.pinch.orig);
+          pixlyScaleProfileCrop(factor);
+          return;
+        }
+        const drag = pixlyProfileCrop.cropDrag;
+        if (!drag) return;
+        ev.preventDefault();
+        const dx = (ev.clientX - drag.startX) / drag.wrapW;
+        const dy = (ev.clientY - drag.startY) / drag.wrapH;
+        const o = drag.orig;
+        let x = o.x, y = o.y, w = o.w, h = o.h;
+        const mode = drag.mode;
+        const aspect = PIXLY_CROP_RATIOS['1:1'];
+        if (mode === 'move') {
+          x = o.x + dx; y = o.y + dy;
+          if (x < 0) x = 0;
+          if (y < 0) y = 0;
+          if (x + w > 1) x = 1 - w;
+          if (y + h > 1) y = 1 - h;
+        } else {
+          const moveL = /w/.test(mode), moveR = /e/.test(mode), moveT = /n/.test(mode), moveB = /s/.test(mode);
+          if (moveL) { x = o.x + dx; w = o.w - dx; }
+          if (moveR) { w = o.w + dx; }
+          if (moveT) { y = o.y + dy; h = o.h - dy; }
+          if (moveB) { h = o.h + dy; }
+          if (w < PIXLY_CROP_MIN_NORM) { if (moveL) x = o.x + o.w - PIXLY_CROP_MIN_NORM; w = PIXLY_CROP_MIN_NORM; }
+          if (h < PIXLY_CROP_MIN_NORM) { if (moveT) y = o.y + o.h - PIXLY_CROP_MIN_NORM; h = PIXLY_CROP_MIN_NORM; }
+          if ((moveL || moveR) && !(moveT || moveB)) {
+            const nh = (w * drag.wrapW) / (aspect * drag.wrapH);
+            y = o.y + (o.h - nh) / 2;
+            h = nh;
+          } else if ((moveT || moveB) && !(moveL || moveR)) {
+            const nw = (h * drag.wrapH * aspect) / drag.wrapW;
+            x = o.x + (o.w - nw) / 2;
+            w = nw;
+          } else {
+            h = (w * drag.wrapW) / (aspect * drag.wrapH);
+            if (moveT) y = o.y + o.h - h;
+          }
+          if (x < 0) { w += x; x = 0; }
+          if (y < 0) { h += y; y = 0; }
+          if (x + w > 1) w = 1 - x;
+          if (y + h > 1) h = 1 - y;
+        }
+        const size = pixlyProfileCropImageSize();
+        const next = pixlyNormalizeCrop({ x: x, y: y, w: w, h: h }, '1:1', size.w, size.h);
+        if (!next) return;
+        pixlyProfileCrop.cropWork = { x: next.x, y: next.y, w: next.w, h: next.h, ratio: '1:1' };
+        pixlyLayoutProfileCropOverlay();
+      } catch (e) {}
+    }
+
+    function pixlyOnProfileCropPointerUp(ev) {
+      try { ev.preventDefault(); } catch (e) {}
+      try {
+        if (pixlyProfileCrop.pointers) delete pixlyProfileCrop.pointers[ev.pointerId];
+        if (pixlyProfilePointerList().length < 2) pixlyProfileCrop.pinch = null;
+      } catch (e) {}
+      pixlyProfileCrop.cropDrag = null;
+    }
+
+    function pixlyOnProfileCropWheel(ev) {
+      try {
+        if (!pixlyProfileCrop.cropWork) return;
+        ev.preventDefault();
+        const wrap = document.getElementById('profile-crop-canvas-wrap');
+        if (!wrap) return;
+        const rect = wrap.getBoundingClientRect();
+        const cx = rect.width > 0 ? (ev.clientX - rect.left) / rect.width : 0.5;
+        const cy = rect.height > 0 ? (ev.clientY - rect.top) / rect.height : 0.5;
+        const factor = ev.deltaY > 0 ? 1.08 : (1 / 1.08);
+        pixlyScaleProfileCrop(factor, cx, cy);
+      } catch (e) {}
+    }
+
+    function pixlyBindProfileCropHandles() {
+      const guide = document.getElementById('profile-crop-guide');
+      const box = document.getElementById('profile-crop-box');
+      const wrap = document.getElementById('profile-crop-canvas-wrap');
+      if (!guide || guide.dataset.bound === '1') return;
+      guide.dataset.bound = '1';
+      const handles = guide.querySelectorAll('[data-handle]');
+      handles.forEach((el) => {
+        el.addEventListener('pointerdown', pixlyOnProfileCropPointerDown);
+        el.addEventListener('pointermove', pixlyOnProfileCropPointerMove);
+        el.addEventListener('pointerup', pixlyOnProfileCropPointerUp);
+        el.addEventListener('pointercancel', pixlyOnProfileCropPointerUp);
+      });
+      if (box) {
+        box.addEventListener('pointerdown', pixlyOnProfileCropPointerDown);
+      }
+      if (wrap) {
+        wrap.addEventListener('wheel', pixlyOnProfileCropWheel, { passive: false });
+      }
+    }
+
+    async function openProfilePhotoCrop(dataUrl, opts) {
+      try {
+        const o = opts || {};
+        if (!dataUrl) return false;
+        pixlyProfileCrop.src = dataUrl;
+        pixlyProfileCrop.oldAvatar = (o.oldAvatar != null) ? o.oldAvatar : ((state.currentUser && state.currentUser.avatar) || '');
+        pixlyProfileCrop.cropDrag = null;
+        pixlyProfileCrop.pinch = null;
+        pixlyProfileCrop.pointers = {};
+        pixlyProfileCrop.busy = false;
+        pixlySetProfileCropNote('');
+        pixlyBindProfileCropHandles();
+        const size = await pixlyDrawProfileCropSource(dataUrl);
+        const next = pixlyDefaultCropForRatio('1:1', size.w, size.h);
+        pixlyProfileCrop.cropWork = { x: next.x, y: next.y, w: next.w, h: next.h, ratio: '1:1' };
+        pixlyShowOverlay('profile-crop-overlay', true);
+        requestAnimationFrame(() => pixlyLayoutProfileCropOverlay());
+        setTimeout(pixlyLayoutProfileCropOverlay, 40);
+        return true;
+      } catch (e) {
+        return false;
+      }
+    }
+    window.openProfilePhotoCrop = openProfilePhotoCrop;
+
+    function handleProfileAvatarFile(file) {
+      if (!file) return;
+      const oldAv = (state.currentUser && state.currentUser.avatar) || '';
+      pixlyLoadProfilePhotoFile(file).then((dataUrl) => {
+        return openProfilePhotoCrop(dataUrl, { oldAvatar: oldAv });
+      }).then((opened) => {
+        if (!opened) showToast('That photo could not be opened. Your current photo was kept.');
+      }).catch((err) => {
+        const tiny = err && String(err.message || err) === 'tiny';
+        showToast(tiny
+          ? 'That photo is too small for a profile photo. Your current photo was kept.'
+          : 'That photo could not be opened. Your current photo was kept.');
+      }).finally(() => {
+        pixlyResetProfilePhotoInputs();
+      });
+    }
+    window.handleProfileAvatarFile = handleProfileAvatarFile;
+
 
     function openPhotoEditor() {
       try {
@@ -36516,22 +36978,7 @@ function syncLikedStateToPosts() {
         if (avatarDirectInput) {
           avatarDirectInput.addEventListener('change', (e) => {
             const file = e.target.files && e.target.files[0];
-            if (file) {
-              compressImage(file, (newAv) => {
-                state.currentUser.avatar = newAv;
-                if (typeof paintSignedInChromeAvatars === 'function') paintSignedInChromeAvatars();
-                const pAv = document.getElementById('profile-page-avatar'); if (pAv) pAv.src = newAv;
-                if (state.stories && state.stories[0]) state.stories[0].avatar = newAv;
-                state.posts.forEach(p => { if (p.author === state.currentUser.username) p.authorAvatar = newAv; });
-                saveUserProfile();
-                persistState();
-                persistAvatarToFirebase(newAv);
-                renderStories();
-                renderFeed();
-                renderProfile();
-                showToast('Profile photo updated & synced!');
-              }, 400);
-            }
+            if (file) handleProfileAvatarFile(file);
           });
         }
 
@@ -36540,23 +36987,7 @@ function syncLikedStateToPosts() {
         if (editAvatarFile) {
           editAvatarFile.addEventListener('change', (e) => {
             const file = e.target.files && e.target.files[0];
-            if (file) {
-              compressImage(file, (newAv) => {
-                state.currentUser.avatar = newAv;
-                const prev = document.getElementById('edit-profile-avatar-preview'); if (prev) prev.src = newAv;
-                if (typeof paintSignedInChromeAvatars === 'function') paintSignedInChromeAvatars();
-                const pAv = document.getElementById('profile-page-avatar'); if (pAv) pAv.src = newAv;
-                if (state.stories && state.stories[0]) state.stories[0].avatar = newAv;
-                state.posts.forEach(p => { if (p.author === state.currentUser.username) p.authorAvatar = newAv; });
-                saveUserProfile();
-                persistState();
-                persistAvatarToFirebase(newAv);
-                renderStories();
-                renderFeed();
-                renderProfile();
-                showToast('Profile photo updated & synced!');
-              }, 400);
-            }
+            if (file) handleProfileAvatarFile(file);
           });
         }
 
