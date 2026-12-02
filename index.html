@@ -22574,6 +22574,9 @@ function syncLikedStateToPosts() {
         if (w >= h) { h = Math.round(h * cap / w); w = cap; } else { w = Math.round(w * cap / h); h = cap; }
       }
       w = Math.max(1, w); h = Math.max(1, h);
+      // Crop geometry always comes from the ORIGINAL photo's (full preview size) dimensions, never from whatever the
+      // preview canvas happens to show at that moment (it can still hold the previous cropped render).
+      if (!maxDim && src === pixlyPhotoEdit.original) pixlyPhotoEdit.origDims = { src: src, w: w, h: h };
       const c = canvas || document.createElement('canvas');
       c.width = w; c.height = h;
       const ctx = c.getContext('2d', { willReadFrequently: true });
@@ -22638,6 +22641,7 @@ function syncLikedStateToPosts() {
         pixlyPhotoEdit.draft = pixlyBlankEdits();
         pixlyPhotoEdit.cropWork = null;
         pixlyPhotoEdit.cropDrag = null;
+        pixlyPhotoEdit.origDims = null;
         pixlyPhotoEdit.renderToken++;
         const img = document.getElementById('photo-review-img');
         if (img) img.src = dataUrl;
@@ -22799,6 +22803,11 @@ function syncLikedStateToPosts() {
     }
 
     function pixlyCropImageSize() {
+      // Original photo size first (recorded by the first full-size render of this photo). The preview canvas is only a
+      // fallback: after an Apply it still shows the cropped photo until the uncropped re-render lands, so reading it
+      // for the crop maths gave a wrong ratio when a ratio was picked in that moment.
+      const od = pixlyPhotoEdit.origDims;
+      if (od && od.src === pixlyPhotoEdit.original && od.w > 1 && od.h > 1) return { w: od.w, h: od.h };
       const c = document.getElementById('photo-edit-canvas');
       if (c && c.width > 1 && c.height > 1) return { w: c.width, h: c.height };
       return { w: 1, h: 1 };

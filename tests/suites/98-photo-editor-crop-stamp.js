@@ -185,6 +185,12 @@ module.exports = {
         a.ok(Math.abs(r45.aspect - 0.8) < 0.03, '4:5 work rect matches 4:5 in pixels: ' + JSON.stringify(r45));
         a.ok(r45ok, 'Apply accepts 4:5');
         await waitCanvas(page);
+        // The preview re-renders asynchronously (the crop tool showed the uncropped photo a moment ago), so wait for
+        // the cropped render to land. The assertion below is unchanged: a preview that never becomes 4:5 still fails.
+        await page.waitForFunction(() => {
+          const c = document.getElementById('photo-edit-canvas');
+          return !!c && c.height > 0 && Math.abs(c.width / c.height - 0.8) < 0.04;
+        }, null, { timeout: 5000 }).catch(() => {});
         const after45 = await page.evaluate(() => ({ w: document.getElementById('photo-edit-canvas').width, h: document.getElementById('photo-edit-canvas').height }));
         a.ok(Math.abs(after45.w / after45.h - 0.8) < 0.04, 'preview after 4:5 is 4:5: ' + JSON.stringify(after45));
 
@@ -378,6 +384,71 @@ module.exports = {
           return applyPhotoCrop();
         });
         a.equal(noWork, false, 'Apply with no crop area fails safely');
+      }
+    },
+    {
+      name: 'Photo editor: crop maths uses the ORIGINAL photo, so a slow preview re-render cannot give a wrong ratio (1:1 Apply, then 4:5 right away, 700 ms render delay)',
+      accounts: ['personal'],
+      covers: CROP_COVERS,
+      async run({ page, h, a }) {
+        try {
+          await page.setViewportSize({ width: 390, height: 844 });
+          await h.gotoMainTab(page, 'feed');
+          await openCreate(page, 'post');
+          const photo = await makePhoto(page, 800, 600);
+          await pickToReview(page, '#create-file-upload', photo);
+          await openEditor(page);
+          const hooked = await page.evaluate(() => {
+            const o = window.pixlyRenderPhotoToCanvas;
+            if (typeof o !== 'function') return false;
+            window.__pixlyRealRender = o;
+            window.pixlyRenderPhotoToCanvas = async function () {
+              await new Promise((r) => setTimeout(r, 700));
+              return o.apply(this, arguments);
+            };
+            return true;
+          });
+          a.ok(hooked, 'the slow-render hook is installed on the real render function');
+          const px = () => page.evaluate(() => {
+            const c = pixlyPhotoEdit.draft.crop;
+            const can = document.getElementById('photo-edit-canvas');
+            return { crop: c && { x: c.x, y: c.y, w: c.w, h: c.h }, cw: can.width, ch: can.height };
+          });
+          // 1:1 Apply, then wait until the (slow) cropped preview is on screen: now the canvas is the square crop.
+          await page.click('#btn-photo-tool-crop');
+          await page.click('#btn-photo-crop-ratio-1-1');
+          a.ok(await page.evaluate(() => applyPhotoCrop()), 'Apply accepts 1:1');
+          await page.waitForFunction(() => {
+            const c = document.getElementById('photo-edit-canvas');
+            return !!c && c.height > 0 && Math.abs(c.width / c.height - 1) < 0.03 && c.dataset.crop === '1';
+          }, null, { timeout: 6000 });
+          // Re-enter Crop and pick 4:5 at once. The uncropped re-render takes 700 ms, so the canvas still shows the square.
+          await page.click('#btn-photo-tool-crop');
+          await page.click('#btn-photo-crop-ratio-4-5');
+          const stale = await page.evaluate(() => { const c = document.getElementById('photo-edit-canvas'); return { w: c.width, h: c.height }; });
+          a.ok(Math.abs(stale.w / stale.h - 1) < 0.03, 'precondition: the preview is still the old square crop when 4:5 is picked: ' + JSON.stringify(stale));
+          a.ok(await page.evaluate(() => applyPhotoCrop()), 'Apply accepts 4:5');
+          await page.waitForFunction(() => {
+            const c = document.getElementById('photo-edit-canvas');
+            return !!c && c.height > 0 && Math.abs(c.width / c.height - 0.8) < 0.04;
+          }, null, { timeout: 6000 }).catch(() => {});
+          const r = await px();
+          a.ok(r.crop, 'a crop is saved');
+          // In ORIGINAL photo pixels (800x600) the saved rectangle must be 4:5.
+          const origAspect = (r.crop.w * 800) / (r.crop.h * 600);
+          a.ok(Math.abs(origAspect - 0.8) < 0.02, '4:5 crop is 4:5 in the original photo (got ' + origAspect.toFixed(3) + ' from ' + JSON.stringify(r.crop) + ')');
+          a.ok(Math.abs(r.cw / r.ch - 0.8) < 0.04, 'the preview ends up 4:5: ' + JSON.stringify({ cw: r.cw, ch: r.ch }));
+          // The posted JPEG is 4:5 too.
+          const out = await page.evaluate(async () => {
+            window.pixlyRenderPhotoToCanvas = window.__pixlyRealRender;
+            const url = await renderPhotoEdit(pixlyPhotoEdit.original, pixlyCloneEdits(pixlyPhotoEdit.draft));
+            if (!url) return null;
+            return await new Promise((res) => { const i = new Image(); i.onload = () => res({ w: i.naturalWidth, h: i.naturalHeight }); i.onerror = () => res(null); i.src = url; });
+          });
+          a.ok(out && Math.abs(out.w / out.h - 0.8) < 0.03, 'the final photo is 4:5: ' + JSON.stringify(out));
+        } finally {
+          await page.evaluate(() => { if (window.__pixlyRealRender) { window.pixlyRenderPhotoToCanvas = window.__pixlyRealRender; delete window.__pixlyRealRender; } }).catch(() => {});
+        }
       }
     }
   ]
