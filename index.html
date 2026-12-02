@@ -471,12 +471,33 @@
     #modal-create-post.hidden { display: none !important; }
     #modal-drafts.hidden { display: none !important; }
     /* DMs: the global .hidden !important beat Tailwind's sm:flex, so the chat panel never showed at >=640px.
-       On tablet/desktop both the thread list and the chat panel are always shown side by side. */
+       On tablet/desktop both the thread list and the chat panel are always shown side by side.
+       The offline utility sheet's .w-full { width:100% !important } also beats Tailwind's sm:w-2/5
+       and md:w-5/12, so the list plus the chat were wider than the card. Focusing the message
+       box then scrolled the overflow container and clipped the left of the list. */
     @media (min-width: 640px) {
       #modal-messages #dm-chat-panel,
-      #modal-messages #dm-chat-panel.hidden,
+      #modal-messages #dm-chat-panel.hidden {
+        display: flex !important;
+        min-width: 0 !important;
+        flex: 1 1 0% !important;
+      }
       #modal-messages #dm-sidebar,
-      #modal-messages #dm-sidebar.hidden { display: flex !important; }
+      #modal-messages #dm-sidebar.hidden {
+        display: flex !important;
+        width: 40% !important;
+        flex: 0 0 40% !important;
+        min-width: 0 !important;
+        max-width: 40% !important;
+      }
+    }
+    @media (min-width: 768px) {
+      #modal-messages #dm-sidebar,
+      #modal-messages #dm-sidebar.hidden {
+        width: 41.666667% !important;
+        flex: 0 0 41.666667% !important;
+        max-width: 41.666667% !important;
+      }
     }
     /* Header: stack the Beta label under the wordmark on narrow screens so
        the row does not overflow horizontally in Chrome. The site's utility
@@ -29138,7 +29159,9 @@ function syncLikedStateToPosts() {
         renderMessages();
         setTimeout(() => {
           const input = document.getElementById('dm-input-text');
-          if (input && window.innerWidth >= 640) input.focus();
+          if (input && window.innerWidth >= 640) input.focus({ preventScroll: true });
+          const pane = document.getElementById('dm-sidebar') && document.getElementById('dm-sidebar').parentElement;
+          if (pane) pane.scrollLeft = 0;
         }, 150);
       }
     }
@@ -30533,7 +30556,9 @@ function syncLikedStateToPosts() {
 
       setTimeout(() => {
         const input = document.getElementById('dm-input-text');
-        if (input) input.focus();
+        if (input) input.focus({ preventScroll: true });
+        const pane = document.getElementById('dm-sidebar') && document.getElementById('dm-sidebar').parentElement;
+        if (pane) pane.scrollLeft = 0;
       }, 150);
     }
     window.openDirectMessageWithUser = openDirectMessageWithUser;
