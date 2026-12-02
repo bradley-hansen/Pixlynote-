@@ -386,7 +386,7 @@ module.exports = {
         a.ok(/match \/promoteSettings\/tiers \{\s*allow read: if true;\s*allow create, update: if isAdmin\(\) && promoteTiersOk\(request\.resource\.data\);\s*allow delete: if isAdmin\(\);/.test(rules), 'Tiers: public read, admin-only validated write');
         a.ok(/match \/promoteSettings\/exempt \{\s*allow read, delete: if isAdmin\(\);/.test(rules), 'Free list: admin only');
         a.ok(/match \/\{path=\*\*\}\/billing\/\{recordId\} \{\s*allow read: if isAdmin\(\);\s*\}/.test(rules), 'Admin may list all billing records, read only');
-        a.ok(/!\(collection in \['posts', 'users', 'promoteSettings'\]\)/.test(rules), 'The admin catch-all cannot bypass the tier validation');
+        a.ok(/!\(collection in \['posts', 'users', 'promoteSettings', 'dmThreads'\]\)/.test(rules), 'The admin catch-all cannot bypass the tier validation (and never reaches Direct Messages)');
         const src = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
         a.ok(!/(setDoc|updateDoc|addDoc|deleteDoc)\([^;]*['"]billing['"]/.test(src), 'The app never writes billing records');
         a.ok(!/\/v1\/refunds|promoteRefund/.test(src), 'No refund code in the app');
