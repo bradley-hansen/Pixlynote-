@@ -417,6 +417,66 @@ module.exports = {
         await page.click('#btn-profile-crop-cancel');
         await waitCropClosed(page);
       }
+    },
+    {
+      name: 'Profile crop does not share the photo-editor race: a slow photo decode after a different-shaped photo still gives a square crop of the NEW photo, and nothing can be applied before it lands',
+      accounts: ['personal'],
+      covers: COVERS,
+      async run({ page, h, a }) {
+        try {
+          await page.setViewportSize({ width: 390, height: 844 });
+          await seedOldAvatar(page, '#f97316');
+          await h.openEditProfile(page);
+          await captureToasts(page);
+          // First a tall photo, then Cancel (the crop canvas now holds the tall photo, 400x800).
+          const tall = await makeBannerPhoto(page, 400, 800);
+          await page.setInputFiles('#edit-profile-avatar-file', tall);
+          await waitCropOpen(page);
+          await page.click('#btn-profile-crop-cancel');
+          await waitCropClosed(page);
+          const hooked = await page.evaluate(() => {
+            const o = window.pixlyDrawProfileCropSource;
+            if (typeof o !== 'function') return false;
+            window.__pixlyRealProfileDraw = o;
+            window.pixlyDrawProfileCropSource = async function () {
+              await new Promise((r) => setTimeout(r, 700));
+              return o.apply(this, arguments);
+            };
+            return true;
+          });
+          a.ok(hooked, 'the slow-decode hook is installed on the real draw function');
+          const wide = await makeBannerPhoto(page, 800, 400);
+          await page.setInputFiles('#edit-profile-avatar-file', wide);
+          await page.waitForTimeout(250);
+          const early = await page.evaluate(() => {
+            const el = document.getElementById('profile-crop-overlay');
+            const open = !!el && !el.classList.contains('hidden') && el.style.display !== 'none';
+            const c = document.getElementById('profile-crop-canvas');
+            return { open, w: c.width, h: c.height };
+          });
+          a.ok(!early.open, 'while the new photo is still loading the crop screen is not open, so nothing stale can be applied: ' + JSON.stringify(early));
+          await waitCropOpen(page);
+          const info = await page.evaluate(() => {
+            const c = document.getElementById('profile-crop-canvas');
+            const w = pixlyProfileCrop.cropWork;
+            return { cw: c.width, ch: c.height, work: w && { x: w.x, y: w.y, w: w.w, h: w.h, ratio: w.ratio } };
+          });
+          a.equal(info.cw, 800, 'the crop canvas holds the NEW photo (800 wide)');
+          a.equal(info.ch, 400, 'the crop canvas holds the NEW photo (400 high)');
+          const pxAspect = (info.work.w * info.cw) / (info.work.h * info.ch);
+          a.ok(Math.abs(pxAspect - 1) < 0.02, 'the crop is square in the new photo pixels (got ' + pxAspect.toFixed(3) + ' from ' + JSON.stringify(info.work) + ')');
+          await page.evaluate(() => { window.pixlyDrawProfileCropSource = window.__pixlyRealProfileDraw; });
+          a.ok(await page.evaluate(() => applyProfilePhotoCrop()), 'Apply succeeds');
+          await waitCropClosed(page);
+          const after = await readAvatar(page);
+          const meta = await decodeAvatar(page, after.state);
+          a.equal(meta.w, 512, 'saved photo width is 512');
+          a.equal(meta.h, 512, 'saved photo height is 512');
+          a.ok(isGreenish(meta.tl) && isGreenish(meta.br), 'the saved square is the green center of the wide photo: ' + JSON.stringify(meta));
+        } finally {
+          await page.evaluate(() => { if (window.__pixlyRealProfileDraw) { window.pixlyDrawProfileCropSource = window.__pixlyRealProfileDraw; delete window.__pixlyRealProfileDraw; } }).catch(() => {});
+        }
+      }
     }
   ]
 };
