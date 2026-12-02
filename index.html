@@ -750,6 +750,12 @@
       #btn-note-fab { right: calc(max(0px, (100vw - 1260px) / 2) + 16px + 340px + 28px + 16px); }
     }
     .desk-nav-btn { display: flex; align-items: center; gap: 14px; width: 100%; padding: 10px 14px; border-radius: 9999px; font-size: 15px; font-weight: 600; color: #262626; transition: background-color .15s; cursor: pointer; }
+    /* Direct Messages unread counts (COS-71) */
+    #desk-nav-messages { position: relative; }
+    .desk-dm-badge { position: absolute; top: 4px; left: 28px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9999px; background: #e11d48; color: #fff; font-size: 10px; font-weight: 700; line-height: 18px; text-align: center; box-shadow: 0 0 0 2px #fff; }
+    .dm-unread-badge.hidden { display: none !important; }
+    @keyframes dmBadgePop { 0% { transform: scale(1); } 40% { transform: scale(1.35); } 100% { transform: scale(1); } }
+    .dm-badge-pop { animation: dmBadgePop .45s ease-out; }
     .desk-nav-btn:hover { background: #f5f3ff; }
     .desk-nav-btn svg { width: 24px; height: 24px; flex-shrink: 0; }
     .desk-nav-btn[aria-current="page"] { font-weight: 800; color: #4c1d95; }
@@ -1610,6 +1616,7 @@
               <path stroke="url(#dm-header-grad)" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" d="M18.6 8.2C17.2 5.4 14.3 3.7 11 3.7 6.3 3.7 2.8 7.2 2.8 11.7c0 1.8.6 3.5 1.7 4.9L3.3 20.4l4.1-1.4c1.1.5 2.3.7 3.6.7 3.3 0 6.2-1.7 7.6-4.5"/>
               <path stroke="url(#dm-header-grad)" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" d="M12.5 12h9m0 0l-3.3-3.3M21.5 12l-3.3 3.3"/>
             </svg>
+            <span id="dm-unread-badge" class="hidden dm-unread-badge absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold leading-[18px] text-center ring-2 ring-white" aria-live="polite">0</span>
             <span class="absolute top-1.5 right-1.5 w-2 h-2 bg-sky-500 rounded-full"></span>
           </button>
 
@@ -1661,6 +1668,7 @@
           <button type="button" id="desk-nav-messages" class="desk-nav-btn" title="Messages">
             <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/></svg>
             <span class="desk-label">Messages</span>
+            <span id="desk-dm-unread-badge" class="hidden dm-unread-badge desk-dm-badge">0</span>
           </button>
           <button type="button" id="desk-nav-ai" class="desk-nav-btn" title="AI">
             <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z"/></svg>
@@ -3880,6 +3888,13 @@
       <div class="flex-1 flex overflow-hidden relative">
         <!-- Thread list (Sidebar) -->
         <div class="w-full sm:w-2/5 md:w-5/12 border-r border-neutral-200/80 flex flex-col bg-neutral-50/50" id="dm-sidebar">
+          <!-- Chats / Requests (messages from people you don't follow wait in Requests) -->
+          <div id="dm-folder-tabs" class="p-1.5 pb-0 bg-white flex-shrink-0" role="tablist">
+            <div class="flex items-center gap-1 p-0.5 bg-neutral-100 rounded-lg">
+              <button type="button" id="btn-dm-tab-chats" role="tab" aria-selected="true" onclick="setDmFolder('chats')" class="flex-1 px-2 py-1 text-[11px] font-bold rounded-md bg-white text-neutral-900 shadow-2xs transition cursor-pointer">Chats</button>
+              <button type="button" id="btn-dm-tab-requests" role="tab" aria-selected="false" onclick="setDmFolder('requests')" class="flex-1 px-2 py-1 text-[11px] font-bold rounded-md text-neutral-500 transition cursor-pointer inline-flex items-center justify-center gap-1">Requests <span id="dm-requests-count" class="hidden min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[9px] leading-4 text-center">0</span></button>
+            </div>
+          </div>
           <!-- Search in existing threads -->
           <div class="p-2 border-b border-neutral-200/60 bg-white">
             <div class="relative">
@@ -3904,17 +3919,13 @@
               </button>
               <div class="relative w-8 h-8 rounded-full overflow-hidden flex-shrink-0 border border-neutral-200 shadow-2xs">
                 <img id="dm-active-avatar" src="" alt="" class="w-full h-full object-cover" onerror="this.onerror=null;if(typeof COMMUNITY_IMAGES!=='undefined'&&COMMUNITY_IMAGES[0])this.src=COMMUNITY_IMAGES[0];">
-                <span class="absolute bottom-0 right-0 w-2 h-2 bg-emerald-500 rounded-full ring-2 ring-white"></span>
               </div>
               <div class="min-w-0">
                 <div class="flex items-center gap-0.5 min-w-0">
                   <div class="font-bold text-xs text-neutral-900 truncate leading-tight" id="dm-active-name">Elena Rostova</div>
                   <span id="dm-active-badges" class="inline-flex items-center gap-0.5 flex-shrink-0"></span>
                 </div>
-                <div class="text-[10px] text-emerald-600 font-medium flex items-center space-x-1" id="dm-active-status">
-                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                  <span>Active now</span>
-                </div>
+                <div class="text-[10px] font-medium flex items-center space-x-1" id="dm-active-status"></div>
               </div>
             </div>
 
@@ -3937,6 +3948,16 @@
             </div>
           </div>
 
+          <!-- Message request / blocked / muted / unavailable -->
+          <div id="dm-thread-banner" class="hidden px-3.5 py-2 bg-amber-50 border-b border-amber-200 text-[11px] text-amber-900 flex-shrink-0">
+            <div id="dm-thread-banner-text" class="font-semibold leading-snug"></div>
+            <div id="dm-request-actions" class="hidden mt-1.5 flex items-center gap-1.5">
+              <button type="button" id="btn-dm-accept" onclick="acceptDmRequest()" class="px-3 py-1 rounded-lg bg-violet-600 hover:bg-violet-700 text-white font-bold text-[11px] transition cursor-pointer">Accept</button>
+              <button type="button" id="btn-dm-decline" onclick="declineDmRequest()" class="px-3 py-1 rounded-lg bg-white border border-neutral-200 hover:bg-neutral-100 text-neutral-800 font-bold text-[11px] transition cursor-pointer">Decline</button>
+              <button type="button" id="btn-dm-block-request" onclick="blockDmRequestSender()" class="px-3 py-1 rounded-lg bg-white border border-rose-200 hover:bg-rose-50 text-rose-700 font-bold text-[11px] transition cursor-pointer">Block</button>
+            </div>
+          </div>
+
           <!-- Messages Scrollable Container -->
           <div class="flex-1 p-3.5 overflow-y-auto space-y-2 text-xs flex flex-col bg-neutral-50/30" id="dm-messages-container">
             <!-- Messages injected dynamically -->
@@ -3951,7 +3972,7 @@
           </div>
 
           <!-- Quick Emoji Reactions Bar -->
-          <div class="px-3 pt-1.5 pb-1 flex items-center space-x-1 border-t border-neutral-100 bg-white flex-wrap">
+          <div id="dm-quick-bar" class="px-3 pt-1.5 pb-1 flex items-center space-x-1 border-t border-neutral-100 bg-white flex-wrap">
             <span class="text-[10px] font-semibold text-neutral-400 mr-1">Quick:</span>
             <button type="button" onclick="sendDmQuickReaction('❤️')" class="px-2 py-0.5 rounded-full bg-neutral-50 hover:bg-rose-50 text-xs transition cursor-pointer hover:scale-110 active:scale-95" title="Heart">❤️</button>
             <button type="button" onclick="sendDmQuickReaction('🔥')" class="px-2 py-0.5 rounded-full bg-neutral-50 hover:bg-amber-50 text-xs transition cursor-pointer hover:scale-110 active:scale-95" title="Fire">🔥</button>
@@ -3961,13 +3982,23 @@
             <button type="button" onclick="sendDmQuickReaction('✨')" class="px-2 py-0.5 rounded-full bg-neutral-50 hover:bg-neutral-100 text-xs transition cursor-pointer hover:scale-110 active:scale-95" title="Sparkles">✨</button>
           </div>
 
+          <!-- Photo / file waiting to be sent -->
+          <div id="dm-attach-preview" class="hidden px-3 pt-2 bg-white border-t border-neutral-100 flex items-center gap-2">
+            <div id="dm-attach-thumb" class="w-12 h-12 rounded-lg overflow-hidden border border-neutral-200 bg-neutral-50 flex items-center justify-center flex-shrink-0"></div>
+            <div id="dm-attach-name" class="flex-1 min-w-0 text-[11px] text-neutral-700 font-semibold truncate"></div>
+            <button type="button" id="btn-dm-attach-remove" onclick="clearDmAttachment()" class="p-1 text-neutral-400 hover:text-rose-600 hover:bg-rose-50 rounded-full transition cursor-pointer" title="Remove attachment">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+            </button>
+          </div>
+          <div id="dm-composer-locked" class="hidden p-3 border-t border-neutral-100 bg-neutral-50 text-[11px] text-neutral-500 text-center font-semibold"></div>
+
           <!-- Input & Send Form -->
           <form id="dm-send-form" onsubmit="return handleSendDirectMessage(event)" class="p-2 px-3 border-t border-neutral-100 flex items-center space-x-2 bg-white">
             <!-- Photo Upload/Send Button -->
-            <button type="button" id="btn-dm-photo" onclick="triggerDmPhotoChooser()" class="p-1.5 text-neutral-400 hover:text-violet-600 rounded-full hover:bg-violet-50 transition cursor-pointer" title="Send Photo">
+            <button type="button" id="btn-dm-photo" onclick="triggerDmPhotoChooser()" class="p-1.5 text-neutral-400 hover:text-violet-600 rounded-full hover:bg-violet-50 transition cursor-pointer" title="Send a photo or file">
               <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
             </button>
-            <input type="file" id="dm-file-input" accept="image/*" class="hidden" onchange="handleDmPhotoSelected(event)">
+            <input type="file" id="dm-file-input" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,text/plain,.txt,.pdf" class="hidden" onchange="handleDmPhotoSelected(event)">
 
             <input type="text" id="dm-input-text" autocomplete="off" placeholder="Write a message..." class="flex-1 px-3.5 py-1.5 text-xs bg-neutral-100/70 hover:bg-neutral-100 border border-neutral-200/80 rounded-full focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:bg-white focus:border-violet-400 transition">
             
@@ -3983,6 +4014,278 @@
     </div>
   </div>
 
+
+  <!-- Direct Messages data core (COS-71). Pure data layer, no DOM: Firestore threads + messages, requests,
+       read state, sends in a transaction (offline never queues a ghost send). The app wires it up below
+       (PixlyDm); tests/rules/dm-live.test.js loads this exact block against the Firestore emulator. -->
+  <script id="pixly-dm-core">
+  (function (root) {
+    'use strict';
+    var LIMITS = {
+      textMax: 2000, previewMax: 160,
+      imageMaxBytes: 700000, imageDataUrlMax: 940000,
+      fileMaxBytes: 512000, fileDataUrlMax: 700000,
+      inputImageMaxBytes: 15 * 1024 * 1024, imageMaxDim: 1600,
+      shareTextMax: 300, shareImageMax: 300000,
+      sendTimeoutMs: 20000
+    };
+    var IMAGE_MIMES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+    var FILE_MIMES = ['application/pdf', 'text/plain'];
+    var B64_RE = /^[A-Za-z0-9+/=]+$/;
+    function norm(u) { return String(u == null ? '' : u).trim().toLowerCase().replace(/^@/, ''); }
+    function participantsFor(a, b) { a = norm(a); b = norm(b); return a < b ? [a, b] : [b, a]; }
+    function threadIdFor(a, b) { return participantsFor(a, b).join(':'); }
+    function otherOf(parts, me) { me = norm(me); return parts && parts[0] === me ? parts[1] : (parts ? parts[0] : ''); }
+    function tsMs(v) {
+      if (!v) return 0;
+      if (typeof v === 'number') return v;
+      if (typeof v.toMillis === 'function') { try { return v.toMillis(); } catch (e) { return 0; } }
+      if (typeof v.seconds === 'number') return v.seconds * 1000 + Math.floor((v.nanoseconds || 0) / 1e6);
+      if (v instanceof Date) return v.getTime();
+      return 0;
+    }
+    function newMessageId() {
+      return 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+    }
+    function safeImageDataUrl(s) {
+      if (typeof s !== 'string' || s.length > LIMITS.imageDataUrlMax) return '';
+      var m = /^data:(image\/(?:jpeg|png|webp|gif));base64,/.exec(s);
+      if (!m) return '';
+      return B64_RE.test(s.slice(m[0].length)) ? s : '';
+    }
+    function safeFileDataUrl(s, mime) {
+      if (typeof s !== 'string' || FILE_MIMES.indexOf(mime) < 0 || s.length > LIMITS.fileDataUrlMax) return '';
+      var pre = 'data:' + mime + ';base64,';
+      if (s.indexOf(pre) !== 0) return '';
+      return B64_RE.test(s.slice(pre.length)) ? s : '';
+    }
+    function previewFor(p) {
+      var text = String((p && p.text) || '').replace(/\s+/g, ' ').trim();
+      var out;
+      if (p.kind === 'image') out = text ? '📷 ' + text : '📷 Photo';
+      else if (p.kind === 'file') out = '📎 ' + ((p.media && p.media.name) || 'File');
+      else if (p.kind === 'share') out = text || (p.share && p.share.type === 'note' ? '📝 Shared a note' : '📸 Shared a post');
+      else out = text;
+      return out.length > LIMITS.previewMax ? out.slice(0, LIMITS.previewMax - 1) + '…' : out;
+    }
+    // Checks what the rules check, so a bad message fails here with a clear reason instead of at the server.
+    function validateOutgoing(p) {
+      if (!p || typeof p !== 'object') return { ok: false, code: 'invalid', message: 'Nothing to send.' };
+      var kind = p.kind || 'text';
+      var text = typeof p.text === 'string' ? p.text : '';
+      if (text.length > LIMITS.textMax) return { ok: false, code: 'too-long', message: 'Messages can be up to ' + LIMITS.textMax + ' characters.' };
+      if (kind === 'text') {
+        if (!text.trim()) return { ok: false, code: 'empty', message: 'Type a message first.' };
+        return { ok: true };
+      }
+      if (kind === 'image' || kind === 'file') {
+        var md = p.media;
+        if (!md || typeof md !== 'object') return { ok: false, code: 'invalid', message: 'That file could not be read.' };
+        if (kind === 'image') {
+          if (IMAGE_MIMES.indexOf(md.mime) < 0) return { ok: false, code: 'type', message: 'Photos must be JPG, PNG, WebP or GIF.' };
+          if (!(md.size > 0) || md.size > LIMITS.imageMaxBytes || !safeImageDataUrl(md.dataUrl) || md.dataUrl.indexOf('data:' + md.mime + ';') !== 0) {
+            return { ok: false, code: 'size', message: 'That photo is too large to send (max 700 KB after compression).' };
+          }
+        } else {
+          if (FILE_MIMES.indexOf(md.mime) < 0) return { ok: false, code: 'type', message: 'You can send photos, PDFs and .txt files.' };
+          if (!(md.size > 0) || md.size > LIMITS.fileMaxBytes || !safeFileDataUrl(md.dataUrl, md.mime)) {
+            return { ok: false, code: 'size', message: 'That file is too large to send (max 500 KB).' };
+          }
+        }
+        if (typeof md.name !== 'string' || md.name.length > 120) return { ok: false, code: 'invalid', message: 'That file name is too long.' };
+        return { ok: true };
+      }
+      if (kind === 'share') {
+        var sh = p.share;
+        if (!sh || (sh.type !== 'post' && sh.type !== 'note')) return { ok: false, code: 'invalid', message: 'Nothing to share.' };
+        return { ok: true };
+      }
+      return { ok: false, code: 'invalid', message: 'Unknown message type.' };
+    }
+    function cleanShare(sh) {
+      var img = typeof sh.image === 'string' ? sh.image : '';
+      if (!(img.indexOf('https://') === 0 && img.length <= LIMITS.shareImageMax) && !(safeImageDataUrl(img) && img.length <= LIMITS.shareImageMax)) img = '';
+      return {
+        type: sh.type === 'note' ? 'note' : 'post',
+        id: (typeof sh.id === 'number' && isFinite(sh.id)) ? Math.trunc(sh.id) : String(sh.id == null ? '' : sh.id).slice(0, 120),
+        author: norm(sh.author).slice(0, 60),
+        text: String(sh.text || '').slice(0, LIMITS.shareTextMax),
+        image: img
+      };
+    }
+    function errorInfo(err) {
+      var code = (err && (err.dmCode || err.code)) || '';
+      var msg = String((err && err.message) || '');
+      if (err && err.dmCode) return { code: err.dmCode, message: err.message };
+      if (code === 'unavailable' || /offline|network|unavailable/i.test(msg)) return { code: 'offline', message: "You're offline. Not sent." };
+      if (code === 'permission-denied' || /permission|insufficient/i.test(msg)) return { code: 'denied', message: "Not sent. This account isn't accepting messages from you right now." };
+      if (code === 'deadline-exceeded' || code === 'timeout') return { code: 'timeout', message: "Couldn't reach Pixlynote. Not sent." };
+      if (code === 'invalid-argument' || /too large|exceeds/i.test(msg)) return { code: 'size', message: 'That message is too large to send.' };
+      return { code: 'unknown', message: 'Not sent. Something went wrong. Try again.' };
+    }
+    function dmError(code, message, fsCode) {
+      var e = new Error(message); e.dmCode = code;
+      e.code = fsCode || ((code === 'denied' || code === 'accept-first') ? 'permission-denied' : code);
+      return e;
+    }
+    function normalizeThread(id, d, me) {
+      me = norm(me);
+      if (!d || !Array.isArray(d.participants) || d.participants.indexOf(me) < 0) return null;
+      var other = otherOf(d.participants, me);
+      var lm = d.lastMessage && typeof d.lastMessage === 'object' ? d.lastMessage : null;
+      var unread = (d.unread && typeof d.unread[me] === 'number') ? d.unread[me] : 0;
+      var status = d.status || 'request';
+      var requestTo = d.requestTo || '';
+      return {
+        id: id, participants: d.participants.slice(), other: other, status: status, requestTo: requestTo,
+        createdBy: d.createdBy || '',
+        isRequestToMe: (status === 'request') && requestTo === me,
+        isDeclinedByMe: status === 'declined' && requestTo === me,
+        isMyPendingRequest: status === 'request' && (d.createdBy || '') === me,
+        wasDeclined: status === 'declined' && (d.createdBy || '') === me,
+        lastMessage: lm ? { id: lm.id, sender: lm.sender, kind: lm.kind, preview: String(lm.preview || ''), atMs: tsMs(lm.at) || Date.now() } : null,
+        unread: unread,
+        myReadAtMs: tsMs(d.readAt && d.readAt[me]),
+        otherReadAtMs: tsMs(d.readAt && d.readAt[other]),
+        hiddenAtMs: tsMs(d.hiddenAt && d.hiddenAt[me]),
+        updatedAtMs: tsMs(d.updatedAt)
+      };
+    }
+    function normalizeMessage(id, d, me, pending) {
+      if (!d) return null;
+      return {
+        id: d.id || id, sender: norm(d.sender), mine: norm(d.sender) === norm(me), kind: d.kind || 'text',
+        text: typeof d.text === 'string' ? d.text : '', media: d.media || null, share: d.share || null,
+        createdAtMs: tsMs(d.createdAt), pending: !!pending
+      };
+    }
+    function withTimeout(p, ms) {
+      return new Promise(function (resolve, reject) {
+        var done = false;
+        var t = setTimeout(function () { if (!done) { done = true; reject(dmError('timeout', "Couldn't reach Pixlynote. Not sent.")); } }, ms);
+        Promise.resolve(p).then(function (v) { if (!done) { done = true; clearTimeout(t); resolve(v); } },
+          function (e) { if (!done) { done = true; clearTimeout(t); reject(e); } });
+      });
+    }
+
+    function createPixlyDmCore(fb, opts) {
+      opts = opts || {};
+      var timeoutMs = opts.sendTimeoutMs || LIMITS.sendTimeoutMs;
+      function ts() { return fb.serverTimestamp(); }
+      function threadRef(id) { return fb.doc(fb.db, 'dmThreads', id); }
+      function msgRef(id, mid) { return fb.doc(fb.db, 'dmThreads', id, 'messages', mid); }
+      var api = {
+        LIMITS: LIMITS, IMAGE_MIMES: IMAGE_MIMES, FILE_MIMES: FILE_MIMES,
+        norm: norm, threadIdFor: threadIdFor, participantsFor: participantsFor, otherOf: otherOf, tsMs: tsMs,
+        newMessageId: newMessageId, previewFor: previewFor, validateOutgoing: validateOutgoing, errorInfo: errorInfo,
+        safeImageDataUrl: safeImageDataUrl, safeFileDataUrl: safeFileDataUrl, normalizeThread: normalizeThread,
+        // Live list of my threads (inbox + requests). onChange(threads[], {fromCache}).
+        subscribeThreads: function (me, onChange, onError) {
+          me = norm(me);
+          var q = fb.query(fb.collection(fb.db, 'dmThreads'), fb.where('participants', 'array-contains', me));
+          return fb.onSnapshot(q, function (snap) {
+            var out = [];
+            snap.forEach(function (ds) { var t = normalizeThread(ds.id, ds.data(), me); if (t) out.push(t); });
+            out.sort(function (a, b) { return ((b.lastMessage && b.lastMessage.atMs) || b.updatedAtMs) - ((a.lastMessage && a.lastMessage.atMs) || a.updatedAtMs); });
+            onChange(out, { fromCache: !!(snap.metadata && snap.metadata.fromCache) });
+          }, function (err) { if (onError) onError(errorInfo(err), err); });
+        },
+        // Live messages of one thread, oldest first.
+        subscribeMessages: function (me, threadId, onChange, onError) {
+          var col = fb.collection(fb.db, 'dmThreads', threadId, 'messages');
+          var parts = [col];
+          if (fb.orderBy) parts.push(fb.orderBy('createdAt', 'desc'));
+          if (fb.limit) parts.push(fb.limit(200));
+          var q = fb.query.apply(null, parts);
+          return fb.onSnapshot(q, function (snap) {
+            var out = [];
+            snap.forEach(function (ds) {
+              var pend = !!(ds.metadata && ds.metadata.hasPendingWrites);
+              var m = normalizeMessage(ds.id, ds.data(), me, pend);
+              if (m) out.push(m);
+            });
+            out.sort(function (a, b) { return (a.createdAtMs || Date.now()) - (b.createdAtMs || Date.now()); });
+            onChange(out);
+          }, function (err) { if (onError) onError(errorInfo(err), err); });
+        },
+        // Send one message. Resolves { id, threadId, created, status } only after the server committed it.
+        send: function (me, other, payload, msgId) {
+          me = norm(me); other = norm(other);
+          if (!me || !other || me === other) return Promise.reject(dmError('invalid', 'Pick someone to message.'));
+          var v = validateOutgoing(payload);
+          if (!v.ok) return Promise.reject(dmError(v.code, v.message));
+          var id = msgId || newMessageId();
+          var tid = threadIdFor(me, other);
+          var parts = participantsFor(me, other);
+          var kind = payload.kind || 'text';
+          var msg = { id: id, sender: me, kind: kind, text: String(payload.text || ''), createdAt: ts() };
+          if (kind === 'image' || kind === 'file') {
+            var md = payload.media;
+            msg.media = { mime: md.mime, name: String(md.name || (kind === 'image' ? 'photo.jpg' : 'file')).slice(0, 120), size: Math.round(md.size), dataUrl: md.dataUrl };
+            if (kind === 'image' && md.w) msg.media.w = Math.min(4096, Math.round(md.w));
+            if (kind === 'image' && md.h) msg.media.h = Math.min(4096, Math.round(md.h));
+          }
+          if (kind === 'share') msg.share = cleanShare(payload.share);
+          var lm = { id: id, sender: me, kind: kind, preview: previewFor(Object.assign({}, payload, { kind: kind })), at: ts() };
+          var tx = fb.runTransaction(fb.db, function (t) {
+            return t.get(threadRef(tid)).then(function (ts0) {
+              if (!ts0.exists()) {
+                return t.get(fb.doc(fb.db, 'users', me, 'followers', other)).then(function (edge) {
+                  var status = edge.exists() ? 'active' : 'request';
+                  var unread = {}; unread[me] = 0; unread[other] = 1;
+                  var readAt = {}; readAt[me] = ts();
+                  t.set(threadRef(tid), {
+                    participants: parts, createdBy: me, createdAt: ts(), status: status,
+                    requestTo: status === 'request' ? other : '', lastMessage: lm, updatedAt: ts(), unread: unread, readAt: readAt
+                  });
+                  t.set(msgRef(tid, id), msg);
+                  return { id: id, threadId: tid, created: true, status: status };
+                });
+              }
+              var d = ts0.data() || {};
+              return t.get(msgRef(tid, id)).then(function (ms) {
+                if (ms.exists()) return { id: id, threadId: tid, created: false, status: d.status, already: true };
+                if (d.status === 'declined' || (d.status === 'request' && d.createdBy !== me)) {
+                  throw d.status === 'request'
+                    ? dmError('accept-first', 'Accept this message request to reply.')
+                    : dmError('denied', "Not sent. This account isn't accepting messages from you right now.");
+                }
+                var unread = Object.assign({}, d.unread || {}); unread[me] = 0; unread[other] = (typeof unread[other] === 'number' ? unread[other] : 0) + 1;
+                var readAt = Object.assign({}, d.readAt || {}); readAt[me] = ts();
+                t.update(threadRef(tid), { lastMessage: lm, updatedAt: ts(), unread: unread, readAt: readAt });
+                t.set(msgRef(tid, id), msg);
+                return { id: id, threadId: tid, created: false, status: d.status };
+              });
+            });
+          });
+          return withTimeout(tx, timeoutMs).catch(function (e) { var i = errorInfo(e); throw dmError(i.code, i.message, e && e.code); });
+        },
+        markRead: function (me, threadId) {
+          me = norm(me);
+          var u = {}; u[me] = 0; var r = {}; r[me] = ts();
+          return fb.setDoc(threadRef(threadId), { unread: u, readAt: r }, { merge: true });
+        },
+        accept: function (me, threadId) {
+          return fb.setDoc(threadRef(threadId), { status: 'active', requestTo: '', acceptedAt: ts() }, { merge: true });
+        },
+        decline: function (me, threadId) {
+          return fb.setDoc(threadRef(threadId), { status: 'declined', declinedAt: ts() }, { merge: true });
+        },
+        hide: function (me, threadId) {
+          me = norm(me);
+          var h = {}; h[me] = ts();
+          return fb.setDoc(threadRef(threadId), { hiddenAt: h }, { merge: true });
+        },
+        getUser: function (u) {
+          return fb.getDoc(fb.doc(fb.db, 'users', norm(u))).then(function (s) { return s.exists() ? s.data() : null; });
+        }
+      };
+      return api;
+    }
+    createPixlyDmCore.LIMITS = LIMITS;
+    root.createPixlyDmCore = createPixlyDmCore;
+  })(typeof window !== 'undefined' ? window : globalThis);
+  </script>
 
   <!-- MODAL 5B: DM SHARE SHEET (UP TO 30 FOLLOWING CHAT HEADS, 4 ACROSS) -->
   <div id="modal-dm-share" class="hidden fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm items-center justify-center p-3 sm:p-4" style="display: none;" onclick="if(event.target.id==='modal-dm-share') closeDmShareModal()">
@@ -5637,7 +5940,7 @@
               if (typeof renderFeed === 'function') renderFeed();
               if (typeof updateSubscriptionModalUI === 'function') updateSubscriptionModalUI();
             }
-            if (Array.isArray(d.dms)) {
+            if (Array.isArray(d.dms) && !(window.PixlyDm && PixlyDm.isLive())) {
               const recentlyWroteDm = (Date.now() - (window._lastLocalDmWriteTs || 0)) < 3500;
               if (!hasPendingWrites && !recentlyWroteDm) {
                 state.messages = d.dms;
@@ -6635,6 +6938,7 @@
         let firestoreListenerAttached = false;
         window.closeAllFirestoreListeners = function() {
           firestoreListenerAttached = false;
+          if (window.PixlyDm) { try { window.PixlyDm.stop(); } catch (e) {} }
           if (window._bradleyUserDocUnsub) { try { window._bradleyUserDocUnsub(); } catch(e) {} window._bradleyUserDocUnsub = null; }
           if (window._acDocUnsub) { try { window._acDocUnsub(); } catch(e) {} window._acDocUnsub = null; }
           if (window._postsCollectionUnsub) { try { window._postsCollectionUnsub(); } catch(e) {} window._postsCollectionUnsub = null; }
@@ -6834,7 +7138,7 @@
                 }
 
                 // 3e. Direct Messages from Cloud Firestore (respect empty arrays too)
-                if (data && Array.isArray(data.dms)) {
+                if (data && Array.isArray(data.dms) && !(window.PixlyDm && PixlyDm.isLive())) {
                   const recentlyWroteDm = (Date.now() - (window._lastLocalDmWriteTs || 0)) < 3500;
                   if (!snap.metadata.hasPendingWrites && !recentlyWroteDm) {
                     console.log("Syncing live Direct Messages from Cloud Firestore:", data.dms.length);
@@ -9150,6 +9454,11 @@ function saveAccountLikes(username) {
 
     function loadAccountDms(username) {
       const u = normalizeUsername(username || 'bradley_hansen') || 'bradley_hansen';
+      // Real Messages (Firestore dmThreads) when connected; the old on-device list only as an offline fallback.
+      if (window.PixlyDm) {
+        PixlyDm.stop();
+        if (PixlyDm.start()) return;
+      }
       state.messages = [];
       state.activeDmThreadIndex = 0;
       let loaded = null;
@@ -9168,7 +9477,7 @@ function saveAccountLikes(username) {
       if (window.idbStorage && loaded === null && (!Array.isArray(state.messages) || state.messages.length === 0)) {
         idbStorage.get('pixly_dms_' + u).then(idbDms => {
           const curU = normalizeUsername((state.currentUser && state.currentUser.username) ? state.currentUser.username : '') || 'bradley_hansen';
-          if (curU !== u) return;
+          if (curU !== u || (window.PixlyDm && PixlyDm.isLive())) return;
           if (idbDms) {
             try {
               const parsed = JSON.parse(idbDms);
@@ -9187,7 +9496,7 @@ function saveAccountLikes(username) {
           const { db, doc, getDoc } = window.firebase;
           getDoc(doc(db, 'users', u)).then((snap) => {
             const curU = normalizeUsername((state.currentUser && state.currentUser.username) ? state.currentUser.username : '') || 'bradley_hansen';
-            if (curU !== u) return;
+            if (curU !== u || (window.PixlyDm && PixlyDm.isLive())) return;
             if (snap.exists() && Array.isArray(snap.data().dms)) {
               const incoming = snap.data().dms;
               if (JSON.stringify(incoming) !== JSON.stringify(state.messages)) {
@@ -29153,9 +29462,7 @@ function syncLikedStateToPosts() {
       if (modal) {
         modal.classList.remove('hidden');
         modal.style.display = 'flex';
-        // Clear unread badge on header message button
-        const badge = document.querySelector('#btn-open-messages span');
-        if (badge) badge.classList.add('hidden');
+        if (window.PixlyDm) PixlyDm.start();
         renderMessages();
         setTimeout(() => {
           const input = document.getElementById('dm-input-text');
@@ -30065,9 +30372,10 @@ function syncLikedStateToPosts() {
       if (!state.messages || !Array.isArray(state.messages)) {
         state.messages = [];
       }
+      const dmLive = !!(window.PixlyDm && PixlyDm.isLive());
 
-      // Restore messages from account-scoped storage if empty
-      if (state.messages.length === 0) {
+      // Restore the old on-device list only when real Messages are not connected.
+      if (state.messages.length === 0 && !dmLive) {
         try {
           const curU = normalizeUsername((state.currentUser && state.currentUser.username) ? state.currentUser.username : 'bradley_hansen') || 'bradley_hansen';
           const saved = localStorage.getItem('pixly_dms_' + curU);
@@ -30078,33 +30386,50 @@ function syncLikedStateToPosts() {
         } catch(e) {}
       }
 
-      const activeIdx = (typeof state.activeDmThreadIndex === 'number' && state.messages[state.activeDmThreadIndex]) 
-        ? state.activeDmThreadIndex 
-        : 0;
-      state.activeDmThreadIndex = activeIdx;
+      const folder = window.PixlyDm ? PixlyDm.folder() : 'chats';
+      const inFolder = (m) => !!m && ((m.live ? m.folder : 'chats') === folder);
+      let activeIdx = (typeof state.activeDmThreadIndex === 'number' && inFolder(state.messages[state.activeDmThreadIndex]))
+        ? state.activeDmThreadIndex
+        : state.messages.findIndex(inFolder);
+      state.activeDmThreadIndex = activeIdx >= 0 ? activeIdx : 0;
 
-      const unreadCount = state.messages.reduce((acc, m) => acc + (m.unread || 0), 0);
+      const unreadCount = state.messages.reduce((acc, m) => acc + ((m && (!m.live || m.folder === 'chats')) ? (m.unread || 0) : 0), 0);
       const badgeEl = document.getElementById('dm-active-count-badge');
       if (badgeEl) {
         badgeEl.textContent = unreadCount > 0 ? `${unreadCount} new` : 'Chats';
-        badgeEl.className = unreadCount > 0 
-          ? 'text-[10px] px-2 py-0.5 bg-violet-600 text-white rounded-full font-bold' 
+        badgeEl.className = unreadCount > 0
+          ? 'text-[10px] px-2 py-0.5 bg-violet-600 text-white rounded-full font-bold'
           : 'text-[10px] px-2 py-0.5 bg-violet-100 text-violet-800 rounded-full font-bold';
       }
+      if (window.PixlyDm) PixlyDm.updateBadges();
+      const tabsEl = document.getElementById('dm-folder-tabs');
+      if (tabsEl) {
+        ['chats', 'requests'].forEach(function (k) {
+          const b = document.getElementById('btn-dm-tab-' + k);
+          if (!b) return;
+          const on = k === folder;
+          b.classList.toggle('bg-white', on); b.classList.toggle('text-neutral-900', on); b.classList.toggle('shadow-2xs', on);
+          b.classList.toggle('text-neutral-500', !on);
+          b.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+      }
 
-      if (state.messages.length === 0) {
+      const dmErr = dmLive && window.PixlyDm && PixlyDm.error();
+      if (activeIdx < 0) {
+        const isReq = folder === 'requests';
         threadList.innerHTML = `
-          <div class="p-6 text-center text-neutral-400">
-            <div class="text-2xl mb-1">💬</div>
-            <div class="font-bold text-xs text-neutral-600 mb-0.5">No Messages Yet</div>
-            <div class="text-[11px]">Start a conversation with any creator!</div>
-            <button type="button" onclick="toggleDmNewChatPicker(true)" class="mt-3 px-3 py-1 bg-violet-600 text-white rounded-lg text-xs font-semibold cursor-pointer">Start Chat</button>
+          <div class="p-6 text-center text-neutral-400" id="dm-empty-folder">
+            <div class="text-2xl mb-1">${dmErr ? '⚠️' : (isReq ? '📨' : '💬')}</div>
+            <div class="font-bold text-xs text-neutral-600 mb-0.5">${dmErr ? "Messages couldn't load" : (isReq ? 'No message requests' : 'No Messages Yet')}</div>
+            <div class="text-[11px]">${dmErr ? escapeHtml(dmErr.message || 'Check your connection and try again.') : (isReq ? "When someone you don't follow messages you, it shows up here." : 'Start a conversation with any creator!')}</div>
+            ${isReq ? '' : `<button type="button" onclick="toggleDmNewChatPicker(true)" class="mt-3 px-3 py-1 bg-violet-600 text-white rounded-lg text-xs font-semibold cursor-pointer">Start Chat</button>`}
           </div>
         `;
         const activeHeader = document.getElementById('dm-active-header');
         if (activeHeader) activeHeader.classList.add('hidden');
         const confirmBar = document.getElementById('dm-delete-confirm-bar');
         if (confirmBar) confirmBar.classList.add('hidden');
+        paintDmThreadBanner(null);
         const container = document.getElementById('dm-messages-container');
         if (container) {
           container.innerHTML = `
@@ -30120,34 +30445,37 @@ function syncLikedStateToPosts() {
       }
 
       threadList.innerHTML = state.messages.map((m, idx) => {
+        if (!inFolder(m)) return '';
         const isActive = idx === activeIdx;
-        const activeClass = isActive 
-          ? 'bg-violet-50/90 border-l-4 border-violet-600 font-semibold' 
+        const activeClass = isActive
+          ? 'bg-violet-50/90 border-l-4 border-violet-600 font-semibold'
           : 'hover:bg-neutral-50/80 border-l-4 border-transparent';
-        const lastSenderPrefix = (m.chat && m.chat.length > 0 && m.chat[m.chat.length - 1].sender === 'me') ? 'You: ' : '';
+        const lastChat = (m.chat && m.chat.length > 0) ? m.chat[m.chat.length - 1] : null;
+        const lastSenderPrefix = m.live ? (m.lastFromMe ? 'You: ' : '') : ((lastChat && lastChat.sender === 'me') ? 'You: ' : '');
         if (typeof shouldHideAuthorEverywhere === 'function' && shouldHideAuthorEverywhere(m.user || m.username)) return '';
-        const lastText = m.lastMsg || (m.chat && m.chat.length > 0 ? m.chat[m.chat.length - 1].text : 'No messages yet');
+        const lastText = m.lastMsg || (lastChat ? (lastChat.text || (lastChat.image ? '📷 Photo' : (lastChat.file ? '📎 File' : ''))) : 'No messages yet');
         const timeDisp = escapeHtml(formatDmThreadTime(m));
         const timeTitle = dmFullTimeTitle(dmThreadLastMs(m));
         const threadAvatar = resolveDmAvatar(m.user, m.avatar);
         m.avatar = threadAvatar;
+        const nameText = escapeHtml(m.name || m.user || 'Conversation');
+        const unreadNum = m.unread || 0;
 
         return `
-          <div class="p-3 flex items-center space-x-2.5 cursor-pointer dm-thread-item transition ${activeClass}" data-idx="${idx}">
+          <div class="p-3 flex items-center space-x-2.5 cursor-pointer dm-thread-item transition ${activeClass}" data-idx="${idx}" data-thread-id="${escapeHtml(m.id || '')}">
             <div class="relative w-9 h-9 rounded-full overflow-hidden flex-shrink-0 border border-neutral-200 shadow-2xs">
-              <img src="${threadAvatar}" alt="${m.name}" class="w-full h-full object-cover" onerror="this.onerror=null;this.src=COMMUNITY_IMAGES[0];">
-              <span class="absolute bottom-0 right-0 w-2.5 h-2.5 bg-emerald-500 rounded-full ring-2 ring-white"></span>
+              <img src="${escapeHtml(threadAvatar)}" alt="${nameText}" class="w-full h-full object-cover" onerror="this.onerror=null;this.src=COMMUNITY_IMAGES[0];">
             </div>
             <div class="flex-1 min-w-0">
               <div class="flex items-center justify-between">
-                <span class="inline-flex items-center gap-0.5 min-w-0"><span class="font-bold text-xs truncate ${isActive ? 'text-violet-950' : 'text-neutral-900'}">${m.name}</span>${authorStatusBadgesHtml(m.user)}</span>
+                <span class="inline-flex items-center gap-0.5 min-w-0"><span class="font-bold text-xs truncate ${isActive ? 'text-violet-950' : 'text-neutral-900'}">${nameText}</span>${authorStatusBadgesHtml(m.user)}</span>
                 <span class="text-[10px] text-neutral-400 ml-1 flex-shrink-0 dm-thread-time" data-dm-thread-ts="${idx}" title="${timeTitle}">${timeDisp}</span>
               </div>
-              <div class="text-[11px] ${isActive ? 'text-violet-800/80' : 'text-neutral-500'} truncate mt-0.5">
-                ${lastSenderPrefix}${lastText}
+              <div class="text-[11px] ${unreadNum ? 'text-neutral-900 font-semibold' : (isActive ? 'text-violet-800/80' : 'text-neutral-500')} truncate mt-0.5">
+                ${escapeHtml(lastSenderPrefix + lastText)}
               </div>
             </div>
-            ${m.unread ? `<span class="w-2 h-2 rounded-full bg-violet-600 flex-shrink-0"></span>` : ''}
+            ${unreadNum ? (m.live ? `<span class="dm-unread-count min-w-[18px] h-[18px] px-1 rounded-full bg-violet-600 text-white text-[10px] font-bold flex items-center justify-center flex-shrink-0">${unreadNum > 99 ? '99+' : unreadNum}</span>` : `<span class="w-2 h-2 rounded-full bg-violet-600 flex-shrink-0"></span>`) : ''}
             <button type="button" onclick="event.stopPropagation(); requestDeleteDmThread(${idx});" class="p-1 text-neutral-300 hover:text-rose-600 hover:bg-rose-50 rounded-md transition flex-shrink-0 cursor-pointer" title="Delete DM with @${escapeHtml(m.user || '')}">
               <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
             </button>
@@ -30159,10 +30487,7 @@ function syncLikedStateToPosts() {
         item.addEventListener('click', () => {
           const idx = parseInt(item.dataset.idx, 10);
           state.activeDmThreadIndex = idx;
-          renderActiveChat(idx);
-          renderMessages();
-
-          // On mobile, show chat panel and hide sidebar
+          // On mobile, show chat panel and hide sidebar (before rendering, so read state sees the open chat)
           const sidebar = document.getElementById('dm-sidebar');
           const chatPanel = document.getElementById('dm-chat-panel');
           if (sidebar && chatPanel && window.innerWidth < 640) {
@@ -30171,6 +30496,8 @@ function syncLikedStateToPosts() {
             chatPanel.classList.remove('hidden');
             chatPanel.classList.add('flex');
           }
+          renderActiveChat(idx);
+          renderMessages();
         });
       });
 
@@ -30178,27 +30505,65 @@ function syncLikedStateToPosts() {
     }
     window.renderMessages = renderMessages;
 
+    // The bar above a conversation: message request (Accept / Decline / Block), blocked, muted, unavailable.
+    function paintDmThreadBanner(lock) {
+      const bar = document.getElementById('dm-thread-banner');
+      const txt = document.getElementById('dm-thread-banner-text');
+      const actions = document.getElementById('dm-request-actions');
+      const form = document.getElementById('dm-send-form');
+      const quick = document.getElementById('dm-quick-bar');
+      const lockedNote = document.getElementById('dm-composer-locked');
+      if (bar) bar.classList.toggle('hidden', !lock);
+      if (txt) txt.textContent = lock ? lock.text : '';
+      if (actions) actions.classList.toggle('hidden', !(lock && lock.actions));
+      const locked = !!(lock && lock.locked);
+      if (form) form.classList.toggle('hidden', locked);
+      if (quick) quick.classList.toggle('hidden', locked);
+      if (lockedNote) {
+        lockedNote.classList.toggle('hidden', !locked);
+        lockedNote.textContent = locked ? (lock.actions ? 'Accept the request to reply.' : lock.text) : '';
+      }
+    }
+    window.paintDmThreadBanner = paintDmThreadBanner;
+
+    function dmStatusHtml(msg) {
+      const st = msg.status;
+      if (st === 'sending') return ' <span class="dm-msg-status dm-status-sending text-neutral-400">• Sending…</span>';
+      if (st === 'sent') return ' <span class="dm-msg-status dm-status-sent">• Sent ✓</span>';
+      if (st === 'seen') return ' <span class="dm-msg-status dm-status-seen text-violet-600 font-semibold">• Seen</span>';
+      if (st === 'failed') {
+        return ` <span class="dm-msg-status dm-status-failed text-rose-600 font-semibold">• Not sent</span> <button type="button" onclick="retryDmMessage('${escapeHtml(String(msg.id || '')).replace(/'/g, '&#39;')}')" class="dm-retry-btn ml-1 text-rose-700 underline font-bold cursor-pointer">Retry</button>`
+          + (msg.error ? `<div class="dm-msg-error text-rose-600 text-[10px] mt-0.5">${escapeHtml(msg.error)}</div>` : '');
+      }
+      return '';
+    }
+
     function renderActiveChat(idx) {
       const thread = state.messages[idx];
       const activeHeader = document.getElementById('dm-active-header');
       if (!thread) {
         if (activeHeader) activeHeader.classList.add('hidden');
+        paintDmThreadBanner(null);
         return;
       }
       if (activeHeader) activeHeader.classList.remove('hidden');
       if (typeof cancelDeleteDmThread === 'function') cancelDeleteDmThread();
 
       state.activeDmThreadIndex = idx;
-      thread.unread = 0;
+      if (!thread.live) thread.unread = 0;
 
       const nameEl = document.getElementById('dm-active-name');
-      if (nameEl) nameEl.textContent = thread.name;
+      if (nameEl) nameEl.textContent = thread.name || thread.user || '';
       if (typeof paintAuthorBadgeMount === 'function') paintAuthorBadgeMount('dm-active-badges', thread.user);
-      
+
+      const lock = (thread.live && window.PixlyDm) ? PixlyDm.lockFor(thread) : null;
       const statusEl = document.getElementById('dm-active-status');
       if (statusEl) {
-        statusEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span><span>@${thread.user} • Active now</span>`;
+        const extra = thread.live && thread.thread && (thread.thread.isRequestToMe || thread.thread.isDeclinedByMe) ? ' • Message request'
+          : (thread.live && thread.thread && thread.thread.isMyPendingRequest ? ' • Request sent' : '');
+        statusEl.innerHTML = `<span class="text-neutral-500">@${escapeHtml(thread.user || '')}${extra}</span>`;
       }
+      paintDmThreadBanner(lock);
 
       const resolvedThreadAvatar = resolveDmAvatar(thread.user, thread.avatar);
       thread.avatar = resolvedThreadAvatar;
@@ -30207,6 +30572,7 @@ function syncLikedStateToPosts() {
         avatarEl.onerror = function() { this.onerror = null; this.src = COMMUNITY_IMAGES[0]; };
         avatarEl.src = resolvedThreadAvatar;
       }
+      if (thread.live && window.PixlyDm) PixlyDm.onActive(thread);
 
       const container = document.getElementById('dm-messages-container');
       if (!container) return;
@@ -30215,20 +30581,23 @@ function syncLikedStateToPosts() {
         container.innerHTML = `
           <div class="flex-1 flex flex-col items-center justify-center text-center p-6 text-neutral-400">
             <div class="w-12 h-12 rounded-full overflow-hidden border border-neutral-200 mb-2">
-              <img src="${resolvedThreadAvatar}" alt="" class="w-full h-full object-cover" onerror="this.onerror=null;this.src=COMMUNITY_IMAGES[0];">
+              <img src="${escapeHtml(resolvedThreadAvatar)}" alt="" class="w-full h-full object-cover" onerror="this.onerror=null;this.src=COMMUNITY_IMAGES[0];">
             </div>
-            <div class="flex items-center justify-center gap-0.5"><div class="font-bold text-xs text-neutral-800">${thread.name}</div>${authorStatusBadgesHtml(thread.user)}</div>
-            <div class="text-[11px] text-neutral-400">@${thread.user}</div>
-            <p class="text-[11px] text-neutral-500 mt-2">Say hello and start the conversation! 👋</p>
+            <div class="flex items-center justify-center gap-0.5"><div class="font-bold text-xs text-neutral-800">${escapeHtml(thread.name || thread.user || '')}</div>${authorStatusBadgesHtml(thread.user)}</div>
+            <div class="text-[11px] text-neutral-400">@${escapeHtml(thread.user || '')}</div>
+            <p class="text-[11px] text-neutral-500 mt-2">${thread.live && !thread.draft ? 'Loading messages…' : 'Say hello and start the conversation! 👋'}</p>
           </div>
         `;
         return;
       }
 
+      const lastMineIdx = (() => { for (let i = thread.chat.length - 1; i >= 0; i--) { if (thread.chat[i] && thread.chat[i].sender === 'me') return i; } return -1; })();
       container.innerHTML = thread.chat.map((msg, mIdx) => {
+        if (!msg) return '';
         const isMe = msg.sender === 'me';
+        const failed = msg.status === 'failed';
         const bubbleClass = isMe
-          ? 'bg-gradient-to-r from-violet-600 to-indigo-600 text-white rounded-2xl rounded-br-none shadow-2xs'
+          ? (failed ? 'bg-rose-50 border border-rose-300 text-rose-900 rounded-2xl rounded-br-none shadow-2xs' : 'bg-gradient-to-r from-violet-600 to-indigo-600 text-white rounded-2xl rounded-br-none shadow-2xs') + (msg.status === 'sending' ? ' opacity-70' : '')
           : 'bg-white border border-neutral-200/80 text-neutral-900 rounded-2xl rounded-bl-none shadow-2xs';
         const alignClass = isMe ? 'justify-end' : 'justify-start';
         const msgMs = dmMsgMs(msg);
@@ -30237,13 +30606,15 @@ function syncLikedStateToPosts() {
         let contentHtml = '';
         if (msg.sharedItem) {
           const si = msg.sharedItem;
+          const sid = String(si.id).replace(/[^A-Za-z0-9_.:-]/g, '');
           const openCall = si.type === 'note'
-            ? `closeMessagesModal(); openNoteDetailModal('${String(si.id).replace(/'/g, "\'")}')`
-            : `closeMessagesModal(); openPostDetailModal('${String(si.id).replace(/'/g, "\'")}')`;
-          const cardBg = isMe ? 'bg-white/15 border-white/25 text-white' : 'bg-neutral-50 border-neutral-200 text-neutral-800';
+            ? `closeMessagesModal(); openNoteDetailModal('${sid}')`
+            : `closeMessagesModal(); openPostDetailModal('${sid}')`;
+          const siImg = (typeof si.image === 'string' && (/^https:\/\//.test(si.image) || (window.PixlyDm && PixlyDm.safeImg(si.image)))) ? si.image : '';
+          const cardBg = isMe && !failed ? 'bg-white/15 border-white/25 text-white' : 'bg-neutral-50 border-neutral-200 text-neutral-800';
           contentHtml += `
             <div onclick="${openCall}" class="rounded-xl border ${cardBg} overflow-hidden mb-1.5 cursor-pointer hover:opacity-95 transition">
-              ${si.image ? `<div class="w-full max-h-36 overflow-hidden bg-black/10"><img src="${si.image}" alt="Shared ${si.type}" class="w-full h-32 object-cover"></div>` : ''}
+              ${siImg ? `<div class="w-full max-h-36 overflow-hidden bg-black/10"><img src="${escapeHtml(siImg)}" alt="Shared ${si.type === 'note' ? 'note' : 'post'}" class="w-full h-32 object-cover"></div>` : ''}
               <div class="p-2 space-y-0.5">
                 <div class="text-[10px] font-bold flex items-center space-x-1">
                   <span>${si.type === 'note' ? '📝' : '📸'}</span>
@@ -30254,22 +30625,38 @@ function syncLikedStateToPosts() {
             </div>
           `;
         }
-        if (msg.image) {
+        const safeImage = msg.image ? (window.PixlyDm ? PixlyDm.safeImg(msg.image) : '') : '';
+        if (safeImage) {
           contentHtml += `
-            <div class="rounded-xl overflow-hidden mb-1.5 max-h-48 border border-white/20">
-              <img src="${msg.image}" alt="Photo" class="w-full h-full object-cover">
+            <div class="dm-photo rounded-xl overflow-hidden mb-1.5 max-h-60 border border-white/20 bg-black/5">
+              <img src="${safeImage}" alt="Photo" loading="lazy" class="w-full h-full max-h-60 object-cover">
             </div>
           `;
+        } else if (msg.image) {
+          contentHtml += `<div class="text-[11px] italic opacity-80 mb-1">Photo can't be shown</div>`;
+        }
+        if (msg.file) {
+          const f = msg.file;
+          const href = window.PixlyDm ? PixlyDm.safeFile(f) : '';
+          const label = `${f.mime === 'application/pdf' ? '📄' : '📎'} ${escapeHtml(f.name || 'File')} · ${window.PixlyDm ? PixlyDm.fmtBytes(f.size) : ''}`;
+          contentHtml += href
+            ? `<a href="${href}" download="${escapeHtml(f.name || 'file')}" class="dm-file-chip flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 mb-1.5 ${isMe && !failed ? 'bg-white/15 text-white' : 'bg-neutral-100 text-neutral-800'} font-semibold underline-offset-2 hover:underline">${label}</a>`
+            : `<div class="dm-file-chip rounded-xl px-2.5 py-1.5 mb-1.5 bg-neutral-100 text-neutral-500">${label}</div>`;
         }
         if (msg.text) {
           contentHtml += `<div class="whitespace-pre-line leading-relaxed">${escapeHtml(msg.text)}</div>`;
         }
+        // Status: "Sending…" until the server confirms, then "Sent ✓", "Seen" (latest only), or "Not sent" + Retry.
+        let statusHtml = '';
+        if (isMe && msg.status) {
+          if (msg.status === 'failed' || msg.status === 'sending' || mIdx === lastMineIdx) statusHtml = dmStatusHtml(msg);
+        }
 
         return `
-          <div class="flex ${alignClass} items-end space-x-1.5 mb-1 group">
+          <div class="flex ${alignClass} items-end space-x-1.5 mb-1 group dm-msg-row" data-msg-id="${escapeHtml(String(msg.id || ''))}">
             ${!isMe ? `
               <div class="w-6 h-6 rounded-full overflow-hidden flex-shrink-0 mb-1 border border-neutral-200 shadow-2xs">
-                <img src="${resolvedThreadAvatar}" alt="" class="w-full h-full object-cover" onerror="this.onerror=null;this.src=COMMUNITY_IMAGES[0];">
+                <img src="${escapeHtml(resolvedThreadAvatar)}" alt="" class="w-full h-full object-cover" onerror="this.onerror=null;this.src=COMMUNITY_IMAGES[0];">
               </div>
             ` : ''}
             <div class="max-w-[78%] sm:max-w-[70%]">
@@ -30277,7 +30664,7 @@ function syncLikedStateToPosts() {
                 ${contentHtml}
               </div>
               <div class="text-[9px] text-neutral-400 mt-0.5 px-1 ${isMe ? 'text-right' : 'text-left'}" title="${msgMs ? dmFullTimeTitle(msgMs) : ''}">
-                <span class="dm-msg-time" ${msgMs ? `data-dm-msg-ts="${msgMs}"` : ''}>${timeText}</span> ${isMe ? '• Sent ✓' : ''}${isMe && msg.delegatedBy && typeof privilegedDelegateBadgeHtml === 'function' ? ' ' + privilegedDelegateBadgeHtml(msg) : ''}
+                <span class="dm-msg-time" ${msgMs ? `data-dm-msg-ts="${msgMs}"` : ''}>${timeText}</span>${statusHtml}${isMe && msg.delegatedBy && typeof privilegedDelegateBadgeHtml === 'function' ? ' ' + privilegedDelegateBadgeHtml(msg) : ''}
               </div>
             </div>
           </div>
@@ -30288,86 +30675,40 @@ function syncLikedStateToPosts() {
     }
     window.renderActiveChat = renderActiveChat;
 
+    function currentDmThread() {
+      const currentIdx = (typeof state.activeDmThreadIndex === 'number' && state.messages[state.activeDmThreadIndex])
+        ? state.activeDmThreadIndex
+        : 0;
+      return state.messages[currentIdx] || null;
+    }
+
     function handleSendDirectMessage(e) {
       if (e && e.preventDefault) e.preventDefault();
       if (typeof privilegedActionBlocked === 'function' && privilegedActionBlocked('dm')) return false;
       const input = document.getElementById('dm-input-text');
       if (!input) return false;
       const text = input.value.trim();
-      if (!text) return false;
+      const att = window.PixlyDm ? PixlyDm.takeAttachment() : null;
+      if (!text && !att) return false;
 
-      const currentIdx = (typeof state.activeDmThreadIndex === 'number' && state.messages[state.activeDmThreadIndex]) 
-        ? state.activeDmThreadIndex 
-        : 0;
-      const thread = state.messages[currentIdx];
+      const thread = currentDmThread();
       if (!thread) return false;
       if (typeof showcaseDmBlocked === 'function' && showcaseDmBlocked(thread)) return false;
 
-      const now = new Date();
-      const timeStr = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-
-      const newMsg = Object.assign({
-        sender: 'me',
-        text: text,
-        time: timeStr,
-        timestamp: Date.now()
-      }, (typeof privilegedDelegateStamp === 'function' ? privilegedDelegateStamp() : {}));
-
-      if (!thread.chat) thread.chat = [];
-      thread.chat.push(newMsg);
-      thread.lastMsg = text;
-      thread.time = "Just now";
-
-      // Re-order thread to top of list
-      if (currentIdx !== 0) {
-        state.messages.splice(currentIdx, 1);
-        state.messages.unshift(thread);
-        state.activeDmThreadIndex = 0;
-      }
-
+      const payload = att ? { kind: att.kind, text: text, media: att.media } : { kind: 'text', text: text };
       input.value = '';
-
-      renderMessages();
-      renderActiveChat(state.activeDmThreadIndex || 0);
-
-      persistDirectMessages();
-
-      // Trigger realistic creator auto-reply
-      triggerDmAutoReply(thread, text);
-
+      // Real send (or an honest "Not sent" when Messages can't connect). Nothing is shown as sent until the server confirms.
+      PixlyDm.send(thread, payload);
       return false;
     }
     window.handleSendDirectMessage = handleSendDirectMessage;
 
     function sendDmQuickReaction(emoji) {
       if (typeof privilegedActionBlocked === 'function' && privilegedActionBlocked('dm')) return;
-      const currentIdx = (typeof state.activeDmThreadIndex === 'number' && state.messages[state.activeDmThreadIndex]) 
-        ? state.activeDmThreadIndex 
-        : 0;
-      const thread = state.messages[currentIdx];
+      const thread = currentDmThread();
       if (!thread) return;
       if (typeof showcaseDmBlocked === 'function' && showcaseDmBlocked(thread)) return;
-
-      const now = new Date();
-      const timeStr = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-
-      const newMsg = {
-        sender: 'me',
-        text: emoji,
-        time: timeStr,
-        timestamp: Date.now()
-      };
-
-      if (!thread.chat) thread.chat = [];
-      thread.chat.push(newMsg);
-      thread.lastMsg = emoji;
-      thread.time = "Just now";
-
-      renderMessages();
-      renderActiveChat(state.activeDmThreadIndex || 0);
-      persistDirectMessages();
-
-      triggerDmAutoReply(thread, emoji);
+      PixlyDm.send(thread, { kind: 'text', text: String(emoji || '') });
     }
     window.sendDmQuickReaction = sendDmQuickReaction;
 
@@ -30378,173 +30719,60 @@ function syncLikedStateToPosts() {
     }
     window.triggerDmPhotoChooser = triggerDmPhotoChooser;
 
+    // Pick a photo or small file: it is checked (type, size), shrunk if it's a photo, and shown above the
+    // message box. It is sent with the next Send (with any caption typed).
     function handleDmPhotoSelected(e) {
       if (typeof privilegedActionBlocked === 'function' && privilegedActionBlocked('dm')) return;
-      const file = e.target.files && e.target.files[0];
+      const file = e && e.target && e.target.files && e.target.files[0];
+      if (e && e.target) { try { e.target.value = ''; } catch (err) {} }
       if (!file) return;
-
-      const reader = new FileReader();
-      reader.onload = function(evt) {
-        const dataUrl = evt.target.result;
-        const currentIdx = (typeof state.activeDmThreadIndex === 'number' && state.messages[state.activeDmThreadIndex]) 
-          ? state.activeDmThreadIndex 
-          : 0;
-        const thread = state.messages[currentIdx];
-        if (!thread) return;
-        if (typeof showcaseDmBlocked === 'function' && showcaseDmBlocked(thread)) return;
-
-        const timeStr = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-        const newMsg = {
-          sender: 'me',
-          image: dataUrl,
-          text: 'Shared a photo 📷',
-          time: timeStr,
-          timestamp: Date.now()
-        };
-
-        if (!thread.chat) thread.chat = [];
-        thread.chat.push(newMsg);
-        thread.lastMsg = 'Shared a photo 📷';
-        thread.time = "Just now";
-
-        renderMessages();
-        renderActiveChat(state.activeDmThreadIndex || 0);
-        persistDirectMessages();
-
-        triggerDmAutoReply(thread, "Shared a photo");
-      };
-      reader.readAsDataURL(file);
-      e.target.value = '';
+      return PixlyDm.attach(file);
     }
     window.handleDmPhotoSelected = handleDmPhotoSelected;
 
-    function triggerDmAutoReply(thread, userMessage) {
-      const container = document.getElementById('dm-messages-container');
-      const typingEl = document.getElementById('dm-typing-indicator');
-      const typingText = document.getElementById('dm-typing-text');
-      if (typingEl) {
-        if (typingText) typingText.textContent = `${thread.name} is typing...`;
-        typingEl.classList.remove('hidden');
-        if (container) container.scrollTop = container.scrollHeight;
-      }
-
-      const username = (thread.user || '').toLowerCase();
-      let replyText = "";
-
-      if (username === 'pixai') {
-        const lower = (userMessage || '').toLowerCase();
-        if (lower.includes('hello') || lower.includes('hi') || lower.includes('hey')) {
-          replyText = `Hey @${state.currentUser.username}! 👋 How can I help you create, edit, or elevate your posts on Pixlynote today?`;
-        } else if (lower.includes('photo') || lower.includes('camera') || lower.includes('lens')) {
-          replyText = "For striking photography, try framing with leading lines or shooting during golden hour. A prime 35mm or 50mm lens with an open aperture creates that creamy bokeh look! 📷✨";
-        } else if (lower.includes('caption') || lower.includes('hashtag')) {
-          replyText = "Here are trending tags for your next post: #pixlynote #visualstorytelling #goldenhour #shotonmirrorless #creatorspace 🌟";
-        } else {
-          replyText = `That sounds wonderful! Let me know if you need any photo tips, caption ideas, or post styling for your profile. ✨`;
-        }
-      } else if (username === 'elena_eats') {
-        const replies = [
-          "I love that! That bakery near Belleville actually roasts fresh every morning if you ever want to check it out ☕🥐",
-          "Totally agree! Your photography color palette has such great symmetry and warmth ✨",
-          "That sounds delicious! Let's definitely do a cafe crawl and capture some new content soon! 📷🍰",
-          "Thanks so much for reaching out! Loved your latest post! ❤️"
-        ];
-        replyText = replies[Math.floor(Math.random() * replies.length)];
-      } else if (username === 'marcus_pups') {
-        const replies = [
-          "Leo says woof! 🐾 We're heading out to the mountain ridge this weekend, the sunrise light should be epic!",
-          "Awesome! Always down to hit the trails and shoot some golden hour photos 🌲☀️",
-          "That trail you mentioned is on our bucket list! Leo loves splashing in those creek crossings 🐕💧",
-          "Sounds like a plan! Let me know when you're free to shoot! 📷"
-        ];
-        replyText = replies[Math.floor(Math.random() * replies.length)];
-      } else if (username === 'pixlynote') {
-        replyText = `Welcome to Pixlynote! 📸 We're thrilled to have you in our creator community. If you have any feedback or ideas, feel free to drop them right here.`;
-      } else {
-        const replies = [
-          `Hey @${state.currentUser.username}! Thanks for reaching out! Really appreciate the message and love your work ✨`,
-          "Great to connect with you here! Hope your creative projects are going well 🎨📷",
-          "Totally agree! Looking forward to seeing what you post next on Pixlynote! 🌟"
-        ];
-        replyText = replies[Math.floor(Math.random() * replies.length)];
-      }
-
-      setTimeout(() => {
-        if (typingEl) typingEl.classList.add('hidden');
-        const timeStr = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-        thread.chat.push({
-          sender: 'them',
-          text: replyText,
-          time: timeStr,
-          timestamp: Date.now()
-        });
-        thread.lastMsg = replyText;
-        thread.time = "Just now";
-
-        persistDirectMessages();
-        renderMessages();
-        renderActiveChat(state.activeDmThreadIndex || 0);
-
-        const modal = document.getElementById('modal-messages');
-        if (!modal || modal.classList.contains('hidden') || modal.style.display === 'none') {
-          showToast(`New DM from ${thread.name}: "${replyText.slice(0, 35)}..."`);
-          const badge = document.querySelector('#btn-open-messages span');
-          if (badge) badge.classList.remove('hidden');
-        }
-      }, 1300);
-    }
-
     function openDirectMessageWithUser(targetUser, targetName, targetAvatar) {
       if (!targetUser) return;
-      const cleanTarget = targetUser.trim().replace(/^@/, '');
+      const cleanTarget = String(targetUser).trim().replace(/^@/, '');
+      if (!cleanTarget) return;
 
       if (!state.messages || !Array.isArray(state.messages)) state.messages = [];
 
-      let idx = state.messages.findIndex(m => m && typeof m.user === 'string' && m.user.toLowerCase() === cleanTarget.toLowerCase());
-      if (idx === -1) {
-        let foundName = targetName;
-        let foundAvatar = targetAvatar;
-        if (!foundName || !foundAvatar) {
-          const match = (state.following || []).find(f => f.username.toLowerCase() === cleanTarget.toLowerCase());
-          if (match) {
-            foundName = foundName || match.fullName;
-            foundAvatar = foundAvatar || match.avatar;
+      let idx = -1;
+      if (window.PixlyDm && PixlyDm.openWith(cleanTarget, targetName, targetAvatar)) {
+        idx = state.activeDmThreadIndex;
+      } else {
+        idx = state.messages.findIndex(m => m && typeof m.user === 'string' && m.user.toLowerCase() === cleanTarget.toLowerCase());
+        if (idx === -1) {
+          let foundName = targetName;
+          let foundAvatar = targetAvatar;
+          if (!foundName || !foundAvatar) {
+            const match = (state.following || []).find(f => f && f.username && f.username.toLowerCase() === cleanTarget.toLowerCase());
+            if (match) {
+              foundName = foundName || match.fullName;
+              foundAvatar = foundAvatar || match.avatar;
+            }
           }
-        }
-        if ((!foundName || !foundAvatar) && typeof getCreatorInfo === 'function') {
-          const creatorInfo = getCreatorInfo(cleanTarget);
-          if (creatorInfo) {
-            foundName = foundName || creatorInfo.fullName;
-            foundAvatar = foundAvatar || creatorInfo.avatar;
+          if ((!foundName || !foundAvatar) && typeof getCreatorInfo === 'function') {
+            const creatorInfo = getCreatorInfo(cleanTarget);
+            if (creatorInfo) {
+              foundName = foundName || creatorInfo.fullName;
+              foundAvatar = foundAvatar || creatorInfo.avatar;
+            }
           }
+          if (!foundAvatar) {
+            if (cleanTarget.toLowerCase() === 'pixlynote') foundAvatar = PIXLYNOTE_SHUTTER_ICON;
+            else if (cleanTarget.toLowerCase() === 'pixai') foundAvatar = PIXLYNOTE_SHUTTER_ICON;
+            else foundAvatar = PRESET_IMAGES[0].path;
+          }
+          if (!foundName) foundName = cleanTarget;
+          // Not connected to Messages: an empty conversation (no made-up first message).
+          state.messages.unshift({ user: cleanTarget, name: foundName, avatar: foundAvatar, lastMsg: '', time: '', unread: 0, chat: [] });
+          idx = 0;
         }
-        if (!foundAvatar) {
-          if (cleanTarget.toLowerCase() === 'pixlynote') foundAvatar = PIXLYNOTE_SHUTTER_ICON;
-          else if (cleanTarget.toLowerCase() === 'pixai') foundAvatar = PIXLYNOTE_SHUTTER_ICON;
-          else foundAvatar = PRESET_IMAGES[0].path;
-        }
-        if (!foundName) foundName = cleanTarget;
-
-        const newThread = {
-          user: cleanTarget,
-          name: foundName,
-          avatar: foundAvatar,
-          lastMsg: "Started a new conversation",
-          time: "Just now",
-          unread: 0,
-          chat: [
-            { sender: "them", text: `Hey @${state.currentUser.username}! Thanks for reaching out 👋`, time: "Just now" }
-          ]
-        };
-        state.messages.unshift(newThread);
-        idx = 0;
+        if (window.PixlyDm && PixlyDm.folder() !== 'chats') PixlyDm.setFolder('chats');
       }
 
       state.activeDmThreadIndex = idx;
-      openMessagesModal();
-      renderMessages();
-      renderActiveChat(idx);
-
       const sidebar = document.getElementById('dm-sidebar');
       const chatPanel = document.getElementById('dm-chat-panel');
       if (sidebar && chatPanel && window.innerWidth < 640) {
@@ -30553,6 +30781,8 @@ function syncLikedStateToPosts() {
         chatPanel.classList.remove('hidden');
         chatPanel.classList.add('flex');
       }
+      openMessagesModal();
+      renderMessages();
 
       setTimeout(() => {
         const input = document.getElementById('dm-input-text');
@@ -30776,6 +31006,7 @@ function syncLikedStateToPosts() {
     window.handleDmMobileBack = handleDmMobileBack;
 
     function persistDirectMessages() {
+      if (window.PixlyDm && PixlyDm.isLive()) return;
       if (typeof isPrivilegedReadOnly === 'function' && isPrivilegedReadOnly()
           && !(typeof privilegedHasGrant === 'function' && privilegedHasGrant('dm'))) return;
       window._lastLocalDmWriteTs = Date.now();
@@ -30843,6 +31074,7 @@ function syncLikedStateToPosts() {
       if (bar) bar.classList.add('hidden');
 
       if (typeof idx !== 'number' || !state.messages || !state.messages[idx]) return;
+      if (state.messages[idx].live && window.PixlyDm && PixlyDm.hideThread(state.messages[idx])) return;
       const removed = state.messages.splice(idx, 1)[0];
 
       if (state.messages.length === 0) {
@@ -31010,7 +31242,6 @@ function syncLikedStateToPosts() {
       const { type, id, item } = window._dmShareTarget;
       const noteInp = document.getElementById('dm-share-note-input');
       const optionalText = noteInp ? noteInp.value.trim() : '';
-
       const sharedItem = {
         type: type,
         id: id,
@@ -31018,59 +31249,557 @@ function syncLikedStateToPosts() {
         image: type === 'post' && item.image ? item.image : '',
         text: type === 'note' ? (item.text || '') : (item.caption || '')
       };
-
-      const now = new Date();
-      const timeStr = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
       const selectedList = Array.from(window._dmShareSelectedUsers);
-
-      if (!Array.isArray(state.messages)) state.messages = [];
-
-      let firstTargetUser = selectedList[0];
-      selectedList.forEach(targetUser => {
-        const cleanTarget = targetUser.trim().replace(/^@/, '');
-        let idx = state.messages.findIndex(m => m.user && m.user.toLowerCase() === cleanTarget.toLowerCase());
-        if (idx === -1) {
-          const match = (state.following || []).find(f => f.username && f.username.toLowerCase() === cleanTarget.toLowerCase());
-          const foundName = (match && match.fullName) ? match.fullName : cleanTarget;
-          const foundAvatar = (match && match.avatar) ? match.avatar : getPostAuthorAvatar({ author: cleanTarget });
-          const newThread = {
-            user: cleanTarget,
-            name: foundName,
-            avatar: foundAvatar,
-            lastMsg: '',
-            time: 'Just now',
-            unread: 0,
-            chat: []
-          };
-          state.messages.unshift(newThread);
-          idx = 0;
+      const btn = document.getElementById('btn-dm-share-send');
+      if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
+      // Real sends; the toast only says "Sent" for the people the server confirmed.
+      return PixlyDm.share(selectedList, sharedItem, optionalText).then(function (res) {
+        if (btn) updateDmShareSendButton();
+        const failedNames = res.failed.map(function (f) { return '@' + f.user; });
+        if (res.ok.length === 0) {
+          showToast((res.failed[0] && res.failed[0].message) || 'Not sent.');
+          return res;
         }
-        const thread = state.messages[idx];
-        if (!Array.isArray(thread.chat)) thread.chat = [];
-        thread.chat.push({
-          sender: 'me',
-          text: optionalText,
-          sharedItem: sharedItem,
-          time: timeStr,
-          timestamp: Date.now()
-        });
-        thread.lastMsg = optionalText || (type === 'note' ? 'Shared a note 📝' : 'Shared a post 📸');
-        thread.time = 'Just now';
-        thread.lastTimestamp = Date.now();
+        closeDmShareModal();
+        if (failedNames.length) {
+          showToast(`Sent to ${res.ok.length} of ${selectedList.length}. Not sent to ${failedNames.join(', ')}: ${res.failed[0].message.replace(/^Not sent\.\s*/, '')}`);
+        } else {
+          showToast(res.ok.length > 1 ? `Sent to ${res.ok.length} people via DM` : `Sent to @${res.ok[0]} via DM`);
+        }
+        openDirectMessageWithUser(res.ok[0]);
+        return res;
       });
-
-      const targetIdx = state.messages.findIndex(m => m.user && m.user.toLowerCase() === firstTargetUser.toLowerCase());
-      if (targetIdx > -1) state.activeDmThreadIndex = targetIdx;
-
-      persistDirectMessages();
-      closeDmShareModal();
-      showToast(selectedList.length > 1 ? `Sent to ${selectedList.length} people via DM!` : `Sent to @${firstTargetUser} via DM!`);
-
-      openMessagesModal();
-      if (typeof renderMessages === 'function') renderMessages();
-      if (typeof renderActiveChat === 'function' && targetIdx > -1) renderActiveChat(targetIdx);
     }
     window.sendDmShareToSelected = sendDmShareToSelected;
+
+    // --- Real Direct Messages (COS-71) ---
+    // Live threads and messages from Firestore (dmThreads/*) between real accounts, message requests, read state,
+    // blocks/mutes/deactivated accounts respected, photos and small files. A message only shows "Sent" after the
+    // server committed it; offline or refused sends show "Not sent" with Retry. The data layer is
+    // window.createPixlyDmCore (<script id="pixly-dm-core">). When it can't run (signed out, Firebase not
+    // connected yet, Privileged Access) nothing is faked: sends fail visibly.
+    const PixlyDm = (function () {
+      const S = {
+        core: null, me: '', live: false, threads: [], unsubThreads: null, activeId: '', unsubMsgs: null, msgsId: '',
+        messages: new Map(), outbox: new Map(), drafts: new Map(), users: new Map(), userLoads: new Set(), seen: new Map(),
+        firstSnap: true, error: null, folder: 'chats', attachment: null, readPending: new Set(), forceShow: new Set()
+      };
+      const IMG_RE = /^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/;
+      function myName() { return normalizeUsername((state.currentUser && state.currentUser.username) || '') || ''; }
+      function safeImg(s) { return (typeof s === 'string' && s.length <= 1000000 && IMG_RE.test(s)) ? s : ''; }
+      function safeFile(f) {
+        if (!f || typeof f.dataUrl !== 'string') return '';
+        if (['application/pdf', 'text/plain'].indexOf(f.mime) < 0) return '';
+        const pre = 'data:' + f.mime + ';base64,';
+        return (f.dataUrl.indexOf(pre) === 0 && /^[A-Za-z0-9+/=]+$/.test(f.dataUrl.slice(pre.length))) ? f.dataUrl : '';
+      }
+      function fmtBytes(n) { n = Number(n) || 0; return n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; }
+      function modalOpen() {
+        const m = document.getElementById('modal-messages');
+        return !!(m && !m.classList.contains('hidden') && m.style.display !== 'none');
+      }
+      function chatPanelVisible() {
+        const p = document.getElementById('dm-chat-panel');
+        return !!(p && modalOpen() && getComputedStyle(p).display !== 'none' && p.offsetWidth > 0);
+      }
+      function canGoLive() {
+        const fb = window.firebase;
+        if (!window.firebaseReady || !fb || !fb.db || !fb.runTransaction || !fb.onSnapshot || !fb.serverTimestamp || !fb.setDoc) return false;
+        if (!state || !state.isLoggedIn || !myName()) return false;
+        if (!(fb.auth && fb.auth.currentUser)) return false;
+        if (typeof isPrivilegedReadOnly === 'function' && isPrivilegedReadOnly()) return false;
+        return typeof window.createPixlyDmCore === 'function';
+      }
+      function stop() {
+        if (S.unsubThreads) { try { S.unsubThreads(); } catch (e) {} }
+        if (S.unsubMsgs) { try { S.unsubMsgs(); } catch (e) {} }
+        S.unsubThreads = null; S.unsubMsgs = null; S.msgsId = ''; S.live = false; S.core = null; S.me = '';
+        S.threads = []; S.messages = new Map(); S.outbox = new Map(); S.drafts = new Map(); S.seen = new Map();
+        S.activeId = ''; S.error = null; S.attachment = null; S.forceShow = new Set(); S.firstSnap = true;
+        paintAttachment();
+        updateBadges();
+      }
+      function start() {
+        const who = myName();
+        if (S.live && S.me === who) return true;
+        if (S.live) stop();
+        if (!canGoLive()) return false;
+        S.core = window.createPixlyDmCore(window.firebase);
+        S.me = who; S.live = true; S.firstSnap = true; S.error = null;
+        // Real conversations replace the old on-device list (it never reached anyone).
+        state.messages = [];
+        state.activeDmThreadIndex = 0;
+        S.unsubThreads = S.core.subscribeThreads(who, onThreads, function (info) { S.error = info; refresh(); });
+        refresh();
+        return true;
+      }
+      function onThreads(list) {
+        const first = S.firstSnap;
+        list.forEach(function (t) {
+          const at = t.lastMessage ? t.lastMessage.atMs : 0;
+          const prev = S.seen.get(t.id) || 0;
+          if (!first && t.lastMessage && t.lastMessage.sender === t.other && at > prev) notify(t);
+          S.seen.set(t.id, Math.max(prev, at));
+          if (S.drafts.has(t.id)) S.drafts.delete(t.id);
+          loadUser(t.other);
+        });
+        S.threads = list;
+        S.firstSnap = false;
+        S.error = null;
+        refresh();
+      }
+      function loadUser(u) {
+        if (!u || S.users.has(u) || S.userLoads.has(u) || !S.core) return;
+        S.userLoads.add(u);
+        S.core.getUser(u).then(function (d) {
+          S.users.set(u, d ? { fullName: d.fullName || d.displayName || '', avatar: d.avatar || d.photoURL || '', deactivated: d.deactivated === true, missing: false }
+            : { fullName: '', avatar: '', deactivated: false, missing: true });
+        }).catch(function () {}).then(function () { S.userLoads.delete(u); refresh(); });
+      }
+      function displayName(u) {
+        const info = S.users.get(u);
+        if (info && info.fullName) return info.fullName;
+        const f = (state.following || []).find(function (x) { return x && normalizeUsername(x.username) === u; });
+        if (f && f.fullName) return f.fullName;
+        if (typeof getCreatorInfo === 'function') { const c = getCreatorInfo(u); if (c && c.fullName) return c.fullName; }
+        return u;
+      }
+      function avatarFor(u) {
+        const info = S.users.get(u);
+        return resolveDmAvatar(u, info && info.avatar ? info.avatar : '');
+      }
+      function notify(t) {
+        if ((typeof isBlocked === 'function' && isBlocked(t.other)) || (typeof isMuted === 'function' && isMuted(t.other))) return;
+        if (t.status === 'declined') return;
+        if (modalOpen() && S.activeId === t.id && document.visibilityState === 'visible' && chatPanelVisible()) return;
+        const name = displayName(t.other);
+        const text = t.isRequestToMe ? 'New message request from @' + t.other : '💬 ' + name + ': ' + (t.lastMessage.preview || 'New message');
+        if (typeof showToast === 'function') showToast(text.length > 90 ? text.slice(0, 89) + '…' : text);
+        const b = document.getElementById('dm-unread-badge');
+        if (b) { b.classList.remove('dm-badge-pop'); void b.offsetWidth; b.classList.add('dm-badge-pop'); }
+      }
+      function threadById(id) { return S.threads.find(function (t) { return t.id === id; }) || null; }
+      function visible(t) {
+        if (!t.lastMessage) return false;
+        if (t.isDeclinedByMe && !S.forceShow.has(t.id)) return false;
+        if (typeof shouldHideAuthorEverywhere === 'function' && shouldHideAuthorEverywhere(t.other) && !S.forceShow.has(t.id)) return false;
+        if (t.hiddenAtMs && t.lastMessage.atMs <= t.hiddenAtMs && !S.forceShow.has(t.id)) return false;
+        return true;
+      }
+      function buildChat(id, t) {
+        const hiddenAt = t ? t.hiddenAtMs : 0;
+        const otherRead = t ? t.otherReadAtMs : 0;
+        const server = (S.messages.get(id) || []).filter(function (m) { return !hiddenAt || !m.createdAtMs || m.createdAtMs > hiddenAt; });
+        const ids = new Set(server.map(function (m) { return m.id; }));
+        const chat = server.map(function (m) {
+          const out = { id: m.id, sender: m.mine ? 'me' : 'them', text: m.text, timestamp: m.createdAtMs || Date.now(), live: true };
+          if (m.kind === 'image' && m.media) out.image = safeImg(m.media.dataUrl);
+          if (m.kind === 'file' && m.media) out.file = { name: m.media.name, mime: m.media.mime, size: m.media.size, dataUrl: m.media.dataUrl };
+          if (m.kind === 'share' && m.share) out.sharedItem = m.share;
+          if (m.mine) out.status = m.pending ? 'sending' : (otherRead && m.createdAtMs && otherRead >= m.createdAtMs ? 'seen' : 'sent');
+          return out;
+        });
+        (S.outbox.get(id) || []).forEach(function (o) { if (!ids.has(o.id)) chat.push(o); });
+        return chat;
+      }
+      function viewModel() {
+        const me = S.me;
+        const out = [];
+        S.threads.filter(visible).forEach(function (t) {
+          out.push({
+            id: t.id, live: true, user: t.other, name: displayName(t.other), avatar: avatarFor(t.other),
+            folder: (t.isRequestToMe || t.isDeclinedByMe) ? 'requests' : 'chats',
+            lastMsg: t.lastMessage.preview, lastFromMe: t.lastMessage.sender === me, lastTimestamp: t.lastMessage.atMs,
+            unread: t.unread || 0,
+            chat: buildChat(t.id, t), thread: t
+          });
+        });
+        S.drafts.forEach(function (d) {
+          if (out.some(function (x) { return x.id === d.id; })) return;
+          out.unshift({ id: d.id, live: true, draft: true, user: d.other, name: displayName(d.other), avatar: avatarFor(d.other),
+            folder: 'chats', lastMsg: 'New conversation', lastFromMe: false, lastTimestamp: d.at, unread: 0, chat: buildChat(d.id, null), thread: null });
+        });
+        return out;
+      }
+      function refresh() {
+        if (!S.live) { updateBadges(); return; }
+        const vm = viewModel();
+        state.messages = vm;
+        const idx = vm.findIndex(function (m) { return m.id === S.activeId; });
+        state.activeDmThreadIndex = idx >= 0 ? idx : 0;
+        updateBadges();
+        if (modalOpen() && typeof renderMessages === 'function') renderMessages();
+      }
+      function counts() {
+        let chats = 0, requests = 0;
+        (S.live ? state.messages : []).forEach(function (m) {
+          if (!m || !m.live) return;
+          if (m.folder === 'requests') { if (m.thread && m.thread.isRequestToMe) requests += 1; }
+          else chats += (m.unread || 0);
+        });
+        return { chats: chats, requests: requests, total: chats + requests };
+      }
+      function updateBadges() {
+        const c = counts();
+        ['dm-unread-badge', 'desk-dm-unread-badge'].forEach(function (id) {
+          const b = document.getElementById(id);
+          if (!b) return;
+          b.textContent = c.total > 99 ? '99+' : String(c.total);
+          b.classList.toggle('hidden', c.total === 0);
+          b.setAttribute('aria-label', c.total + ' unread messages');
+        });
+        const rq = document.getElementById('dm-requests-count');
+        if (rq) { rq.textContent = String(c.requests); rq.classList.toggle('hidden', c.requests === 0); }
+      }
+      function onActive(vmThread) {
+        if (!S.live || !vmThread || !vmThread.live) return;
+        S.activeId = vmThread.id;
+        if (!vmThread.draft && S.msgsId !== vmThread.id) {
+          if (S.unsubMsgs) { try { S.unsubMsgs(); } catch (e) {} }
+          S.msgsId = vmThread.id;
+          const id = vmThread.id;
+          S.unsubMsgs = S.core.subscribeMessages(S.me, id, function (list) {
+            S.messages.set(id, list);
+            const sent = new Set(list.map(function (m) { return m.id; }));
+            const ob = S.outbox.get(id);
+            if (ob) S.outbox.set(id, ob.filter(function (o) { return !sent.has(o.id); }));
+            refresh();
+          }, function (info) { S.error = info; refresh(); });
+        }
+        maybeMarkRead();
+      }
+      function maybeMarkRead() {
+        if (!S.live || !modalOpen() || document.visibilityState !== 'visible' || !chatPanelVisible()) return;
+        const t = threadById(S.activeId);
+        if (!t || t.isRequestToMe || t.isDeclinedByMe || !t.lastMessage) return;
+        if (!(t.unread > 0 || (t.lastMessage.sender === t.other && t.myReadAtMs < t.lastMessage.atMs))) return;
+        if (S.readPending.has(t.id)) return;
+        S.readPending.add(t.id);
+        S.core.markRead(S.me, t.id).catch(function () {}).then(function () { S.readPending.delete(t.id); });
+      }
+      // Why this conversation can't take a message right now (null = it can).
+      function lockFor(vm) {
+        if (!vm || !vm.live) return null;
+        const t = vm.thread;
+        const u = vm.user;
+        const info = S.users.get(u);
+        if (t && (t.isRequestToMe || t.isDeclinedByMe)) {
+          return { locked: true, actions: true, text: t.isDeclinedByMe
+            ? 'You declined this message request. Accept it to reply.'
+            : '@' + u + ' wants to send you a message. Accept to reply. They won\'t see that you read it until you accept.' };
+        }
+        if (typeof isBlocked === 'function' && isBlocked(u)) return { locked: true, text: 'You blocked @' + u + '. Unblock them from their profile to send a message.' };
+        if (typeof isMuted === 'function' && isMuted(u)) return { locked: true, text: 'You muted @' + u + '. Unmute them from their profile to send a message.' };
+        if (info && (info.deactivated || info.missing)) return { locked: true, text: 'This account isn\'t available, so it can\'t receive messages.' };
+        if (t && t.isMyPendingRequest) return { locked: false, text: 'Message request sent. @' + u + ' will see it in Requests and can accept it.' };
+        if (!t && vm.draft) return null;
+        return null;
+      }
+      function offlineReason() {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) return "You're offline. Not sent.";
+        if (typeof isPrivilegedReadOnly === 'function' && isPrivilegedReadOnly()) return "Not sent. Messages can't be sent from Privileged Access.";
+        if (!(state && state.isLoggedIn)) return 'Not sent. Sign in to send messages.';
+        return "Not sent. Messages aren't connected yet. Try again in a moment.";
+      }
+      // Send from the open conversation. Never marks anything sent before the server confirms it.
+      function send(vm, payload) {
+        if (!vm) return false;
+        if (!S.live && !start()) return failLocal(vm, payload, offlineReason());
+        if (!vm.live) {
+          // An old on-device thread: send it for real to that account.
+          if (!vm.user) return failLocal(vm, payload, 'Not sent. Pick who to message first.');
+          openWith(vm.user, vm.name, vm.avatar);
+          vm = state.messages[state.activeDmThreadIndex];
+          if (!vm || !vm.live) return false;
+        }
+        const lock = lockFor(vm);
+        if (lock && lock.locked) { if (typeof showToast === 'function') showToast(lock.text); return false; }
+        const v = S.core.validateOutgoing(payload);
+        if (!v.ok) { if (typeof showToast === 'function') showToast(v.message); return false; }
+        const entry = Object.assign({ id: S.core.newMessageId(), sender: 'me', text: payload.text || '', timestamp: Date.now(), status: 'sending', live: true, payload: payload, to: vm.user }, previewFields(payload));
+        const list = S.outbox.get(vm.id) || [];
+        list.push(entry);
+        S.outbox.set(vm.id, list);
+        S.activeId = vm.id;
+        refresh();
+        dispatch(vm.id, entry);
+        return true;
+      }
+      function previewFields(p) {
+        if (p.kind === 'image' && p.media) return { image: safeImg(p.media.dataUrl) };
+        if (p.kind === 'file' && p.media) return { file: { name: p.media.name, mime: p.media.mime, size: p.media.size, dataUrl: p.media.dataUrl } };
+        if (p.kind === 'share' && p.share) return { sharedItem: p.share };
+        return {};
+      }
+      function dispatch(threadId, entry) {
+        entry.status = 'sending'; entry.error = '';
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) { fail(entry, "You're offline. Not sent."); return; }
+        S.core.send(S.me, entry.to, entry.payload, entry.id).then(function (r) {
+          entry.status = 'sent';
+          if (r && r.created && S.drafts.has(threadId)) { /* the thread listener replaces the draft */ }
+          const t = threadById(threadId);
+          if (t || (r && r.threadId)) onActive({ id: threadId, live: true, draft: false });
+          refresh();
+        }).catch(function (e) {
+          fail(entry, S.core.errorInfo(e).message);
+        });
+      }
+      function fail(entry, message) {
+        // My own access was refused (e.g. an old sign-in without a Firebase session): say so instead of blaming them.
+        if (S.error && S.error.code === 'denied' && /isn't accepting/.test(message)) message = 'Not sent. Sign out and back in to use Messages.';
+        entry.status = 'failed';
+        entry.error = message;
+        refresh();
+        if (typeof showToast === 'function') showToast(message);
+      }
+      function failLocal(vm, payload, reason) {
+        if (!Array.isArray(vm.chat)) vm.chat = [];
+        vm.chat.push(Object.assign({
+          id: 'local' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+          sender: 'me', text: payload.text || '', timestamp: Date.now(), status: 'failed', error: reason, payload: payload
+        }, previewFields(payload), (typeof privilegedDelegateStamp === 'function' ? privilegedDelegateStamp() : {})));
+        if (typeof renderMessages === 'function') renderMessages();
+        if (typeof showToast === 'function') showToast(reason);
+        return false;
+      }
+      function retry(msgId) {
+        const vm = state.messages && state.messages[state.activeDmThreadIndex];
+        if (!vm) return;
+        if (S.live && vm.live) {
+          const ob = S.outbox.get(vm.id) || [];
+          const entry = ob.find(function (o) { return o.id === msgId; });
+          if (entry && entry.status === 'failed') { refresh(); dispatch(vm.id, entry); }
+          return;
+        }
+        const i = (vm.chat || []).findIndex(function (m) { return m && m.id === msgId && m.status === 'failed'; });
+        if (i < 0) return;
+        const m = vm.chat[i];
+        if (!S.live && !start()) { if (typeof showToast === 'function') showToast(offlineReason()); return; }
+        vm.chat.splice(i, 1);
+        if (vm.user) { openWith(vm.user, vm.name, vm.avatar); send(state.messages[state.activeDmThreadIndex], m.payload || { kind: 'text', text: m.text }); }
+      }
+      function openWith(target, name, avatar) {
+        const other = normalizeUsername(target);
+        const me = myName();
+        if (!other) return false;
+        if (other === me) { if (typeof showToast === 'function') showToast("You can't message yourself."); return false; }
+        if (!S.live && !start()) return false;
+        const id = S.core.threadIdFor(me, other);
+        const t = threadById(id);
+        if (!t) {
+          if (!S.drafts.has(id)) S.drafts.set(id, { id: id, other: other, at: Date.now() });
+          if (name && !S.users.has(other)) S.users.set(other, { fullName: name, avatar: avatar || '', deactivated: false, missing: false, guess: true });
+        }
+        S.forceShow.add(id);
+        S.folder = (t && (t.isRequestToMe || t.isDeclinedByMe)) ? 'requests' : 'chats';
+        S.activeId = id;
+        const cached = S.users.get(other);
+        if (!cached || cached.guess) { if (cached && cached.guess) S.users.delete(other); loadUser(other); }
+        refresh();
+        return true;
+      }
+      function accept() {
+        const vm = state.messages[state.activeDmThreadIndex];
+        if (!S.live || !vm || !vm.thread) return;
+        S.core.accept(S.me, vm.id).then(function () {
+          S.folder = 'chats';
+          if (typeof showToast === 'function') showToast('Request accepted. You can reply to @' + vm.user + ' now.');
+        }).catch(function (e) { if (typeof showToast === 'function') showToast("Couldn't accept the request. " + S.core.errorInfo(e).message.replace(/^Not sent\.\s*/, '')); });
+      }
+      function decline() {
+        const vm = state.messages[state.activeDmThreadIndex];
+        if (!S.live || !vm || !vm.thread) return Promise.resolve(false);
+        return S.core.decline(S.me, vm.id).then(function () {
+          S.forceShow.delete(vm.id); S.activeId = '';
+          if (typeof showToast === 'function') showToast('Request declined. @' + vm.user + " can't send you more messages.");
+          refresh();
+          return true;
+        }).catch(function (e) { if (typeof showToast === 'function') showToast("Couldn't decline the request. Try again."); return false; });
+      }
+      function blockSender() {
+        const vm = state.messages[state.activeDmThreadIndex];
+        if (!vm || !vm.user) return;
+        const u = vm.user;
+        Promise.resolve(typeof blockUser === 'function' ? blockUser(u) : { ok: false }).then(function (res) {
+          if (typeof privacyChangeToast === 'function') privacyChangeToast('blocks', true, u, res || { ok: false });
+          if (!res || !res.ok) return;
+          const p = (S.live && vm.thread && vm.thread.isRequestToMe) ? S.core.decline(S.me, vm.id).catch(function () {}) : null;
+          return Promise.resolve(p).then(function () { S.forceShow.delete(vm.id); S.activeId = ''; refresh(); });
+        });
+      }
+      function hideThread(vm) {
+        if (!S.live || !vm || !vm.live) return false;
+        if (vm.draft) { S.drafts.delete(vm.id); S.forceShow.delete(vm.id); S.activeId = ''; refresh(); return true; }
+        S.core.hide(S.me, vm.id).then(function () {
+          S.forceShow.delete(vm.id); S.outbox.delete(vm.id); S.activeId = '';
+          refresh();
+          if (typeof showToast === 'function') showToast('Deleted conversation with ' + (vm.name || '@' + vm.user) + '. It comes back if they message you.');
+        }).catch(function () { if (typeof showToast === 'function') showToast("Couldn't delete the conversation. Try again."); });
+        return true;
+      }
+      function setFolder(f) {
+        S.folder = f === 'requests' ? 'requests' : 'chats';
+        S.activeId = '';
+        const vm = (state.messages || []).find(function (m) { return m && (m.live ? m.folder : 'chats') === S.folder; });
+        if (vm) S.activeId = vm.id || '';
+        const tabs = { chats: document.getElementById('btn-dm-tab-chats'), requests: document.getElementById('btn-dm-tab-requests') };
+        Object.keys(tabs).forEach(function (k) {
+          if (!tabs[k]) return;
+          const on = k === S.folder;
+          tabs[k].classList.toggle('bg-white', on); tabs[k].classList.toggle('text-neutral-900', on); tabs[k].classList.toggle('shadow-2xs', on);
+          tabs[k].classList.toggle('text-neutral-500', !on);
+          tabs[k].setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+        if (S.live) refresh(); else if (typeof renderMessages === 'function') renderMessages();
+      }
+      // ---- Photos and small files ----
+      function dmErr(code, message) { const e = new Error(message); e.dmCode = code; return e; }
+      function readAsBase64DataUrl(file, mime) {
+        return new Promise(function (resolve, reject) {
+          const r = new FileReader();
+          r.onload = function () {
+            const s = String(r.result || '');
+            const i = s.indexOf(';base64,');
+            if (i < 0) { reject(dmErr('decode', "That file couldn't be read.")); return; }
+            resolve('data:' + mime + ';base64,' + s.slice(i + 8));
+          };
+          r.onerror = function () { reject(dmErr('decode', "That file couldn't be read.")); };
+          r.readAsDataURL(file);
+        });
+      }
+      function loadImage(file) {
+        return new Promise(function (resolve, reject) {
+          const url = URL.createObjectURL(file);
+          const img = new Image();
+          img.onload = function () { resolve({ img: img, url: url }); };
+          img.onerror = function () { URL.revokeObjectURL(url); reject(dmErr('decode', "That photo couldn't be opened. Try a JPG or PNG.")); };
+          img.src = url;
+        });
+      }
+      function prepareAttachment(file) {
+        const L = window.createPixlyDmCore.LIMITS;
+        if (!file) return Promise.reject(dmErr('invalid', 'No file chosen.'));
+        const mime = String(file.type || '').toLowerCase();
+        const name = String(file.name || 'file').slice(0, 120);
+        const images = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+        const files = ['application/pdf', 'text/plain'];
+        if (images.indexOf(mime) < 0 && files.indexOf(mime) < 0) {
+          return Promise.reject(dmErr('type', "Can't send that type of file. You can send photos (JPG, PNG, WebP, GIF), PDFs and .txt files."));
+        }
+        if (files.indexOf(mime) >= 0) {
+          if (file.size > L.fileMaxBytes) return Promise.reject(dmErr('size', 'That file is too large to send (' + fmtBytes(file.size) + '). Files can be up to 500 KB.'));
+          if (file.size <= 0) return Promise.reject(dmErr('size', 'That file is empty.'));
+          return readAsBase64DataUrl(file, mime).then(function (d) { return { kind: 'file', media: { mime: mime, name: name, size: file.size, dataUrl: d } }; });
+        }
+        if (file.size > L.inputImageMaxBytes) return Promise.reject(dmErr('size', 'That photo is too large (' + fmtBytes(file.size) + '). Photos can be up to 15 MB.'));
+        if (mime === 'image/gif') {
+          if (file.size > L.imageMaxBytes) return Promise.reject(dmErr('size', 'That GIF is too large (' + fmtBytes(file.size) + '). GIFs can be up to 700 KB.'));
+          return readAsBase64DataUrl(file, mime).then(function (d) { return { kind: 'image', media: { mime: mime, name: name, size: file.size, dataUrl: d } }; });
+        }
+        return loadImage(file).then(function (o) {
+          try {
+            const w0 = o.img.naturalWidth, h0 = o.img.naturalHeight;
+            if (!w0 || !h0) throw dmErr('decode', "That photo couldn't be opened.");
+            let scale = Math.min(1, L.imageMaxDim / Math.max(w0, h0));
+            for (let pass = 0; pass < 6; pass++) {
+              const cw = Math.max(1, Math.round(w0 * scale)), ch = Math.max(1, Math.round(h0 * scale));
+              const c = document.createElement('canvas');
+              c.width = cw; c.height = ch;
+              const ctx = c.getContext('2d');
+              ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, cw, ch);
+              ctx.drawImage(o.img, 0, 0, cw, ch);
+              const qs = [0.86, 0.76, 0.66, 0.56];
+              for (let i = 0; i < qs.length; i++) {
+                const d = c.toDataURL('image/jpeg', qs[i]);
+                const bytes = Math.floor((d.length - 23) * 3 / 4);
+                if (d.indexOf('data:image/jpeg;base64,') === 0 && bytes <= L.imageMaxBytes && d.length <= L.imageDataUrlMax) {
+                  return { kind: 'image', media: { mime: 'image/jpeg', name: name.replace(/\.(png|webp|jpe?g)$/i, '') + '.jpg', size: bytes, dataUrl: d, w: cw, h: ch } };
+                }
+              }
+              scale *= 0.7;
+            }
+            throw dmErr('size', 'That photo is too large to send even after shrinking it.');
+          } finally { URL.revokeObjectURL(o.url); }
+        });
+      }
+      function paintAttachment() {
+        const box = document.getElementById('dm-attach-preview');
+        if (!box) return;
+        const a = S.attachment;
+        box.classList.toggle('hidden', !a);
+        const thumb = document.getElementById('dm-attach-thumb');
+        const label = document.getElementById('dm-attach-name');
+        if (!a) { if (thumb) thumb.innerHTML = ''; if (label) label.textContent = ''; return; }
+        if (thumb) thumb.innerHTML = a.kind === 'image' && safeImg(a.media.dataUrl)
+          ? '<img src="' + safeImg(a.media.dataUrl) + '" alt="Photo to send" class="w-full h-full object-cover">'
+          : '<span class="text-lg">' + (a.media.mime === 'application/pdf' ? '📄' : '📎') + '</span>';
+        if (label) label.textContent = a.media.name + ' · ' + fmtBytes(a.media.size) + (a.kind === 'image' ? ' · ready to send' : '');
+      }
+      function attach(file) {
+        const box = document.getElementById('dm-attach-preview');
+        return prepareAttachment(file).then(function (att) {
+          S.attachment = att;
+          paintAttachment();
+          return att;
+        }).catch(function (e) {
+          S.attachment = null;
+          paintAttachment();
+          if (typeof showToast === 'function') showToast(e.message || "That file couldn't be attached.");
+          return null;
+        });
+      }
+      function takeAttachment() { const a = S.attachment; S.attachment = null; paintAttachment(); return a; }
+      function clearAttachment() { S.attachment = null; paintAttachment(); }
+      // ---- Share a post or note to several people ----
+      function share(usernames, sharedItem, text) {
+        if (!S.live && !start()) return Promise.resolve({ ok: [], failed: usernames.map(function (u) { return { user: u, message: offlineReason() }; }) });
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          return Promise.resolve({ ok: [], failed: usernames.map(function (u) { return { user: u, message: "You're offline. Not sent." }; }) });
+        }
+        const jobs = usernames.map(function (u) {
+          const n = normalizeUsername(u);
+          return S.core.send(S.me, n, { kind: 'share', text: text || '', share: sharedItem }).then(function () { return { user: n, ok: true }; },
+            function (e) { return { user: n, ok: false, message: S.core.errorInfo(e).message }; });
+        });
+        return Promise.all(jobs).then(function (rs) {
+          return { ok: rs.filter(function (r) { return r.ok; }).map(function (r) { return r.user; }), failed: rs.filter(function (r) { return !r.ok; }) };
+        });
+      }
+      document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') maybeMarkRead(); });
+      window.addEventListener('online', function () { refresh(); });
+      window.addEventListener('offline', function () { refresh(); });
+      return {
+        start: start, stop: stop, refresh: refresh, isLive: function () { return S.live; }, state: S,
+        onActive: onActive, maybeMarkRead: maybeMarkRead, lockFor: lockFor, send: send, retry: retry, openWith: openWith,
+        accept: accept, decline: decline, blockSender: blockSender, hideThread: hideThread, setFolder: setFolder,
+        folder: function () { return S.folder; }, attach: attach, takeAttachment: takeAttachment, clearAttachment: clearAttachment,
+        prepareAttachment: prepareAttachment, share: share, updateBadges: updateBadges, safeImg: safeImg, safeFile: safeFile,
+        fmtBytes: fmtBytes, offlineReason: offlineReason, error: function () { return S.error; }, counts: counts
+      };
+    })();
+    window.PixlyDm = PixlyDm;
+    // Connect when Firebase and the signed-in account are ready; reconnect on account switch; drop on sign-out.
+    setInterval(function () {
+      try {
+        if (document.hidden) return;
+        const S = PixlyDm.state;
+        const who = normalizeUsername((state && state.currentUser && state.currentUser.username) || '') || '';
+        if (S.live && (!state.isLoggedIn || S.me !== who || (typeof isPrivilegedReadOnly === 'function' && isPrivilegedReadOnly()))) PixlyDm.stop();
+        if (!S.live && state && state.isLoggedIn && window.firebaseReady) PixlyDm.start();
+      } catch (e) {}
+    }, 3000);
+    function setDmFolder(f) { PixlyDm.setFolder(f); }
+    window.setDmFolder = setDmFolder;
+    function acceptDmRequest() { PixlyDm.accept(); }
+    window.acceptDmRequest = acceptDmRequest;
+    function declineDmRequest() { return PixlyDm.decline(); }
+    window.declineDmRequest = declineDmRequest;
+    function blockDmRequestSender() { PixlyDm.blockSender(); }
+    window.blockDmRequestSender = blockDmRequestSender;
+    function retryDmMessage(id) { PixlyDm.retry(id); }
+    window.retryDmMessage = retryDmMessage;
+    function clearDmAttachment() { PixlyDm.clearAttachment(); }
+    window.clearDmAttachment = clearDmAttachment;
 
 
 // --- Login & Auth Handler ---
