@@ -3022,6 +3022,11 @@
     </div>
   </div>
 
+  <style id="photo-edit-crop-css">
+    .photo-crop-handle { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; padding: 0; background: #fff; border: 2px solid #171717; border-radius: 9999px; box-shadow: 0 0 0 10px rgba(0,0,0,0); touch-action: none; cursor: pointer; }
+    #photo-crop-overlay, #photo-crop-box, .photo-crop-handle { touch-action: none; }
+    #photo-edit-canvas-wrap { overflow: hidden; border-radius: 0.75rem; }
+  </style>
   <!-- PHOTO REVIEW + EDIT PHOTO (after Camera or Upload photo from your phone) -->
   <div id="photo-review-overlay" class="hidden fixed inset-0 bg-neutral-950 text-white flex-col" style="display: none; z-index: 70;" role="dialog" aria-modal="true" aria-label="Review photo">
     <div class="flex items-center justify-between px-3 py-3">
@@ -3048,14 +3053,41 @@
       <span class="text-sm font-bold">Edit photo</span>
       <button type="button" id="btn-photo-edit-done" onclick="donePhotoEdit()" class="px-3 py-1 text-sm font-bold rounded-full bg-gradient-to-r from-violet-600 to-pink-500 cursor-pointer">Done</button>
     </div>
-    <div class="flex-1 min-h-0 flex items-center justify-center px-3">
-      <canvas id="photo-edit-canvas" class="max-w-full max-h-full object-contain rounded-xl overflow-hidden" style="max-width: 100%; max-height: 100%;"></canvas>
+    <div id="photo-edit-stage" class="flex-1 min-h-0 flex items-center justify-center px-3 relative">
+      <div id="photo-edit-canvas-wrap" class="relative inline-block max-w-full max-h-full">
+        <canvas id="photo-edit-canvas" class="block max-w-full max-h-full rounded-xl overflow-hidden" style="max-width: 100%; max-height: 100%;"></canvas>
+        <div id="photo-crop-overlay" class="hidden absolute inset-0 z-10" style="touch-action: none;">
+          <div id="photo-crop-box" data-handle="move" class="absolute border-2 border-white" style="box-shadow: 0 0 0 9999px rgba(0,0,0,0.45); touch-action: none; cursor: move;">
+            <button type="button" class="photo-crop-handle" data-handle="nw" aria-label="Resize crop from the top left" style="left:0;top:0;cursor:nwse-resize;"></button>
+            <button type="button" class="photo-crop-handle" data-handle="n" aria-label="Resize crop from the top" style="left:50%;top:0;cursor:ns-resize;"></button>
+            <button type="button" class="photo-crop-handle" data-handle="ne" aria-label="Resize crop from the top right" style="left:100%;top:0;cursor:nesw-resize;"></button>
+            <button type="button" class="photo-crop-handle" data-handle="e" aria-label="Resize crop from the right" style="left:100%;top:50%;cursor:ew-resize;"></button>
+            <button type="button" class="photo-crop-handle" data-handle="se" aria-label="Resize crop from the bottom right" style="left:100%;top:100%;cursor:nwse-resize;"></button>
+            <button type="button" class="photo-crop-handle" data-handle="s" aria-label="Resize crop from the bottom" style="left:50%;top:100%;cursor:ns-resize;"></button>
+            <button type="button" class="photo-crop-handle" data-handle="sw" aria-label="Resize crop from the bottom left" style="left:0;top:100%;cursor:nesw-resize;"></button>
+            <button type="button" class="photo-crop-handle" data-handle="w" aria-label="Resize crop from the left" style="left:0;top:50%;cursor:ew-resize;"></button>
+          </div>
+        </div>
+      </div>
     </div>
     <div class="px-3 pt-3 min-h-[132px]">
       <div id="photo-edit-panel-filter">
         <div id="photo-filter-row" class="flex gap-3 overflow-x-auto pb-1" style="scroll-snap-type: x mandatory; -webkit-overflow-scrolling: touch; scrollbar-width: none;"></div>
         <div id="photo-filter-dots" class="flex items-center justify-center gap-1.5 pt-2" aria-hidden="true"></div>
         <div id="photo-ears-note" class="hidden text-xs text-amber-200 text-center pt-2 px-1"></div>
+      </div>
+      <div id="photo-edit-panel-crop" class="hidden">
+        <div id="photo-crop-ratios" class="flex items-center justify-center gap-2 flex-wrap" role="group" aria-label="Crop ratio">
+          <button type="button" id="btn-photo-crop-ratio-free" data-crop-ratio="free" onclick="setPhotoCropRatio('free')" class="px-3 py-1.5 rounded-full text-xs font-semibold text-white/70 bg-white/10 cursor-pointer" aria-pressed="true">Free</button>
+          <button type="button" id="btn-photo-crop-ratio-1-1" data-crop-ratio="1:1" onclick="setPhotoCropRatio('1:1')" class="px-3 py-1.5 rounded-full text-xs font-semibold text-white/70 bg-white/10 cursor-pointer" aria-pressed="false">1:1</button>
+          <button type="button" id="btn-photo-crop-ratio-4-5" data-crop-ratio="4:5" onclick="setPhotoCropRatio('4:5')" class="px-3 py-1.5 rounded-full text-xs font-semibold text-white/70 bg-white/10 cursor-pointer" aria-pressed="false">4:5</button>
+          <button type="button" id="btn-photo-crop-ratio-16-9" data-crop-ratio="16:9" onclick="setPhotoCropRatio('16:9')" class="px-3 py-1.5 rounded-full text-xs font-semibold text-white/70 bg-white/10 cursor-pointer" aria-pressed="false">16:9</button>
+        </div>
+        <div class="flex items-center justify-center gap-2 pt-3">
+          <button type="button" id="btn-photo-crop-cancel" onclick="cancelPhotoCrop()" class="px-4 py-1.5 rounded-full text-sm font-semibold text-white/85 bg-white/10 hover:bg-white/15 cursor-pointer">Cancel</button>
+          <button type="button" id="btn-photo-crop-apply" onclick="applyPhotoCrop()" class="px-4 py-1.5 rounded-full text-sm font-bold text-white bg-gradient-to-r from-violet-600 to-pink-500 cursor-pointer">Apply</button>
+        </div>
+        <div id="photo-crop-note" class="hidden text-xs text-amber-200 text-center pt-2 px-1"></div>
       </div>
       <div id="photo-edit-panel-ai" class="hidden">
         <form id="photo-ai-form" onsubmit="applyPhotoAiEdit(event)" class="flex items-center gap-2">
@@ -3069,6 +3101,10 @@
       <button type="button" id="btn-photo-tool-filter" onclick="setPhotoEditTool('filter')" class="flex flex-col items-center gap-1 px-4 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer">
         <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><circle cx="9" cy="9" r="5" stroke-width="1.8"/><circle cx="15" cy="9" r="5" stroke-width="1.8"/><circle cx="12" cy="15" r="5" stroke-width="1.8"/></svg>
         <span>Filter</span>
+      </button>
+      <button type="button" id="btn-photo-tool-crop" onclick="setPhotoEditTool('crop')" class="flex flex-col items-center gap-1 px-4 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer">
+        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M6 3v6H3M18 3v6h3M6 21v-6H3M18 21v-6h3M8 8h8v8H8z"/></svg>
+        <span>Crop</span>
       </button>
       <button type="button" id="btn-photo-tool-ai" onclick="setPhotoEditTool('ai')" class="flex flex-col items-center gap-1 px-4 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer">
         <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8L12 3zM18.5 15l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9.9-2.1z"/></svg>
@@ -22014,12 +22050,17 @@ function syncLikedStateToPosts() {
     const PIXLY_PHOTO_FILTERS = [
       { id: 'original', name: 'Original', p: {} },
       { id: 'golden', name: 'Golden Hour', p: { brightness: 1.05, contrast: 1.05, saturate: 1.18, tint: [255, 168, 76, 0.16] } },
+      { id: 'citrus', name: 'Citrus', p: { brightness: 1.08, contrast: 1.08, saturate: 1.22, tint: [255, 210, 70, 0.14] } },
       { id: 'frost', name: 'Frost', p: { brightness: 1.04, contrast: 1.02, saturate: 0.88, tint: [92, 164, 255, 0.17] } },
+      { id: 'ember', name: 'Ember', p: { brightness: 0.96, contrast: 1.12, saturate: 1.15, tint: [210, 70, 40, 0.18] } },
       { id: 'daylight', name: 'Daylight', p: { brightness: 1.2, contrast: 1.03, saturate: 1.06 } },
       { id: 'midnight', name: 'Midnight', p: { brightness: 0.72, contrast: 1.16, saturate: 0.85, tint: [36, 40, 110, 0.14] } },
+      { id: 'forest', name: 'Forest', p: { brightness: 0.98, contrast: 1.08, saturate: 1.12, tint: [40, 110, 70, 0.16] } },
       { id: 'ink', name: 'Ink', p: { grayscale: 1, contrast: 1.2 } },
+      { id: 'mist', name: 'Mist', p: { brightness: 1.08, contrast: 0.88, saturate: 0.78, fade: 0.12, tint: [220, 230, 240, 0.1] } },
       { id: 'retro', name: 'Retro Reel', p: { sepia: 0.55, contrast: 0.9, brightness: 1.05, saturate: 0.85, fade: 0.1 } },
       { id: 'studio', name: 'Studio', p: { brightness: 1.06, contrast: 1.24, saturate: 1.08 } },
+      { id: 'porcelain', name: 'Porcelain', p: { brightness: 1.12, contrast: 0.95, saturate: 0.7, tint: [255, 236, 230, 0.12] } },
       { id: 'bloom', name: 'Pixly Bloom', p: { brightness: 1.05, contrast: 1.04, saturate: 1.1, gradient: [[139, 92, 246], [236, 72, 153], 0.26] } },
       { id: 'puppy', name: 'Puppy ears', p: {}, ears: true }
     ];
@@ -22032,13 +22073,18 @@ function syncLikedStateToPosts() {
       { filter: 'midnight', re: /\b(dark|darker|darken|moody|night|dim|shadowy)\b/i },
       { filter: 'retro', re: /\b(vintage|retro|old|older|film|faded|fade|sepia|nostalgic|70s|80s|90s)\b/i },
       { filter: 'studio', re: /\b(studio|crisp|sharp|clean|pro|professional|contrast|punchy)\b/i },
+      { filter: 'citrus', re: /\b(citrus|lemon|lime|yellow)\b/i },
+      { filter: 'ember', re: /\b(ember|fiery|auburn|copper)\b/i },
+      { filter: 'forest', re: /\b(forest|green|moss|pine)\b/i },
+      { filter: 'mist', re: /\b(mist|misty|haze|hazy|fog)\b/i },
+      { filter: 'porcelain', re: /\b(porcelain|cream|ivory|matte)\b/i },
       { filter: 'bloom', re: /\b(pink|purple|violet|magenta|pixly|pixlynote|brand|bloom|dreamy)\b/i }
     ];
     const pixlyPhotoEdit = {
-      original: '', current: '', name: '', onNext: null,
-      applied: { filter: 'original', faces: null },
-      draft: { filter: 'original', faces: null },
-      tool: 'filter', renderToken: 0, earsBusy: false
+      original: '', current: '', name: '', onNext: null, takenAt: null,
+      applied: { filter: 'original', faces: null, crop: null, stamp: false },
+      draft: { filter: 'original', faces: null, crop: null, stamp: false },
+      tool: 'filter', renderToken: 0, earsBusy: false, cropWork: null, cropDrag: null
     };
     window.pixlyPhotoEdit = pixlyPhotoEdit;
 
@@ -22278,6 +22324,248 @@ function syncLikedStateToPosts() {
     }
 
     // Draws src with the edits onto canvas (created when not given). Returns the canvas.
+    const PIXLY_CROP_MIN_PX = 16;
+    const PIXLY_CROP_MIN_NORM = 0.04;
+    const PIXLY_CROP_RATIOS = {
+      free: null,
+      '1:1': 1,
+      '4:5': 4 / 5,
+      '16:9': 16 / 9
+    };
+
+    function pixlyStampDateParts(d) {
+      const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+      const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+      return { weekday: weekdays[d.getDay()], day: d.getDate(), month: months[d.getMonth()] };
+    }
+    function pixlyFormatPhotoStamp(ms) {
+      let d = new Date(ms);
+      if (isNaN(d.getTime())) d = new Date();
+      const p = pixlyStampDateParts(d);
+      const dateLine = p.weekday + ', ' + p.day + ' ' + p.month;
+      let h = d.getHours() % 12;
+      if (h === 0) h = 12;
+      const m = d.getMinutes();
+      const timeLine = h + ':' + (m < 10 ? '0' : '') + m;
+      return { dateLine: dateLine, timeLine: timeLine, ms: d.getTime() };
+    }
+    window.pixlyFormatPhotoStamp = pixlyFormatPhotoStamp;
+
+    function pixlyDrawPhotoStamp(ctx, w, h, ms) {
+      if (!ctx || !w || !h) return;
+      const stamp = pixlyFormatPhotoStamp(ms);
+      const basis = Math.min(w, h);
+      const timeSize = Math.max(28, Math.round(basis * 0.155));
+      const dateSize = Math.max(11, Math.round(timeSize * 0.28));
+      const top = Math.max(8, Math.round(h * 0.075));
+      const cx = w / 2;
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = '#ffffff';
+      ctx.shadowColor = 'rgba(0,0,0,0.4)';
+      ctx.shadowBlur = Math.max(2, Math.round(timeSize * 0.06));
+      ctx.shadowOffsetY = Math.max(1, Math.round(timeSize * 0.03));
+      ctx.font = '500 ' + dateSize + 'px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
+      ctx.fillText(stamp.dateLine, cx, top);
+      ctx.font = '400 ' + timeSize + 'px "Iowan Old Style", "Palatino Linotype", Palatino, "Times New Roman", Times, serif';
+      ctx.fillText(stamp.timeLine, cx, top + Math.round(dateSize * 1.4));
+      ctx.restore();
+      return stamp;
+    }
+    window.pixlyDrawPhotoStamp = pixlyDrawPhotoStamp;
+
+    function pixlyParseExifAscii(view, offset, len) {
+      if (offset < 0 || offset + len > view.byteLength) return '';
+      let s = '';
+      for (let i = 0; i < len; i++) {
+        const c = view.getUint8(offset + i);
+        if (c === 0) break;
+        if (c >= 32 && c < 127) s += String.fromCharCode(c);
+      }
+      return s;
+    }
+    function pixlyExifDateToMs(str) {
+      const m = /^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/.exec(String(str || ''));
+      if (!m) return null;
+      const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6]));
+      const t = d.getTime();
+      return isNaN(t) ? null : t;
+    }
+    function pixlyReadJpegIfd(view, tiffStart, ifdOffset, little, want) {
+      const start = tiffStart + ifdOffset;
+      if (start < 0 || start + 2 > view.byteLength) return;
+      const count = little ? view.getUint16(start, true) : view.getUint16(start, false);
+      for (let i = 0; i < count; i++) {
+        const e = start + 2 + i * 12;
+        if (e + 12 > view.byteLength) return;
+        const tag = little ? view.getUint16(e, true) : view.getUint16(e, false);
+        const typ = little ? view.getUint16(e + 2, true) : view.getUint16(e + 2, false);
+        const num = little ? view.getUint32(e + 4, true) : view.getUint32(e + 4, false);
+        let val = little ? view.getUint32(e + 8, true) : view.getUint32(e + 8, false);
+        if (tag === 0x8769 && typ === 4) {
+          pixlyReadJpegIfd(view, tiffStart, val, little, want);
+          continue;
+        }
+        if ((tag === 0x9003 || tag === 0x0132) && typ === 2 && num > 0) {
+          const unit = (typ === 2) ? 1 : 1;
+          const byteLen = num * unit;
+          const dataOff = byteLen <= 4 ? (e + 8) : (tiffStart + val);
+          const ascii = pixlyParseExifAscii(view, dataOff, Math.min(byteLen, 32));
+          const ms = pixlyExifDateToMs(ascii);
+          if (ms != null) {
+            if (tag === 0x9003) want.original = ms;
+            else if (want.fallback == null) want.fallback = ms;
+          }
+        }
+      }
+    }
+    function pixlyParseJpegTakenAt(buf) {
+      try {
+        if (!buf || buf.byteLength < 12) return null;
+        const view = new DataView(buf);
+        if (view.getUint16(0, false) !== 0xFFD8) return null;
+        let offset = 2;
+        const len = view.byteLength;
+        while (offset + 4 <= len) {
+          if (view.getUint8(offset) !== 0xFF) break;
+          const marker = view.getUint8(offset + 1);
+          if (marker === 0xDA || marker === 0xD9) break;
+          const size = view.getUint16(offset + 2, false);
+          if (size < 2 || offset + 2 + size > len) break;
+          if (marker === 0xE1 && size >= 14) {
+            const start = offset + 4;
+            const isExif = view.getUint8(start) === 0x45 && view.getUint8(start + 1) === 0x78 && view.getUint8(start + 2) === 0x69 && view.getUint8(start + 3) === 0x66 && view.getUint8(start + 4) === 0 && view.getUint8(start + 5) === 0;
+            if (isExif) {
+              const tiff = start + 6;
+              const endian = view.getUint16(tiff, false);
+              const little = endian === 0x4949;
+              if (endian === 0x4949 || endian === 0x4D4D) {
+                const magic = little ? view.getUint16(tiff + 2, true) : view.getUint16(tiff + 2, false);
+                if (magic === 42) {
+                  const ifd0 = little ? view.getUint32(tiff + 4, true) : view.getUint32(tiff + 4, false);
+                  const want = { original: null, fallback: null };
+                  pixlyReadJpegIfd(view, tiff, ifd0, little, want);
+                  return want.original || want.fallback || null;
+                }
+              }
+            }
+          }
+          offset += 2 + size;
+        }
+        return null;
+      } catch (e) {
+        return null;
+      }
+    }
+    window.pixlyParseJpegTakenAt = pixlyParseJpegTakenAt;
+
+    function pixlyReadPhotoTakenAt(file) {
+      return new Promise((resolve) => {
+        const finish = (ms) => {
+          if (ms == null && file && file.lastModified) ms = file.lastModified;
+          resolve((ms != null && isFinite(ms)) ? Number(ms) : Date.now());
+        };
+        try {
+          if (!file) return finish(null);
+          const type = String(file.type || '');
+          const name = String(file.name || '');
+          const maybeJpeg = type === 'image/jpeg' || type === 'image/jpg' || /\.jpe?g$/i.test(name);
+          if (!maybeJpeg || typeof file.arrayBuffer !== 'function') return finish(file.lastModified || null);
+          file.arrayBuffer().then((buf) => {
+            finish(pixlyParseJpegTakenAt(buf) || file.lastModified || null);
+          }).catch(() => finish(file.lastModified || null));
+        } catch (e) {
+          finish(file && file.lastModified ? file.lastModified : null);
+        }
+      });
+    }
+    window.pixlyReadPhotoTakenAt = pixlyReadPhotoTakenAt;
+
+    function pixlyCopyCrop(c) {
+      if (!c || !isFinite(c.x) || !isFinite(c.y) || !isFinite(c.w) || !isFinite(c.h)) return null;
+      return { x: c.x, y: c.y, w: c.w, h: c.h };
+    }
+    function pixlyHasCrop(c) {
+      if (!c || !isFinite(c.w) || !isFinite(c.h) || c.w <= 0 || c.h <= 0) return false;
+      return c.x > 0.0005 || c.y > 0.0005 || c.w < 0.999 || c.h < 0.999;
+    }
+    function pixlyNormalizeCrop(crop, ratioKey, imgW, imgH) {
+      const W = Math.max(1, imgW || 1);
+      const H = Math.max(1, imgH || 1);
+      let x = 0, y = 0, w = 1, h = 1;
+      if (crop && isFinite(crop.w) && isFinite(crop.h) && crop.w > 0 && crop.h > 0) {
+        x = crop.x; y = crop.y; w = crop.w; h = crop.h;
+      }
+      const aspect = (ratioKey && ratioKey !== 'free') ? PIXLY_CROP_RATIOS[ratioKey] : null;
+      if (aspect && isFinite(aspect) && aspect > 0) {
+        // Normalized width/height is not the pixel aspect on a non-square photo.
+        const pixelAspect = (w * W) / (h * H);
+        let nw, nh;
+        if (pixelAspect > aspect) { nh = h; nw = (nh * H * aspect) / W; }
+        else { nw = w; nh = (nw * W) / (aspect * H); }
+        if (nw > 1) { nh *= 1 / nw; nw = 1; }
+        if (nh > 1) { nw *= 1 / nh; nh = 1; }
+        x = x + (w - nw) / 2;
+        y = y + (h - nh) / 2;
+        w = nw; h = nh;
+      }
+      if (w > 1) w = 1;
+      if (h > 1) h = 1;
+      if (w < PIXLY_CROP_MIN_NORM) w = PIXLY_CROP_MIN_NORM;
+      if (h < PIXLY_CROP_MIN_NORM) h = PIXLY_CROP_MIN_NORM;
+      if (x < 0) x = 0;
+      if (y < 0) y = 0;
+      if (x + w > 1) x = 1 - w;
+      if (y + h > 1) y = 1 - h;
+      if (x < 0) x = 0;
+      if (y < 0) y = 0;
+      // Also reject a crop that would be fewer than MIN_PX on the rendered bitmap.
+      if ((W >= PIXLY_CROP_MIN_PX || H >= PIXLY_CROP_MIN_PX) && (w * W < PIXLY_CROP_MIN_PX || h * H < PIXLY_CROP_MIN_PX)) return null;
+      return { x: x, y: y, w: w, h: h };
+    }
+    window.pixlyNormalizeCrop = pixlyNormalizeCrop;
+    window.pixlyHasCrop = pixlyHasCrop;
+
+    function pixlyDefaultCropForRatio(ratioKey, imgW, imgH) {
+      const aspect = (ratioKey && ratioKey !== 'free') ? PIXLY_CROP_RATIOS[ratioKey] : null;
+      if (!aspect) return { x: 0, y: 0, w: 1, h: 1 };
+      const imgAspect = (imgW || 1) / (imgH || 1);
+      let w = 1, h = 1;
+      if (imgAspect > aspect) { w = aspect / imgAspect; h = 1; } else { w = 1; h = imgAspect / aspect; }
+      return { x: (1 - w) / 2, y: (1 - h) / 2, w: w, h: h };
+    }
+
+    function pixlyCloneEdits(e) {
+      const src = e || {};
+      return {
+        filter: src.filter || 'original',
+        faces: src.faces ? src.faces.slice() : null,
+        crop: pixlyCopyCrop(src.crop),
+        stamp: !!src.stamp,
+        takenAt: (src.takenAt != null && isFinite(src.takenAt)) ? Number(src.takenAt) : (pixlyPhotoEdit.takenAt || null)
+      };
+    }
+    function pixlyBlankEdits() {
+      return { filter: 'original', faces: null, crop: null, stamp: false, takenAt: pixlyPhotoEdit.takenAt || null };
+    }
+
+    function pixlyApplyCropToCanvas(srcCanvas, crop) {
+      const W = srcCanvas.width, H = srcCanvas.height;
+      const n = pixlyNormalizeCrop(crop, 'free', W, H);
+      if (!n || !pixlyHasCrop(n)) return srcCanvas;
+      const sx = Math.round(n.x * W), sy = Math.round(n.y * H);
+      let sw = Math.round(n.w * W), sh = Math.round(n.h * H);
+      if (sx + sw > W) sw = W - sx;
+      if (sy + sh > H) sh = H - sy;
+      if (sw < PIXLY_CROP_MIN_PX || sh < PIXLY_CROP_MIN_PX) return null;
+      const out = document.createElement('canvas');
+      out.width = sw;
+      out.height = sh;
+      out.getContext('2d').drawImage(srcCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
+      return out;
+    }
+
     async function pixlyRenderPhotoToCanvas(src, edits, canvas, maxDim) {
       const img = await pixlyLoadImage(src);
       let w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
@@ -22293,7 +22581,17 @@ function syncLikedStateToPosts() {
       const e = edits || {};
       pixlyApplyFilterPixels(ctx, w, h, pixlyFilterById(e.filter).p);
       if (pixlyIsEarsFilter(e.filter) && e.faces && e.faces.length) pixlyDrawPuppyEars(ctx, w, h, e.faces);
-      return c;
+      let out = c;
+      if (!e.skipCrop) {
+        const cropped = pixlyApplyCropToCanvas(c, e.crop);
+        if (!cropped) return null;
+        out = cropped;
+      }
+      if (e.stamp && !e.skipStamp) {
+        const ms = (e.takenAt != null && isFinite(e.takenAt)) ? Number(e.takenAt) : (pixlyPhotoEdit.takenAt || Date.now());
+        pixlyDrawPhotoStamp(out.getContext('2d', { willReadFrequently: true }), out.width, out.height, ms);
+      }
+      return out;
     }
 
     // Returns a JPEG data URL of the edited photo, or null on any failure.
@@ -22302,8 +22600,11 @@ function syncLikedStateToPosts() {
         const e = edits || {};
         const hasColor = e.filter && e.filter !== 'original' && !pixlyIsEarsFilter(e.filter);
         const hasEars = pixlyIsEarsFilter(e.filter) && e.faces && e.faces.length;
-        if (!hasColor && !hasEars) return src;
+        const hasCrop = typeof pixlyHasCrop === 'function' && pixlyHasCrop(e.crop);
+        const hasStamp = !!e.stamp;
+        if (!hasColor && !hasEars && !hasCrop && !hasStamp) return src;
         const c = await pixlyRenderPhotoToCanvas(src, e);
+        if (!c) return null;
         return c.toDataURL('image/jpeg', PIXLY_PHOTO_JPEG_QUALITY);
       } catch (err) {
         return null;
@@ -22321,7 +22622,7 @@ function syncLikedStateToPosts() {
       const el = document.getElementById(id);
       if (!el) return;
       el.textContent = text || '';
-      if (id === 'photo-review-note' || id === 'photo-ears-note') el.classList.toggle('hidden', !text);
+      if (id === 'photo-review-note' || id === 'photo-ears-note' || id === 'photo-crop-note') el.classList.toggle('hidden', !text);
     }
 
     function openPhotoReview(dataUrl, opts) {
@@ -22332,8 +22633,11 @@ function syncLikedStateToPosts() {
         pixlyPhotoEdit.current = dataUrl;
         pixlyPhotoEdit.name = o.name || '';
         pixlyPhotoEdit.onNext = typeof o.onNext === 'function' ? o.onNext : null;
-        pixlyPhotoEdit.applied = { filter: 'original', faces: null };
-        pixlyPhotoEdit.draft = { filter: 'original', faces: null };
+        pixlyPhotoEdit.takenAt = (o.takenAt != null && isFinite(o.takenAt)) ? Number(o.takenAt) : Date.now();
+        pixlyPhotoEdit.applied = pixlyBlankEdits();
+        pixlyPhotoEdit.draft = pixlyBlankEdits();
+        pixlyPhotoEdit.cropWork = null;
+        pixlyPhotoEdit.cropDrag = null;
         pixlyPhotoEdit.renderToken++;
         const img = document.getElementById('photo-review-img');
         if (img) img.src = dataUrl;
@@ -22382,12 +22686,18 @@ function syncLikedStateToPosts() {
       const canvas = document.getElementById('photo-edit-canvas');
       if (!canvas || !pixlyPhotoEdit.original) return;
       try {
-        const off = await pixlyRenderPhotoToCanvas(pixlyPhotoEdit.original, pixlyPhotoEdit.draft);
+        const edits = pixlyCloneEdits(pixlyPhotoEdit.draft);
+        if (pixlyPhotoEdit.tool === 'crop') { edits.skipCrop = true; edits.skipStamp = true; }
+        const off = await pixlyRenderPhotoToCanvas(pixlyPhotoEdit.original, edits);
         if (token !== pixlyPhotoEdit.renderToken) return;
+        if (!off) return;
         canvas.width = off.width; canvas.height = off.height;
         canvas.getContext('2d').drawImage(off, 0, 0);
         canvas.dataset.filter = pixlyPhotoEdit.draft.filter || 'original';
         canvas.dataset.ears = (pixlyPhotoEdit.draft.faces && pixlyPhotoEdit.draft.faces.length) ? '1' : '0';
+        canvas.dataset.crop = pixlyHasCrop(pixlyPhotoEdit.draft.crop) ? '1' : '0';
+        canvas.dataset.stamp = pixlyPhotoEdit.draft.stamp ? '1' : '0';
+        if (pixlyPhotoEdit.tool === 'crop') pixlyLayoutCropOverlay();
       } catch (e) {}
     }
 
@@ -22453,7 +22763,13 @@ function syncLikedStateToPosts() {
           <span class="photo-filter-box w-16 h-16 rounded-xl overflow-hidden border-2 border-transparent"><img class="w-full h-full object-cover bg-white/10" alt=""></span>
           <span class="photo-filter-name text-[11px] whitespace-nowrap text-white/70 font-medium">${f.name}</span>
         </button>`).join('');
+      const stampBtn = `<button type="button" id="btn-photo-stamp" class="photo-stamp-thumb flex flex-col items-center gap-1 flex-shrink-0 cursor-pointer" style="scroll-snap-align: center;" onclick="togglePhotoDateStamp()" aria-pressed="false" aria-label="Date and time stamp">
+          <span class="photo-filter-box w-16 h-16 rounded-xl overflow-hidden border-2 border-transparent"><img class="w-full h-full object-cover bg-white/10" alt=""></span>
+          <span class="photo-filter-name text-[11px] whitespace-nowrap text-white/70 font-medium">Date &amp; time</span>
+        </button>`;
+      row.insertAdjacentHTML('beforeend', stampBtn);
       pixlyMarkSelectedFilter();
+      pixlyMarkStampTile();
       const src = pixlyPhotoEdit.original;
       if (!src) return;
       for (const f of PIXLY_PHOTO_FILTERS) {
@@ -22473,13 +22789,268 @@ function syncLikedStateToPosts() {
           if (img) img.src = out.toDataURL('image/jpeg', 0.7);
         } catch (e) {}
       }
+      try {
+        const stampEdits = { filter: 'original', stamp: true, skipCrop: true, takenAt: pixlyPhotoEdit.takenAt || Date.now() };
+        const sc = await pixlyRenderPhotoToCanvas(src, stampEdits, null, 96);
+        if (src !== pixlyPhotoEdit.original) return;
+        const simg = row.querySelector('#btn-photo-stamp img');
+        if (simg && sc) simg.src = sc.toDataURL('image/jpeg', 0.7);
+      } catch (e) {}
+    }
+
+    function pixlyCropImageSize() {
+      const c = document.getElementById('photo-edit-canvas');
+      if (c && c.width > 1 && c.height > 1) return { w: c.width, h: c.height };
+      return { w: 1, h: 1 };
+    }
+    function pixlySetCropNote(text) {
+      pixlySetNote('photo-crop-note', text || '');
+    }
+    function pixlySyncCropRatioButtons() {
+      const cur = (pixlyPhotoEdit.cropWork && pixlyPhotoEdit.cropWork.ratio) || 'free';
+      document.querySelectorAll('#photo-crop-ratios [data-crop-ratio]').forEach((btn) => {
+        const on = btn.getAttribute('data-crop-ratio') === cur;
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        btn.classList.toggle('bg-white/20', on);
+        btn.classList.toggle('text-white', on);
+        btn.classList.toggle('font-bold', on);
+        btn.classList.toggle('text-white/70', !on);
+      });
+    }
+    function pixlyLayoutCropOverlay() {
+      const wrap = document.getElementById('photo-edit-canvas-wrap');
+      const canvas = document.getElementById('photo-edit-canvas');
+      const overlay = document.getElementById('photo-crop-overlay');
+      const box = document.getElementById('photo-crop-box');
+      if (!wrap || !canvas || !overlay || !box) return;
+      const cw = canvas.clientWidth || canvas.width;
+      const ch = canvas.clientHeight || canvas.height;
+      wrap.style.width = cw + 'px';
+      wrap.style.height = ch + 'px';
+      const work = pixlyPhotoEdit.cropWork || pixlyDefaultCropForRatio('free', canvas.width, canvas.height);
+      const left = work.x * cw;
+      const top = work.y * ch;
+      const width = work.w * cw;
+      const height = work.h * ch;
+      box.style.left = left + 'px';
+      box.style.top = top + 'px';
+      box.style.width = width + 'px';
+      box.style.height = height + 'px';
+    }
+    function pixlyShowCropOverlay(show) {
+      const overlay = document.getElementById('photo-crop-overlay');
+      if (overlay) overlay.classList.toggle('hidden', !show);
+      if (show) {
+        requestAnimationFrame(() => pixlyLayoutCropOverlay());
+        setTimeout(pixlyLayoutCropOverlay, 40);
+      }
+    }
+    function setPhotoCropRatio(ratioKey) {
+      try {
+        const key = PIXLY_CROP_RATIOS.hasOwnProperty(ratioKey) ? ratioKey : 'free';
+        const size = pixlyCropImageSize();
+        const base = pixlyPhotoEdit.cropWork || pixlyDefaultCropForRatio('free', size.w, size.h);
+        let next;
+        if (key === 'free') {
+          next = pixlyNormalizeCrop(base, 'free', size.w, size.h) || pixlyDefaultCropForRatio('free', size.w, size.h);
+        } else {
+          // Keep center, fit the requested aspect inside the image.
+          next = pixlyNormalizeCrop(base, key, size.w, size.h);
+          if (!next) next = pixlyDefaultCropForRatio(key, size.w, size.h);
+        }
+        pixlyPhotoEdit.cropWork = { x: next.x, y: next.y, w: next.w, h: next.h, ratio: key };
+        pixlySyncCropRatioButtons();
+        pixlyLayoutCropOverlay();
+        pixlySetCropNote('');
+      } catch (e) {}
+    }
+    window.setPhotoCropRatio = setPhotoCropRatio;
+
+    function applyPhotoCrop() {
+      try {
+        const size = pixlyCropImageSize();
+        const work = pixlyPhotoEdit.cropWork;
+        if (!work) {
+          pixlySetCropNote('Choose a crop area first.');
+          return false;
+        }
+        if (work.w * size.w < PIXLY_CROP_MIN_PX || work.h * size.h < PIXLY_CROP_MIN_PX || work.w < PIXLY_CROP_MIN_NORM || work.h < PIXLY_CROP_MIN_NORM) {
+          pixlySetCropNote('That crop is too small. Try a larger area.');
+          return false;
+        }
+        const next = pixlyNormalizeCrop(work, work.ratio || 'free', size.w, size.h);
+        if (!next) {
+          pixlySetCropNote('That crop is too small. Try a larger area.');
+          return false;
+        }
+        pixlyPhotoEdit.draft.crop = pixlyHasCrop(next) ? pixlyCopyCrop(next) : null;
+        pixlyPhotoEdit.cropWork = { x: next.x, y: next.y, w: next.w, h: next.h, ratio: work.ratio || 'free' };
+        pixlySetCropNote('');
+        setPhotoEditTool('filter');
+        return true;
+      } catch (e) {
+        pixlySetCropNote('That crop could not be applied.');
+        return false;
+      }
+    }
+    window.applyPhotoCrop = applyPhotoCrop;
+
+    function cancelPhotoCrop() {
+      try {
+        const size = pixlyCropImageSize();
+        const prev = pixlyPhotoEdit.draft.crop;
+        const next = prev ? (pixlyNormalizeCrop(prev, 'free', size.w, size.h) || pixlyDefaultCropForRatio('free', size.w, size.h)) : pixlyDefaultCropForRatio('free', size.w, size.h);
+        pixlyPhotoEdit.cropWork = { x: next.x, y: next.y, w: next.w, h: next.h, ratio: 'free' };
+        pixlySyncCropRatioButtons();
+        pixlyLayoutCropOverlay();
+        pixlySetCropNote('');
+        return true;
+      } catch (e) {
+        return false;
+      }
+    }
+    window.cancelPhotoCrop = cancelPhotoCrop;
+
+    function pixlyBeginCropSession() {
+      const size = pixlyCropImageSize();
+      const prev = pixlyPhotoEdit.draft.crop;
+      const next = prev ? (pixlyNormalizeCrop(prev, 'free', size.w, size.h) || pixlyDefaultCropForRatio('free', size.w, size.h)) : pixlyDefaultCropForRatio('free', size.w, size.h);
+      pixlyPhotoEdit.cropWork = { x: next.x, y: next.y, w: next.w, h: next.h, ratio: 'free' };
+      pixlySyncCropRatioButtons();
+      pixlySetCropNote('');
+      pixlyShowCropOverlay(true);
+    }
+
+    function pixlyOnCropPointerDown(ev) {
+      try {
+        if (!pixlyPhotoEdit.cropWork) return;
+        const handle = ev.currentTarget && ev.currentTarget.getAttribute && ev.currentTarget.getAttribute('data-handle');
+        const mode = handle || 'move';
+        const wrap = document.getElementById('photo-edit-canvas-wrap');
+        if (!wrap) return;
+        const rect = wrap.getBoundingClientRect();
+        if (rect.width < 2 || rect.height < 2) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        try { ev.currentTarget.setPointerCapture(ev.pointerId); } catch (e) {}
+        pixlyPhotoEdit.cropDrag = {
+          mode: mode,
+          startX: ev.clientX,
+          startY: ev.clientY,
+          orig: pixlyCopyCrop(pixlyPhotoEdit.cropWork),
+          ratio: pixlyPhotoEdit.cropWork.ratio || 'free',
+          wrapW: rect.width,
+          wrapH: rect.height
+        };
+      } catch (e) {}
+    }
+    function pixlyOnCropPointerMove(ev) {
+      const drag = pixlyPhotoEdit.cropDrag;
+      if (!drag) return;
+      try {
+        ev.preventDefault();
+        const dx = (ev.clientX - drag.startX) / drag.wrapW;
+        const dy = (ev.clientY - drag.startY) / drag.wrapH;
+        const o = drag.orig;
+        let x = o.x, y = o.y, w = o.w, h = o.h;
+        const mode = drag.mode;
+        const aspect = (drag.ratio && drag.ratio !== 'free') ? PIXLY_CROP_RATIOS[drag.ratio] : null;
+        if (mode === 'move') {
+          x = o.x + dx; y = o.y + dy;
+          if (x < 0) x = 0;
+          if (y < 0) y = 0;
+          if (x + w > 1) x = 1 - w;
+          if (y + h > 1) y = 1 - h;
+        } else {
+          const moveL = /w/.test(mode), moveR = /e/.test(mode), moveT = /n/.test(mode), moveB = /s/.test(mode);
+          if (moveL) { x = o.x + dx; w = o.w - dx; }
+          if (moveR) { w = o.w + dx; }
+          if (moveT) { y = o.y + dy; h = o.h - dy; }
+          if (moveB) { h = o.h + dy; }
+          if (w < PIXLY_CROP_MIN_NORM) { if (moveL) x = o.x + o.w - PIXLY_CROP_MIN_NORM; w = PIXLY_CROP_MIN_NORM; }
+          if (h < PIXLY_CROP_MIN_NORM) { if (moveT) y = o.y + o.h - PIXLY_CROP_MIN_NORM; h = PIXLY_CROP_MIN_NORM; }
+          if (aspect) {
+            // Adjust the changing sides to keep the ratio.
+            if ((moveL || moveR) && !(moveT || moveB)) {
+              const nh = w / aspect;
+              y = o.y + (o.h - nh) / 2;
+              h = nh;
+            } else if ((moveT || moveB) && !(moveL || moveR)) {
+              const nw = h * aspect;
+              x = o.x + (o.w - nw) / 2;
+              w = nw;
+            } else {
+              // Corner: drive height from width.
+              h = w / aspect;
+              if (moveT) y = o.y + o.h - h;
+            }
+          }
+          if (x < 0) { w += x; x = 0; }
+          if (y < 0) { h += y; y = 0; }
+          if (x + w > 1) w = 1 - x;
+          if (y + h > 1) h = 1 - y;
+        }
+        const size = pixlyCropImageSize();
+        const next = pixlyNormalizeCrop({ x: x, y: y, w: w, h: h }, 'free', size.w, size.h);
+        if (!next) return;
+        // Keep the chosen ratio tag even if we normalized freely during a drag;
+        // ratio is reapplied on ratio-button clicks and on Apply.
+        pixlyPhotoEdit.cropWork = { x: next.x, y: next.y, w: next.w, h: next.h, ratio: drag.ratio };
+        pixlyLayoutCropOverlay();
+      } catch (e) {}
+    }
+    function pixlyOnCropPointerUp(ev) {
+      if (!pixlyPhotoEdit.cropDrag) return;
+      try { ev.preventDefault(); } catch (e) {}
+      pixlyPhotoEdit.cropDrag = null;
+    }
+    function pixlyBindCropHandles() {
+      const overlay = document.getElementById('photo-crop-overlay');
+      const box = document.getElementById('photo-crop-box');
+      if (!overlay || overlay.dataset.bound === '1') return;
+      overlay.dataset.bound = '1';
+      const handles = overlay.querySelectorAll('[data-handle]');
+      handles.forEach((el) => {
+        el.addEventListener('pointerdown', pixlyOnCropPointerDown);
+        el.addEventListener('pointermove', pixlyOnCropPointerMove);
+        el.addEventListener('pointerup', pixlyOnCropPointerUp);
+        el.addEventListener('pointercancel', pixlyOnCropPointerUp);
+      });
+      if (box) {
+        box.addEventListener('pointerdown', pixlyOnCropPointerDown);
+        box.addEventListener('pointermove', pixlyOnCropPointerMove);
+        box.addEventListener('pointerup', pixlyOnCropPointerUp);
+        box.addEventListener('pointercancel', pixlyOnCropPointerUp);
+      }
+    }
+
+    function togglePhotoDateStamp(force) {
+      try {
+        const on = (typeof force === 'boolean') ? force : !pixlyPhotoEdit.draft.stamp;
+        pixlyPhotoEdit.draft.stamp = !!on;
+        pixlyMarkStampTile();
+        return pixlyRefreshEditCanvas();
+      } catch (e) {}
+    }
+    window.togglePhotoDateStamp = togglePhotoDateStamp;
+
+    function pixlyMarkStampTile() {
+      const btn = document.getElementById('btn-photo-stamp');
+      if (!btn) return;
+      const on = !!pixlyPhotoEdit.draft.stamp;
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      const box = btn.querySelector('.photo-filter-box');
+      if (box) box.className = 'photo-filter-box w-16 h-16 rounded-xl overflow-hidden border-2 ' + (on ? 'border-pink-400' : 'border-transparent');
+      const label = btn.querySelector('.photo-filter-name');
+      if (label) label.className = 'photo-filter-name text-[11px] whitespace-nowrap ' + (on ? 'text-white font-bold' : 'text-white/70 font-medium');
     }
 
     function setPhotoEditTool(tool) {
       try {
-        const t = (tool === 'ai') ? 'ai' : 'filter';
+        const t = (tool === 'ai' || tool === 'crop') ? tool : 'filter';
+        const prev = pixlyPhotoEdit.tool;
         pixlyPhotoEdit.tool = t;
-        ['filter', 'ai'].forEach((k) => {
+        ['filter', 'crop', 'ai'].forEach((k) => {
           const panel = document.getElementById('photo-edit-panel-' + k);
           if (panel) panel.classList.toggle('hidden', k !== t);
           const btn = document.getElementById('btn-photo-tool-' + k);
@@ -22489,10 +23060,21 @@ function syncLikedStateToPosts() {
             btn.setAttribute('aria-pressed', k === t ? 'true' : 'false');
           }
         });
+        if (t === 'crop') {
+          pixlyBindCropHandles();
+          pixlyBeginCropSession();
+        } else {
+          pixlyShowCropOverlay(false);
+          pixlyPhotoEdit.cropDrag = null;
+          if (prev === 'crop' && t !== 'crop') {
+            // Leaving Crop without Apply drops the in-progress rectangle.
+          }
+        }
         if (t === 'ai') {
           const inp = document.getElementById('photo-ai-input');
           if (inp) { try { inp.focus(); } catch (e) {} }
         }
+        pixlyRefreshEditCanvas();
       } catch (e) {}
     }
     window.setPhotoEditTool = setPhotoEditTool;
@@ -22500,23 +23082,23 @@ function syncLikedStateToPosts() {
     function openPhotoEditor() {
       try {
         if (!pixlyPhotoEdit.original) return;
-        pixlyPhotoEdit.draft = {
-          filter: pixlyPhotoEdit.applied.filter || 'original',
-          faces: pixlyPhotoEdit.applied.faces ? pixlyPhotoEdit.applied.faces.slice() : null
-        };
+        pixlyPhotoEdit.draft = pixlyCloneEdits(pixlyPhotoEdit.applied);
         const inp = document.getElementById('photo-ai-input');
         if (inp) inp.value = '';
         pixlySetNote('photo-ai-note', 'Try warm, cool, bright, dark, b&w, vintage, studio or pink.');
         pixlySetNote('photo-ears-note', '');
+        pixlySetCropNote('');
         pixlyShowOverlay('photo-edit-overlay', true);
         pixlyPhotoEdit.tool = 'filter';
-        ['filter', 'ai'].forEach((k) => {
+        pixlyShowCropOverlay(false);
+        ['filter', 'crop', 'ai'].forEach((k) => {
           const panel = document.getElementById('photo-edit-panel-' + k);
           if (panel) panel.classList.toggle('hidden', k !== 'filter');
           const btn = document.getElementById('btn-photo-tool-' + k);
           if (btn) {
             btn.classList.toggle('bg-white/15', k === 'filter');
             btn.classList.toggle('text-pink-300', k === 'filter');
+            btn.setAttribute('aria-pressed', k === 'filter' ? 'true' : 'false');
           }
         });
         pixlyBuildFilterRow();
@@ -22653,10 +23235,10 @@ function syncLikedStateToPosts() {
     function cancelPhotoEdit() {
       try {
         pixlyPhotoEdit.renderToken++;
-        pixlyPhotoEdit.draft = {
-          filter: pixlyPhotoEdit.applied.filter || 'original',
-          faces: pixlyPhotoEdit.applied.faces ? pixlyPhotoEdit.applied.faces.slice() : null
-        };
+        pixlyPhotoEdit.draft = pixlyCloneEdits(pixlyPhotoEdit.applied);
+        pixlyPhotoEdit.cropWork = null;
+        pixlyPhotoEdit.cropDrag = null;
+        pixlyShowCropOverlay(false);
         pixlyShowOverlay('photo-edit-overlay', false);
       } catch (e) {}
     }
@@ -22664,10 +23246,7 @@ function syncLikedStateToPosts() {
 
     async function donePhotoEdit() {
       try {
-        const draft = {
-          filter: pixlyPhotoEdit.draft.filter || 'original',
-          faces: pixlyPhotoEdit.draft.faces ? pixlyPhotoEdit.draft.faces.slice() : null
-        };
+        const draft = pixlyCloneEdits(pixlyPhotoEdit.draft);
         const src = pixlyPhotoEdit.original;
         const out = await renderPhotoEdit(src, draft);
         if (src !== pixlyPhotoEdit.original) return;
@@ -35991,18 +36570,22 @@ function syncLikedStateToPosts() {
         function handlePostImageFile(file) {
           if (!file) return;
           showToast('Loading photo into creation wizard...');
-          compressImage(file, (dataUrl) => {
-            let reviewing = false;
-            try {
-              if (typeof openPhotoReview === 'function') {
-                reviewing = openPhotoReview(dataUrl, {
-                  name: file.name || '',
-                  onNext: (finalUrl) => applyPostImageToWizard(finalUrl, file)
-                });
-              }
-            } catch (e) { reviewing = false; }
-            if (!reviewing) applyPostImageToWizard(dataUrl, file);
-          }, 800);
+          const takenP = (typeof pixlyReadPhotoTakenAt === 'function') ? pixlyReadPhotoTakenAt(file) : Promise.resolve(file.lastModified || Date.now());
+          takenP.then((takenAt) => {
+            compressImage(file, (dataUrl) => {
+              let reviewing = false;
+              try {
+                if (typeof openPhotoReview === 'function') {
+                  reviewing = openPhotoReview(dataUrl, {
+                    name: file.name || '',
+                    takenAt: takenAt,
+                    onNext: (finalUrl) => applyPostImageToWizard(finalUrl, file)
+                  });
+                }
+              } catch (e) { reviewing = false; }
+              if (!reviewing) applyPostImageToWizard(dataUrl, file);
+            }, 800);
+          });
         }
 
         function applyPostImageToWizard(dataUrl, file) {
