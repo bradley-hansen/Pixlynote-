@@ -119,8 +119,26 @@ async function installAuthModel(page, opts) {
           const acc = M.accounts[p.slice(9)];
           return acc ? { exists: () => true, data: () => ({ username: acc.username }) } : { exists: () => false, data: () => ({}) };
         }
+        // Migrated Auth login: handleLoginAction only calls afterPassword when users/{username} has uid + authEmail.
+        if (p.indexOf('users/') === 0) {
+          const uname = p.slice(6);
+          const uid = Object.keys(M.accounts).find((k) => M.accounts[k].username === uname);
+          if (uid) {
+            return { exists: () => true, data: () => ({ username: uname, uid, authEmail: uname + '@users.pixlynote.test' }) };
+          }
+        }
         return { exists: () => false, data: () => ({}) };
-      }
+      },
+      signInWithEmailAndPassword: async (auth, email, secret) => {
+        const uname = String(email || '').split('@')[0];
+        const uid = Object.keys(M.accounts).find((k) => M.accounts[k].username === uname);
+        if (!uid || secret !== 'pixlynote_v1:TestPass123!') throw Object.assign(new Error('bad'), { code: 'auth/invalid-credential' });
+        const user = accountUser(uid);
+        window.firebase.auth.currentUser = user;
+        if (auth) auth.currentUser = user;
+        return { user };
+      },
+      createUserWithEmailAndPassword: async () => { throw Object.assign(new Error('not in this test'), { code: 'auth/operation-not-allowed' }); }
     });
     window.firebaseReady = true;
     if (window.pixlyGuard._contactOwners && opts.emailOwners) {
