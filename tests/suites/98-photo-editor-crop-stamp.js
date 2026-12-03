@@ -387,7 +387,7 @@ module.exports = {
       }
     },
     {
-      name: 'Photo editor: crop maths uses the ORIGINAL photo, so a slow preview re-render cannot give a wrong ratio (1:1 Apply, then 4:5 right away, 700 ms render delay)',
+      name: 'Photo editor: crop maths uses the ORIGINAL photo, so a slow preview re-render cannot give a wrong ratio (1:1 Apply, then 4:5 right away, slow render)',
       accounts: ['personal'],
       covers: CROP_COVERS,
       async run({ page, h, a }) {
@@ -403,7 +403,7 @@ module.exports = {
             if (typeof o !== 'function') return false;
             window.__pixlyRealRender = o;
             window.pixlyRenderPhotoToCanvas = async function () {
-              await new Promise((r) => setTimeout(r, 700));
+              await new Promise((r) => setTimeout(r, 1500));
               return o.apply(this, arguments);
             };
             return true;
@@ -422,12 +422,17 @@ module.exports = {
             const c = document.getElementById('photo-edit-canvas');
             return !!c && c.height > 0 && Math.abs(c.width / c.height - 1) < 0.03 && c.dataset.crop === '1';
           }, null, { timeout: 6000 });
-          // Re-enter Crop and pick 4:5 at once. The uncropped re-render takes 700 ms, so the canvas still shows the square.
-          await page.click('#btn-photo-tool-crop');
-          await page.click('#btn-photo-crop-ratio-4-5');
-          const stale = await page.evaluate(() => { const c = document.getElementById('photo-edit-canvas'); return { w: c.width, h: c.height }; });
-          a.ok(Math.abs(stale.w / stale.h - 1) < 0.03, 'precondition: the preview is still the old square crop when 4:5 is picked: ' + JSON.stringify(stale));
-          a.ok(await page.evaluate(() => applyPhotoCrop()), 'Apply accepts 4:5');
+          // Re-enter Crop, pick 4:5 and Apply in ONE synchronous page step (no test-runner latency in between), while the
+          // uncropped re-render is still pending behind the 1500 ms delay: the canvas still shows the old square crop.
+          const stale = await page.evaluate(() => {
+            document.getElementById('btn-photo-tool-crop').click();
+            document.getElementById('btn-photo-crop-ratio-4-5').click();
+            const c = document.getElementById('photo-edit-canvas');
+            const size = { w: c.width, h: c.height };
+            return { size, ok: applyPhotoCrop() };
+          });
+          a.ok(Math.abs(stale.size.w / stale.size.h - 1) < 0.03, 'precondition: the preview is still the old square crop when 4:5 is picked: ' + JSON.stringify(stale.size));
+          a.ok(stale.ok, 'Apply accepts 4:5');
           await page.waitForFunction(() => {
             const c = document.getElementById('photo-edit-canvas');
             return !!c && c.height > 0 && Math.abs(c.width / c.height - 0.8) < 0.04;
