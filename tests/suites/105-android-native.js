@@ -694,6 +694,49 @@ const CAMERA_TESTS = [
     }
   },
   {
+    name: 'Android app passkeys: an instant NotAllowedError is explained (not "canceled"); a slow one is a real cancel; the website keeps its wording',
+    accounts: ['signed-out'],
+    covers: [],
+    async run({ page, a }) {
+      const p2 = await openNativePage(page);
+      try {
+        const msg = (ms) => p2.evaluate((ms) => window.pixlyNative.passkeyNotAllowedMessage(Date.now() - ms, new Error('x')), ms);
+        a.match(await msg(200), /Passkeys aren't working in the app yet/, 'instant refusal explained');
+        a.equal(await msg(8000), '', 'a slow refusal is the person canceling: normal wording');
+        a.equal((p2._errors || []).length, 0, 'no page errors: ' + (p2._errors || []).join(' | '));
+      } finally { await p2.close(); }
+      const w = await openNativePage(page, { web: true });
+      try {
+        a.equal(await w.evaluate(() => window.pixlyNative.passkeyNotAllowedMessage(Date.now() - 100, new Error('x'))), '', 'website: unchanged wording');
+      } finally { await w.close(); }
+    }
+  },
+  {
+    name: 'Android app passkeys: assetlinks.json links com.pixlynote.app (upload + debug certs) to the site and Jekyll will publish it',
+    accounts: ['signed-out'],
+    covers: [],
+    async run({ a }) {
+      const fs = require('fs'); const path = require('path');
+      const root = path.resolve(__dirname, '..', '..');
+      const links = JSON.parse(fs.readFileSync(path.join(root, '.well-known', 'assetlinks.json'), 'utf8'));
+      a.ok(Array.isArray(links) && links.length >= 1, 'a statement list');
+      const st = links.find((l) => l.target && l.target.package_name === 'com.pixlynote.app');
+      a.ok(st, 'statement for com.pixlynote.app');
+      a.equal(st.target.namespace, 'android_app', 'android_app namespace');
+      a.ok(st.relation.includes('delegate_permission/common.get_login_creds'), 'get_login_creds (passkeys / Credential Manager)');
+      a.ok(st.relation.includes('delegate_permission/common.handle_all_urls'), 'handle_all_urls');
+      const fps = st.target.sha256_cert_fingerprints;
+      a.ok(fps.every((f) => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(f)), 'fingerprints are 32 uppercase hex bytes');
+      a.ok(fps.includes('94:A1:77:E1:56:1A:45:BD:DA:FC:FB:F7:CC:A4:27:88:ED:4F:95:01:31:09:A5:49:0A:03:B0:DA:54:E8:75:28'), 'upload key cert');
+      a.ok(fps.includes('A2:3E:45:47:31:52:AA:55:4C:12:24:D4:8C:57:E5:47:29:1E:3B:6E:F6:2A:26:DB:EA:84:E4:B3:35:D0:D5:B0'), 'debug cert');
+      a.equal(new Set(fps).size, fps.length, 'no duplicates');
+      const cfg = fs.readFileSync(path.join(root, '_config.yml'), 'utf8');
+      a.ok(/^include:\s*\n\s*-\s*\.well-known\s*$/m.test(cfg), 'Jekyll _config.yml includes .well-known');
+      a.ok(!/^(theme|plugins|exclude|baseurl|url):/m.test(cfg), '_config.yml changes nothing else about the site');
+      a.ok(!fs.existsSync(path.join(root, '.nojekyll')), 'Jekyll stays on (the site\'s .md pages keep working)');
+    }
+  },
+  {
     name: 'Android app camera: profile/sign-up photo offers Take photo / Choose from library / Cancel',
     accounts: ['signed-out'],
     covers: [],

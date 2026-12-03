@@ -32320,9 +32320,14 @@ function syncLikedStateToPosts() {
         }
         const op = o.data.options;
         let cred;
+        const askedAt = Date.now();
         try {
           cred = await navigator.credentials.get({ publicKey: { challenge: unb64u(op.challenge), rpId: op.rpId, timeout: op.timeout, userVerification: op.userVerification, allowCredentials: (op.allowCredentials || []).map((c) => ({ type: 'public-key', id: unb64u(c.id), transports: c.transports && c.transports.length ? c.transports : undefined })) } });
-        } catch (e) { return { ok: false, message: e && e.name === 'NotAllowedError' ? 'Passkey login was canceled.' : "That passkey didn't work. Log in with your password." }; }
+        } catch (e) {
+          // Android app only: Android refuses at once (before anyone could cancel) when the app is not linked to the site.
+          const hint = e && e.name === 'NotAllowedError' && window.pixlyNative && window.pixlyNative.passkeyNotAllowedMessage ? window.pixlyNative.passkeyNotAllowedMessage(askedAt, e) : '';
+          return { ok: false, message: hint || (e && e.name === 'NotAllowedError' ? 'Passkey login was canceled.' : "That passkey didn't work. Log in with your password.") };
+        }
         if (!cred || !cred.response) return { ok: false, message: 'Passkey login was canceled.' };
         const r = cred.response;
         const v = await post('/passkey/login/verify', { username: u, credential: { id: cred.id, clientDataJSON: b64u(r.clientDataJSON), authenticatorData: b64u(r.authenticatorData), signature: b64u(r.signature), userHandle: r.userHandle ? b64u(r.userHandle) : '' } });
@@ -50318,7 +50323,18 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       setTimeout(function () { pushTick(); }, 1500);
     }
 
+    // Passkeys in the app: a NotAllowedError within 1.5 s cannot be the person canceling. It means Android could not link
+    // this app to pixlynote.com (/.well-known/assetlinks.json) or the passkey sheet could not open. Log it, say so plainly.
+    function passkeyNotAllowedMessage(startedAt, err) {
+      if (!isNative()) return '';
+      var took = Date.now() - (Number(startedAt) || Date.now());
+      try { console.error('[pixlyNative.passkey] NotAllowedError after ' + took + ' ms', err && err.message); } catch (e) {}
+      if (took > 1500) return '';
+      return "Passkeys aren't working in the app yet. Log in with your password or Google instead.";
+    }
+
     window.pixlyNative = {
+      passkeyNotAllowedMessage: passkeyNotAllowedMessage,
       isNative: isNative,
       _u: { cap: cap, isNative: isNative, plugin: plugin, errText: errText, authError: authError, toast: toast, readJson: readJson, writeJson: writeJson },
       push: { active: pushActive, tick: pushTick, enable: function () { var p = plugin('PushNotifications'); return p ? enablePush(p) : Promise.resolve('unavailable'); }, openFromPush: openFromPush, _state: push },
