@@ -482,6 +482,121 @@ module.exports = {
           await page.evaluate(() => { if (typeof closeCreatePostModal === 'function') closeCreatePostModal(); });
         }
       }
+    },
+    {
+      name: 'Photo editor: preview keeps the photo aspect at 390, 768 and 1280 widths for portrait, landscape, square and cropped photos, and does not overflow the stage',
+      accounts: ['personal'],
+      covers: ['el:#photo-edit-canvas', 'el:#photo-edit-stage', 'el:#photo-edit-canvas-wrap'],
+      async run({ page, h, a }) {
+        const viewports = [
+          { width: 390, height: 844 },
+          { width: 768, height: 1024 },
+          { width: 1280, height: 800 }
+        ];
+        const photos = [
+          { kind: 'portrait', w: 600, h: 800, aspect: 600 / 800 },
+          { kind: 'landscape', w: 800, h: 450, aspect: 800 / 450 },
+          { kind: 'square', w: 800, h: 800, aspect: 1 }
+        ];
+        const TOL = 0.02;
+
+        async function measure() {
+          return page.evaluate(() => {
+            const c = document.getElementById('photo-edit-canvas');
+            const stage = document.getElementById('photo-edit-stage');
+            const wrap = document.getElementById('photo-edit-canvas-wrap');
+            if (!c || !stage) return null;
+            const cr = c.getBoundingClientRect();
+            const sr = stage.getBoundingClientRect();
+            const wr = wrap ? wrap.getBoundingClientRect() : cr;
+            const visL = Math.max(cr.left, wr.left, sr.left);
+            const visT = Math.max(cr.top, wr.top, sr.top);
+            const visR = Math.min(cr.right, wr.right, sr.right);
+            const visB = Math.min(cr.bottom, wr.bottom, sr.bottom);
+            const visW = Math.max(0, visR - visL);
+            const visH = Math.max(0, visB - visT);
+            const overflow = cr.left < sr.left - 1 || cr.right > sr.right + 1 || cr.top < sr.top - 1 || cr.bottom > sr.bottom + 1
+              || wr.left < sr.left - 1 || wr.right > sr.right + 1 || wr.top < sr.top - 1 || wr.bottom > sr.bottom + 1
+              || Math.abs(cr.width - visW) > 1.5 || Math.abs(cr.height - visH) > 1.5;
+            return {
+              bitmapW: c.width, bitmapH: c.height,
+              cssW: cr.width, cssH: cr.height,
+              visW, visH,
+              visAspect: visH ? visW / visH : 0,
+              bitmapAspect: c.width / c.height,
+              overflow
+            };
+          });
+        }
+
+        function assertFit(m, expectAspect, label) {
+          a.ok(m && m.visW > 8 && m.visH > 8, label + ': preview is visible: ' + JSON.stringify(m));
+          a.ok(Math.abs(m.visAspect - expectAspect) < TOL, label + ': displayed aspect matches the photo: ' + JSON.stringify(m) + ' expected ' + expectAspect);
+          a.ok(Math.abs(m.bitmapAspect - expectAspect) < TOL, label + ': bitmap aspect matches the photo: ' + JSON.stringify(m));
+          a.ok(!m.overflow, label + ': preview does not overflow or clip the stage: ' + JSON.stringify(m));
+        }
+
+        async function openWith(photo, vp) {
+          await page.setViewportSize(vp);
+          await openCreate(page, 'post');
+          const file = await makePhoto(page, photo.w, photo.h);
+          await pickToReview(page, '#create-file-upload', file);
+          await openEditor(page);
+          await page.waitForTimeout(80);
+        }
+
+        async function closeAll() {
+          await page.evaluate(() => {
+            if (typeof closePhotoReview === 'function') closePhotoReview();
+            if (typeof closeCreatePostModal === 'function') closeCreatePostModal();
+          });
+        }
+
+        await h.gotoMainTab(page, 'feed');
+        for (const vp of viewports) {
+          for (const photo of photos) {
+            const label = vp.width + 'x' + vp.height + ' ' + photo.kind;
+            await openWith(photo, vp);
+            assertFit(await measure(), photo.aspect, label);
+            await closeAll();
+          }
+        }
+
+        // Cropped 4:5 and 1:1 at the same widths, from a portrait source.
+        for (const vp of viewports) {
+          await openWith(photos[0], vp);
+          await page.click('#btn-photo-tool-crop');
+          await page.waitForSelector('#photo-edit-panel-crop:not(.hidden)', { timeout: 3000 });
+          await page.click('#btn-photo-crop-ratio-4-5');
+          a.ok(await page.evaluate(() => applyPhotoCrop()), vp.width + ': Apply accepts 4:5');
+          await page.waitForFunction(() => {
+            const c = document.getElementById('photo-edit-canvas');
+            return !!c && c.dataset.crop === '1' && c.height > 0 && Math.abs(c.width / c.height - 0.8) < 0.04;
+          }, null, { timeout: 5000 });
+          await page.waitForTimeout(80);
+          assertFit(await measure(), 0.8, vp.width + ' cropped 4:5');
+
+          await page.click('#btn-photo-tool-crop');
+          await page.waitForSelector('#photo-edit-panel-crop:not(.hidden)', { timeout: 3000 });
+          await page.click('#btn-photo-crop-ratio-1-1');
+          a.ok(await page.evaluate(() => applyPhotoCrop()), vp.width + ': Apply accepts 1:1');
+          await page.waitForFunction(() => {
+            const c = document.getElementById('photo-edit-canvas');
+            return !!c && c.dataset.crop === '1' && c.height > 0 && Math.abs(c.width / c.height - 1) < 0.04;
+          }, null, { timeout: 5000 });
+          await page.waitForTimeout(80);
+          assertFit(await measure(), 1, vp.width + ' cropped 1:1');
+          await closeAll();
+        }
+
+        // Resizing a tall preview from phone to desktop must keep the aspect (the original bug).
+        await openWith(photos[0], viewports[0]);
+        assertFit(await measure(), photos[0].aspect, '390 portrait before resize');
+        await page.setViewportSize(viewports[2]);
+        await page.waitForTimeout(120);
+        assertFit(await measure(), photos[0].aspect, 'resized 390 -> 1280 portrait');
+        await closeAll();
+      }
     }
   ]
 };
