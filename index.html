@@ -25420,6 +25420,12 @@ function syncLikedStateToPosts() {
 
     function openCreateCamera() {
       try {
+        // Android app only: the native camera (with its own permission prompt). The photo is handed to
+        // #create-camera-upload so the same change handler, photo review and editor run. No-op on the website.
+        if (window.pixlyNative && window.pixlyNative.camera && window.pixlyNative.camera.active()) {
+          window.pixlyNative.camera.capture('create-camera-upload', 'camera');
+          return;
+        }
         const inp = document.getElementById('create-camera-upload');
         if (!inp) return;
         try { inp.value = ''; } catch (e) {}
@@ -50302,6 +50308,158 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
     if (!isNative()) return;
     try { document.documentElement.classList.add('pixly-android-app'); } catch (e) {}
     startPush();
+  })();
+  </script>
+
+  <script>
+  // Pixlynote Android app only: native camera for post, profile and sign-up photos (no-op on the website).
+  (function () {
+    'use strict';
+    var U = window.pixlyNative && window.pixlyNative._u;
+    if (!U) return;
+    var cap = U.cap, isNative = U.isNative, plugin = U.plugin, errText = U.errText, authError = U.authError, toast = U.toast;
+    // ---------------------------------------------------------------- Camera
+    function cameraActive() { return !!plugin('Camera'); }
+    function cameraErrorKind(e) {
+      var t = errText(e);
+      if (/cancel/i.test(t)) return 'canceled';
+      if (/permission|denied|access wasn't provided/i.test(t)) return 'denied';
+      if (/No camera available/i.test(t)) return 'no_camera';
+      return 'failed';
+    }
+    var CAMERA_MSG = {
+      denied: 'Camera access is off for Pixlynote. Turn it on in Settings > Apps > Pixlynote > Permissions, or choose a photo from your library.',
+      no_camera: "This phone doesn't have a camera Pixlynote can use. Choose a photo from your library instead.",
+      failed: "Couldn't use the camera. Please try again, or choose a photo from your library.",
+      read: "Couldn't read that photo. Please try again."
+    };
+    async function ensureCameraPermission(p) {
+      var st = null;
+      try { st = await p.checkPermissions(); } catch (e) { st = null; }
+      if (st && st.camera === 'granted') return true;
+      var rq = null;
+      try { rq = await p.requestPermissions({ permissions: ['camera'] }); } catch (e) { return false; }
+      return !!(rq && (rq.camera === 'granted' || rq.camera === 'limited'));
+    }
+    async function resultToFile(res) {
+      var c = cap();
+      var url = (res && res.webPath) || (res && res.uri && c && typeof c.convertFileSrc === 'function' ? c.convertFileSrc(res.uri) : '');
+      var blob = null;
+      if (url) {
+        var r = await fetch(url);
+        if (!r.ok) throw new Error('photo-read-' + r.status);
+        blob = await r.blob();
+      } else if (res && res.thumbnail) {
+        var b = await fetch('data:image/jpeg;base64,' + res.thumbnail);
+        blob = await b.blob();
+      }
+      if (!blob || !blob.size) throw new Error('photo-empty');
+      var type = (blob.type && /^image\//.test(blob.type)) ? blob.type : 'image/jpeg';
+      var ext = /png/.test(type) ? 'png' : (/webp/.test(type) ? 'webp' : 'jpg');
+      return new File([blob], 'pixlynote-photo-' + Date.now() + '.' + ext, { type: type, lastModified: Date.now() });
+    }
+    // Hands the photo to the page exactly as if it was picked in <input type=file>, so the existing change handlers,
+    // EXIF read, compressImage, photo review/editor and profile crop all run unchanged.
+    function deliverToInput(inputId, file) {
+      var inp = document.getElementById(inputId);
+      if (!inp) return false;
+      try {
+        var dt = new DataTransfer();
+        dt.items.add(file);
+        inp.files = dt.files;
+      } catch (e) { return false; }
+      inp.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    }
+    // source: 'camera' | 'library'. Resolves 'ok' | 'canceled' | 'denied' | 'no_camera' | 'failed' | 'read' | 'unavailable'.
+    async function capture(inputId, source) {
+      var p = plugin('Camera');
+      if (!p) return 'unavailable';
+      var res;
+      try {
+        if (source === 'library') {
+          var all = await p.chooseFromGallery({ mediaType: 0, allowMultipleSelection: false, quality: 90, correctOrientation: true });
+          res = all && Array.isArray(all.results) ? all.results[0] : null;
+          if (!res) return 'canceled';
+        } else {
+          if (!(await ensureCameraPermission(p))) { toast(CAMERA_MSG.denied); return 'denied'; }
+          res = await p.takePhoto({ quality: 90, correctOrientation: true, saveToGallery: false, editable: 'no' });
+        }
+      } catch (e) {
+        var kind = cameraErrorKind(e);
+        if (kind !== 'canceled') toast(CAMERA_MSG[kind] || CAMERA_MSG.failed);
+        return kind;
+      }
+      var file;
+      try { file = await resultToFile(res); } catch (e) { toast(CAMERA_MSG.read); return 'read'; }
+      if (!deliverToInput(inputId, file)) { toast(CAMERA_MSG.read); return 'read'; }
+      return 'ok';
+    }
+    // Profile and sign-up photos: the web input only opens the library on Android, so offer Take photo / Choose from library.
+    var PHOTO_CHOICE_INPUTS = ['profile-avatar-direct-upload', 'edit-profile-avatar-file', 'signup-avatar-file-input'];
+    var sheetBypass = false;
+    function closePhotoSheet() {
+      var s = document.getElementById('pixly-native-photo-sheet');
+      if (s && s.parentNode) s.parentNode.removeChild(s);
+    }
+    function openPhotoSheet(inputId) {
+      closePhotoSheet();
+      var wrap = document.createElement('div');
+      wrap.id = 'pixly-native-photo-sheet';
+      wrap.setAttribute('role', 'dialog');
+      wrap.setAttribute('aria-label', 'Profile photo');
+      wrap.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:rgba(0,0,0,.35);display:flex;align-items:flex-end;justify-content:center;';
+      var card = document.createElement('div');
+      card.style.cssText = 'width:100%;max-width:480px;background:#fff;border-radius:18px 18px 0 0;padding:14px 14px calc(14px + env(safe-area-inset-bottom));font-family:inherit;';
+      function btn(id, label, strong) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.id = id;
+        b.textContent = label;
+        b.style.cssText = 'display:block;width:100%;padding:13px 12px;margin:4px 0;border-radius:12px;border:0;font-size:15px;font-weight:' + (strong ? '700' : '600') + ';background:' + (strong ? '#7c3aed' : '#f4f4f5') + ';color:' + (strong ? '#fff' : '#18181b') + ';';
+        card.appendChild(b);
+        return b;
+      }
+      var take = btn('btn-native-photo-camera', 'Take photo', true);
+      var lib = btn('btn-native-photo-library', 'Choose from library', false);
+      var cancel = btn('btn-native-photo-cancel', 'Cancel', false);
+      wrap.appendChild(card);
+      document.body.appendChild(wrap);
+      wrap.addEventListener('click', function (ev) { if (ev.target === wrap) closePhotoSheet(); });
+      cancel.addEventListener('click', closePhotoSheet);
+      take.addEventListener('click', function () { closePhotoSheet(); capture(inputId, 'camera'); });
+      lib.addEventListener('click', function () {
+        closePhotoSheet();
+        // The page's own file input (Android photo picker); if that fails, the plugin's gallery picker.
+        var inp = document.getElementById(inputId);
+        if (!inp) return;
+        sheetBypass = true;
+        try { inp.click(); } catch (e) { capture(inputId, 'library'); }
+        setTimeout(function () { sheetBypass = false; }, 0);
+      });
+      return true;
+    }
+    function photoInputForClick(target) {
+      if (!target || !target.closest) return '';
+      var lab = target.closest('label[for]');
+      var id = lab ? lab.getAttribute('for') : '';
+      if (!id && target.tagName === 'INPUT') id = target.id || '';
+      return PHOTO_CHOICE_INPUTS.indexOf(id) >= 0 ? id : '';
+    }
+    function installPhotoChoice() {
+      document.addEventListener('click', function (ev) {
+        if (sheetBypass || !cameraActive()) return;
+        var id = photoInputForClick(ev.target);
+        if (!id) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        openPhotoSheet(id);
+      }, true);
+    }
+
+    window.pixlyNative.camera = { active: cameraActive, capture: capture, openPhotoSheet: openPhotoSheet, closePhotoSheet: closePhotoSheet };
+    if (!isNative()) return;
+    installPhotoChoice();
   })();
   </script>
 

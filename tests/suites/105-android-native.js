@@ -74,12 +74,18 @@ function capacitorMock() {
   };
   // Photo bytes the fake camera "returns" (webPath is fetched by the app, like the real _capacitor_file_ URL).
   const realFetch = window.fetch;
-  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
   window.fetch = function (url, opts) {
     if (String(url).indexOf('/__native_photo.png') >= 0) {
       if (cfg.photoFetch === 'fail') return Promise.resolve(new Response('', { status: 404 }));
-      const bin = Uint8Array.from(atob(png), (c) => c.charCodeAt(0));
-      return Promise.resolve(new Response(new Blob([bin], { type: 'image/png' }), { status: 200 }));
+      // A real-sized photo (the profile crop refuses tiny images).
+      return new Promise((resolve) => {
+        const c = document.createElement('canvas');
+        c.width = 900; c.height = 700;
+        const g = c.getContext('2d');
+        g.fillStyle = '#3b82f6'; g.fillRect(0, 0, 900, 700);
+        g.fillStyle = '#f59e0b'; g.fillRect(200, 150, 400, 300);
+        c.toBlob((b) => resolve(new Response(b, { status: 200, headers: { 'Content-Type': 'image/jpeg' } })), 'image/jpeg', 0.9);
+      });
     }
     return realFetch.apply(this, arguments);
   };
@@ -398,7 +404,181 @@ const PUSH_TESTS = [
   }
 ];
 
+async function overlayShown(p2, id) {
+  return p2.evaluate((id) => {
+    const el = document.getElementById(id);
+    return !!(el && !el.classList.contains('hidden') && getComputedStyle(el).display !== 'none');
+  }, id);
+}
+async function hideAllOverlays(p2) {
+  await p2.evaluate(() => {
+    try { if (typeof closePhotoReview === 'function') closePhotoReview(); } catch (e) {}
+    try { if (typeof cancelProfilePhotoCrop === 'function') cancelProfilePhotoCrop(); } catch (e) {}
+    ['photo-review-overlay', 'photo-edit-overlay', 'profile-crop-overlay'].forEach((id) => {
+      const el = document.getElementById(id); if (el) { el.classList.add('hidden'); el.style.display = 'none'; }
+    });
+  });
+}
+async function cameraCapture(p2, inputId, source) {
+  return p2.evaluate(({ inputId, source }) => window.pixlyNative.camera.capture(inputId, source), { inputId, source });
+}
+
+const CAMERA_TESTS = [
+  {
+    name: 'Android app camera: website keeps the file inputs (no native camera, no photo sheet)',
+    accounts: ['signed-out'],
+    covers: [],
+    async run({ page, a }) {
+      const p2 = await openNativePage(page, { web: true });
+      try {
+        a.equal(await p2.evaluate(() => window.pixlyNative.camera.active()), false, 'no native camera on the web');
+        const fc1 = p2.waitForEvent('filechooser', { timeout: 5000 });
+        await p2.evaluate(() => openCreateCamera());
+        const chooser1 = await fc1;
+        a.equal(await chooser1.element().evaluate((el) => el.id), 'create-camera-upload', 'Camera opens the capture input on the web');
+        const fc2 = p2.waitForEvent('filechooser', { timeout: 5000 });
+        await p2.evaluate(() => { const l = document.querySelector('label[for="signup-avatar-file-input"]'); l.click(); });
+        const chooser2 = await fc2;
+        a.equal(await chooser2.element().evaluate((el) => el.id), 'signup-avatar-file-input', 'photo label opens the file input on the web');
+        a.ok(!(await p2.$('#pixly-native-photo-sheet')), 'no native photo sheet on the web');
+        a.equal((p2._errors || []).length, 0, 'no page errors: ' + (p2._errors || []).join(' | '));
+      } finally { await p2.close(); }
+    }
+  },
+  {
+    name: 'Android app camera: post Camera asks permission, takes the photo and opens photo review',
+    accounts: ['signed-out'],
+    covers: [],
+    async run({ page, a }) {
+      const p2 = await openNativePage(page);
+      try {
+        a.equal(await p2.evaluate(() => window.pixlyNative.camera.active()), true, 'native camera in the app');
+        let chooserOpened = false;
+        p2.on('filechooser', () => { chooserOpened = true; });
+        await p2.evaluate(() => openCreateCamera());
+        await p2.waitForFunction(() => {
+          const el = document.getElementById('photo-review-overlay');
+          return el && !el.classList.contains('hidden') && getComputedStyle(el).display !== 'none';
+        }, null, { timeout: 8000 });
+        const c = await calls(p2);
+        const ri = c.indexOf('camera.request');
+        const ti = c.findIndex((x) => x.startsWith('camera.take:'));
+        a.ok(ri >= 0 && ti > ri, 'permission asked before the camera opens: ' + JSON.stringify(c));
+        const opts = JSON.parse(c[ti].slice('camera.take:'.length));
+        a.equal(opts.saveToGallery, false, 'not saved to the gallery');
+        a.equal(opts.correctOrientation, true, 'orientation corrected');
+        const img = await p2.evaluate(() => (document.getElementById('photo-review-img') || {}).src || '');
+        a.match(img, /^data:image\//, 'photo review shows the captured photo');
+        a.ok(!chooserOpened, 'web file chooser not used');
+        // Next: the existing flow puts it in the create wizard.
+        await p2.evaluate(() => photoReviewNext());
+        await tick(p2, 300);
+        a.match(await p2.evaluate(() => String((window.state && state.selectedCreateImage) || '')), /^data:image\//, 'photo goes into the create wizard');
+        // Second time: permission already granted, no new request.
+        await hideAllOverlays(p2);
+        await p2.evaluate(() => { window.__capCalls.length = 0; });
+        const r = await cameraCapture(p2, 'create-camera-upload', 'camera');
+        a.equal(r, 'ok', 'second capture ok');
+        a.ok(!(await calls(p2)).includes('camera.request'), 'no second permission request');
+        await hideAllOverlays(p2);
+        a.equal((p2._errors || []).length, 0, 'no page errors: ' + (p2._errors || []).join(' | '));
+      } finally { await p2.close(); }
+    }
+  },
+  {
+    name: 'Android app camera: denied, canceled, no camera, camera error and unreadable photo never break the page',
+    accounts: ['signed-out'],
+    covers: [],
+    async run({ page, a }) {
+      const p2 = await openNativePage(page);
+      try {
+        const cases = [
+          { cfg: { cameraPerm: 'prompt', cameraGrant: 'denied' }, want: 'denied', toast: /Camera access is off for Pixlynote/, took: false },
+          { cfg: { cameraPerm: 'granted', takePhoto: 'cancel' }, want: 'canceled', toast: null, took: true },
+          { cfg: { cameraPerm: 'granted', takePhoto: 'denied' }, want: 'denied', toast: /Camera access is off/, took: true },
+          { cfg: { cameraPerm: 'granted', takePhoto: 'nocam' }, want: 'no_camera', toast: /doesn't have a camera/, took: true },
+          { cfg: { cameraPerm: 'granted', takePhoto: 'error' }, want: 'failed', toast: /Couldn't use the camera/, took: true },
+          { cfg: { cameraPerm: 'granted', takePhoto: 'ok', photoFetch: 'fail' }, want: 'read', toast: /Couldn't read that photo/, took: true }
+        ];
+        for (const k of cases) {
+          await p2.evaluate((cfg) => { Object.assign(window.__nativeCfg, { takePhoto: 'ok', photoFetch: 'ok' }, cfg); window.__capCalls.length = 0; }, k.cfg);
+          await clearToast(p2);
+          const r = await cameraCapture(p2, 'create-camera-upload', 'camera');
+          a.equal(r, k.want, 'result for ' + JSON.stringify(k.cfg));
+          const t = await toastText(p2);
+          if (k.toast) a.match(t, k.toast, 'message for ' + k.want); else a.equal(t, '', 'no message when canceled');
+          a.equal((await calls(p2)).some((x) => x.startsWith('camera.take:')), k.took, 'camera opened? ' + k.want);
+          a.ok(!(await overlayShown(p2, 'photo-review-overlay')), 'no photo review after ' + k.want);
+          a.equal(await p2.evaluate(() => { const i = document.getElementById('create-camera-upload'); return i.files ? i.files.length : 0; }), 0, 'input left empty after ' + k.want);
+        }
+        a.equal((p2._errors || []).length, 0, 'no page errors: ' + (p2._errors || []).join(' | '));
+      } finally { await p2.close(); }
+    }
+  },
+  {
+    name: 'Android app camera: profile/sign-up photo offers Take photo / Choose from library / Cancel',
+    accounts: ['signed-out'],
+    covers: [],
+    async run({ page, a }) {
+      const p2 = await openNativePage(page);
+      try {
+        await p2.evaluate(() => { window.__nativeCfg.cameraPerm = 'granted'; });
+        const sheetFor = async (id) => {
+          await p2.evaluate((id) => { const l = document.querySelector('label[for="' + id + '"]'); l.click(); }, id);
+          await tick(p2, 120);
+        };
+        // Cancel and backdrop close the sheet, nothing opens.
+        let chooser = 0;
+        p2.on('filechooser', () => { chooser += 1; });
+        await sheetFor('signup-avatar-file-input');
+        a.ok(await visible(p2, '#pixly-native-photo-sheet'), 'sheet opens instead of the file picker');
+        a.ok(await visible(p2, '#btn-native-photo-camera') && await visible(p2, '#btn-native-photo-library') && await visible(p2, '#btn-native-photo-cancel'), 'three choices');
+        await p2.click('#btn-native-photo-cancel');
+        await tick(p2);
+        a.ok(!(await p2.$('#pixly-native-photo-sheet')), 'Cancel closes it');
+        await sheetFor('signup-avatar-file-input');
+        await p2.mouse.click(10, 10);
+        await tick(p2);
+        a.ok(!(await p2.$('#pixly-native-photo-sheet')), 'tapping outside closes it');
+        a.equal(chooser, 0, 'no file picker opened');
+        // Take photo -> the sign-up avatar uses it.
+        await sheetFor('signup-avatar-file-input');
+        await p2.click('#btn-native-photo-camera');
+        await p2.waitForFunction(() => /^data:image\//.test(String((window.state && state.selectedSignUpAvatar) || '')), null, { timeout: 8000 });
+        a.match(await p2.evaluate(() => document.getElementById('signup-avatar-preview').src), /^data:image\//, 'sign-up avatar preview shows the photo');
+        // Choose from library -> the page's own file input (Android photo picker), not the camera.
+        await p2.evaluate(() => { window.__capCalls.length = 0; });
+        const fc = p2.waitForEvent('filechooser', { timeout: 5000 });
+        await sheetFor('signup-avatar-file-input');
+        await p2.click('#btn-native-photo-library');
+        const ch = await fc;
+        a.equal(await ch.element().evaluate((el) => el.id), 'signup-avatar-file-input', 'library opens the existing input');
+        a.ok(!(await calls(p2)).some((x) => x.startsWith('camera.take:')), 'camera not opened for library');
+        // Profile photo: Take photo goes to the profile crop editor.
+        const r = await cameraCapture(p2, 'profile-avatar-direct-upload', 'camera');
+        a.equal(r, 'ok', 'profile capture ok');
+        await p2.waitForFunction(() => {
+          const el = document.getElementById('profile-crop-overlay');
+          return el && !el.classList.contains('hidden') && getComputedStyle(el).display !== 'none';
+        }, null, { timeout: 8000 });
+        a.ok(true, 'profile crop editor opened with the captured photo');
+        await p2.evaluate(() => cancelProfilePhotoCrop());
+        await tick(p2, 200);
+        a.ok(!(await overlayShown(p2, 'profile-crop-overlay')), 'crop cancel still works');
+        // Plugin gallery fallback (used if the page input cannot open) delivers the same way.
+        const g = await cameraCapture(p2, 'signup-avatar-file-input', 'library');
+        a.equal(g, 'ok', 'gallery path ok');
+        await p2.evaluate(() => { window.__nativeCfg.gallery = 'cancel'; });
+        await clearToast(p2);
+        a.equal(await cameraCapture(p2, 'signup-avatar-file-input', 'library'), 'canceled', 'gallery cancel');
+        a.equal(await toastText(p2), '', 'no message on gallery cancel');
+        a.equal((p2._errors || []).length, 0, 'no page errors: ' + (p2._errors || []).join(' | '));
+      } finally { await p2.close(); }
+    }
+  }
+];
+
 module.exports = {
   name: 'Android app native pieces',
-  tests: [].concat(PUSH_TESTS)
+  tests: [].concat(PUSH_TESTS, CAMERA_TESTS)
 };

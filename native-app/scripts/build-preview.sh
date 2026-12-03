@@ -39,7 +39,7 @@ done
 cp www/offline.html www-preview/ 2>/dev/null || true
 
 COMMIT="$(git -C "$REPO" rev-parse --short HEAD)"
-DIRTY="$(git -C "$REPO" status --porcelain -- index.html native-app | grep -v '^??' | wc -l)"
+DIRTY="$(git -C "$REPO" status --porcelain -- index.html native-app | { grep -v "^??" || true; } | wc -l)"
 python3 - "$STAGE" "$COMMIT" <<'PY'
 import json, sys
 stage, commit = sys.argv[1], sys.argv[2]
