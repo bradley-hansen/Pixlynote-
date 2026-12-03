@@ -7269,7 +7269,8 @@
             updateDoc,
             arrayUnion,
             arrayRemove,
-            collectionGroup
+            collectionGroup,
+            deleteField
           }
         ] = await Promise.all([
           import("https://www.gstatic.com/firebasejs/13.2.0/firebase-app.js"),
@@ -7308,7 +7309,9 @@
           updateCurrentUser, initializeApp, getApp, getAuth, firebaseConfig,
           collection, doc, setDoc, getDoc, getDocs,
           query, where, orderBy, limit, startAfter, onSnapshot, deleteDoc, serverTimestamp, runTransaction, increment, updateDoc,
-          arrayUnion, arrayRemove, collectionGroup
+          arrayUnion, arrayRemove, collectionGroup,
+          // Android app push tokens: drop this phone's entry from users/{u}/private/pushTokens on Log out.
+          deleteField
         };
         // Database lockdown: split private fields out of users/{u} writes and merge them back for your own reads.
         if (typeof window.installPixlyDataGuard === 'function') window.installPixlyDataGuard(window.firebase);
@@ -36657,9 +36660,21 @@ function syncLikedStateToPosts() {
       }
       if (window.firebase && window.firebase.signOut && window.firebase.auth) {
         try {
-          window.firebase.signOut(window.firebase.auth)
-            .then(() => (window.PIXLY_USE_ANON_AUTH === true && window.firebase.signInAnonymously && !window.firebase.auth.currentUser) ? window.firebase.signInAnonymously(window.firebase.auth) : null)
-            .catch(() => {});
+          const doSignOut = () => window.firebase.signOut(window.firebase.auth)
+            .then(() => (window.PIXLY_USE_ANON_AUTH === true && window.firebase.signInAnonymously && !window.firebase.auth.currentUser) ? window.firebase.signInAnonymously(window.firebase.auth) : null);
+          // Android app only: first remove this phone's push token from the account (at most 2.5 s). On the website
+          // beforeSignOut returns null and Firebase signs out right away, as before.
+          const preSignOut = (window.pixlyNative && typeof window.pixlyNative.beforeSignOut === 'function') ? window.pixlyNative.beforeSignOut() : null;
+          if (preSignOut && typeof preSignOut.then === 'function') {
+            const outGen = window._pixlyLoginGen || 0;
+            preSignOut.then(() => {}, () => {}).then(() => {
+              // A new login started meanwhile: it replaces the Auth user itself, so do not sign it out.
+              if ((window._pixlyLoginGen || 0) !== outGen) return null;
+              return doSignOut();
+            }).catch(() => {});
+          } else {
+            doSignOut().catch(() => {});
+          }
         } catch(e) {}
       }
       state.isLoggedIn = false;
@@ -50045,6 +50060,250 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
   })();
   </script>
 
+
+  <script>
+  // Pixlynote Android app (Capacitor) only. On the normal website window.Capacitor does not exist, isNative() is
+  // false, and every entry point in these pixlyNative blocks is a no-op (callers keep their existing web path).
+  (function () {
+    'use strict';
+    var PUSH_ASK_KEY = 'pixly_push_ask';      // { n: times shown, at: last shown ms, choice: 'on' | 'later' }
+    var PUSH_REG_KEY = 'pixly_push_reg';      // { username, uid, id, at } (this phone's token is stored for that account)
+    var PUSH_CHANNEL = 'pixly_default';
+    var PUSH_ASK_MAX = 3;
+    var PUSH_ASK_GAP_MS = 7 * 24 * 60 * 60 * 1000;
+
+    function cap() { return window.Capacitor || null; }
+    function isNative() {
+      var c = cap();
+      try {
+        return !!(c && typeof c.isNativePlatform === 'function' && c.isNativePlatform() &&
+          typeof c.getPlatform === 'function' && c.getPlatform() === 'android' && c.Plugins);
+      } catch (e) { return false; }
+    }
+    function plugin(name) {
+      if (!isNative()) return null;
+      var p = cap().Plugins[name];
+      return (p && typeof p === 'object') ? p : null;
+    }
+    function errText(e) { return String((e && e.code) || '') + ' ' + String((e && (e.message || e.errorMessage)) || e || ''); }
+    function authError(code, message, cause) { var e = new Error(message || code); e.code = code; if (cause) e.nativeCause = cause; return e; }
+    function toast(msg) { try { if (typeof showToast === 'function') showToast(msg); } catch (e) {} }
+    function readJson(key) { try { var v = localStorage.getItem(key); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
+    function writeJson(key, val) { try { if (val == null) localStorage.removeItem(key); else localStorage.setItem(key, JSON.stringify(val)); } catch (e) {} }
+    function normName(u) { return String(u || '').trim().replace(/^@+/, '').toLowerCase(); }
+
+    // ---------------------------------------------------------------- Push notifications
+    var push = { token: '', listening: false, busy: false, lastRegisterAt: 0, timer: null };
+    function pushActive() { return !!plugin('PushNotifications'); }
+    function signedInAccount() {
+      var fb = window.firebase;
+      var u = fb && fb.auth && fb.auth.currentUser;
+      if (!u || u.isAnonymous || !u.uid) return null;
+      if (!(window.state && state.isLoggedIn)) return null;
+      if (state.privilegedReadOnly) return null;
+      var name = normName(window._pixlyAuthUsername);
+      if (!name) return null;
+      return { username: name, uid: u.uid };
+    }
+    async function tokenId(token) {
+      try {
+        var buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(token)));
+        return 'a_' + Array.prototype.map.call(new Uint8Array(buf), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('').slice(0, 40);
+      } catch (e) {
+        return 'a_' + String(token).replace(/[^A-Za-z0-9]/g, '').slice(-40);
+      }
+    }
+    function tokensRef(fb, username) { return fb.doc(fb.db, 'users', username, 'private', 'pushTokens'); }
+    function rawSet(fb) { return (fb.__raw && fb.__raw.setDoc) || fb.setDoc; }
+    function rawUpdate(fb) { return (fb.__raw && fb.__raw.updateDoc) || fb.updateDoc; }
+    // users/{username}/private/pushTokens  { tokens: { <id>: { token, platform, app, updatedAt } } }  (owner-only, existing rules)
+    async function saveToken(acct, token) {
+      var fb = window.firebase;
+      if (!fb || !fb.doc || !fb.db) throw new Error('firebase-not-ready');
+      var id = await tokenId(token);
+      var entry = {};
+      entry[id] = { token: String(token), platform: 'android', app: 'com.pixlynote.app', updatedAt: Date.now() };
+      await rawSet(fb).call(null, tokensRef(fb, acct.username), { tokens: entry }, { merge: true });
+      writeJson(PUSH_REG_KEY, { username: acct.username, uid: acct.uid, id: id, at: Date.now() });
+      return id;
+    }
+    async function removeToken(reg) {
+      var fb = window.firebase;
+      if (!reg || !reg.username || !reg.id || !fb || !fb.doc || !fb.db) return false;
+      var patch = {};
+      if (typeof fb.deleteField === 'function') {
+        patch['tokens.' + reg.id] = fb.deleteField();
+        await rawUpdate(fb).call(null, tokensRef(fb, reg.username), patch);
+      } else {
+        var t = {}; t[reg.id] = null;
+        await rawSet(fb).call(null, tokensRef(fb, reg.username), { tokens: t }, { merge: true });
+      }
+      return true;
+    }
+    function listen(p) {
+      if (push.listening) return;
+      push.listening = true;
+      try {
+        p.addListener('registration', function (t) {
+          push.token = (t && t.value) || '';
+          var acct = signedInAccount();
+          if (push.token && acct) saveToken(acct, push.token).catch(function () {});
+        });
+        p.addListener('registrationError', function () { push.token = ''; });
+        p.addListener('pushNotificationActionPerformed', function (action) {
+          var data = (action && action.notification && action.notification.data) || {};
+          openFromPush(data);
+        });
+      } catch (e) {}
+    }
+    function openFromPush(data) {
+      try {
+        var kind = String((data && data.kind) || '');
+        if (kind === 'dm' && typeof openMessagesModal === 'function') { openMessagesModal(); return; }
+        if (typeof toggleNotificationsDropdown === 'function') toggleNotificationsDropdown(true);
+      } catch (e) {}
+    }
+    async function register(p) {
+      listen(p);
+      try {
+        await p.createChannel({ id: PUSH_CHANNEL, name: 'Pixlynote', description: 'Likes, comments, connections and messages', importance: 4, visibility: 0 });
+      } catch (e) {}
+      await p.register();
+    }
+    function overlayOpen() {
+      try {
+        if (window.pixlyTos && ((window.pixlyTos.isOpen && window.pixlyTos.isOpen()) || (window.pixlyTos.isHoldOpen && window.pixlyTos.isHoldOpen()))) return true;
+      } catch (e) {}
+      var open = document.querySelectorAll('[id^="modal-"]:not(.hidden), [id$="-overlay"]:not(.hidden), #pixly-native-photo-sheet');
+      for (var i = 0; i < open.length; i++) {
+        var el = open[i];
+        var cs = getComputedStyle(el);
+        if (cs.display !== 'none' && cs.visibility !== 'hidden' && el.getBoundingClientRect().height > 0) return true;
+      }
+      return false;
+    }
+    function closePushAsk() {
+      var s = document.getElementById('pixly-native-push-ask');
+      if (s && s.parentNode) s.parentNode.removeChild(s);
+    }
+    function showPushAsk(p) {
+      if (document.getElementById('pixly-native-push-ask')) return;
+      var ask = readJson(PUSH_ASK_KEY) || { n: 0, at: 0 };
+      ask.n = (ask.n || 0) + 1; ask.at = Date.now(); ask.choice = '';
+      writeJson(PUSH_ASK_KEY, ask);
+      var wrap = document.createElement('div');
+      wrap.id = 'pixly-native-push-ask';
+      wrap.setAttribute('role', 'dialog');
+      wrap.setAttribute('aria-label', 'Turn on notifications');
+      wrap.style.cssText = 'position:fixed;left:12px;right:12px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:2147482000;display:flex;justify-content:center;';
+      var card = document.createElement('div');
+      card.style.cssText = 'width:100%;max-width:460px;background:#18181b;color:#fff;border-radius:16px;padding:14px;box-shadow:0 10px 30px rgba(0,0,0,.3);font-family:inherit;';
+      var h = document.createElement('div');
+      h.textContent = 'Get notified on this phone?';
+      h.style.cssText = 'font-weight:700;font-size:15px;margin-bottom:4px;';
+      var t = document.createElement('div');
+      t.textContent = 'Pixlynote can send likes, comments, connection requests and messages here. You can change this in Android settings any time.';
+      t.style.cssText = 'font-size:13px;line-height:1.35;color:#d4d4d8;margin-bottom:10px;';
+      var row = document.createElement('div');
+      row.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;';
+      var later = document.createElement('button');
+      later.type = 'button'; later.id = 'btn-native-push-later'; later.textContent = 'Not now';
+      later.style.cssText = 'padding:9px 14px;border-radius:10px;border:0;background:#3f3f46;color:#fff;font-weight:600;font-size:13px;';
+      var on = document.createElement('button');
+      on.type = 'button'; on.id = 'btn-native-push-on'; on.textContent = 'Turn on';
+      on.style.cssText = 'padding:9px 14px;border-radius:10px;border:0;background:#7c3aed;color:#fff;font-weight:700;font-size:13px;';
+      row.appendChild(later); row.appendChild(on);
+      card.appendChild(h); card.appendChild(t); card.appendChild(row);
+      wrap.appendChild(card);
+      document.body.appendChild(wrap);
+      later.addEventListener('click', function () {
+        var a = readJson(PUSH_ASK_KEY) || {}; a.choice = 'later'; writeJson(PUSH_ASK_KEY, a);
+        closePushAsk();
+      });
+      on.addEventListener('click', function () {
+        var a = readJson(PUSH_ASK_KEY) || {}; a.choice = 'on'; writeJson(PUSH_ASK_KEY, a);
+        closePushAsk();
+        enablePush(p);
+      });
+    }
+    // After "Turn on": the Android 13+ system prompt, then FCM registration. Resolves 'on' | 'denied' | 'failed'.
+    async function enablePush(p) {
+      var st;
+      try { st = await p.requestPermissions(); } catch (e) { toast("Couldn't turn on notifications. Please try again later."); return 'failed'; }
+      if (!st || st.receive !== 'granted') {
+        toast('Notifications are off. You can turn them on in Settings > Apps > Pixlynote > Notifications.');
+        return 'denied';
+      }
+      push.lastRegisterAt = Date.now();
+      try { await register(p); } catch (e) { toast("Couldn't turn on notifications. Please try again later."); return 'failed'; }
+      toast('Notifications are on for this phone.');
+      return 'on';
+    }
+    // Runs every few seconds in the app only: keeps this phone's token stored for the signed-in account and offers the
+    // "Turn on" card once the person is signed in and nothing else is open.
+    async function pushTick() {
+      var p = plugin('PushNotifications');
+      if (!p || push.busy) return;
+      var acct = signedInAccount();
+      if (!acct) return;
+      push.busy = true;
+      try {
+        var st = null;
+        try { st = await p.checkPermissions(); } catch (e) { st = null; }
+        var state0 = st && st.receive;
+        if (state0 === 'granted') {
+          var reg = readJson(PUSH_REG_KEY);
+          if (!push.listening || !push.token) {
+            // Ask FCM for this phone's token at most once a minute (the 'registration' listener stores it).
+            if (Date.now() - push.lastRegisterAt > 60000) { push.lastRegisterAt = Date.now(); await register(p); }
+            return;
+          }
+          if (!reg || reg.username !== acct.username || reg.uid !== acct.uid) await saveToken(acct, push.token);
+          return;
+        }
+        if (state0 === 'denied') return;
+        var ask = readJson(PUSH_ASK_KEY) || { n: 0, at: 0 };
+        if (ask.choice === 'on') return;
+        if ((ask.n || 0) >= PUSH_ASK_MAX) return;
+        if (ask.at && Date.now() - ask.at < PUSH_ASK_GAP_MS) return;
+        if (overlayOpen()) return;
+        showPushAsk(p);
+      } catch (e) {
+      } finally {
+        push.busy = false;
+      }
+    }
+    // Before Firebase signs this account out (Log out), drop this phone's token from it so it stops getting that
+    // account's pushes. Never waits more than 2.5 s. Returns null on the website (nothing to do).
+    function beforeSignOut() {
+      if (!pushActive()) return null;
+      var reg = readJson(PUSH_REG_KEY);
+      var fb = window.firebase;
+      var u = fb && fb.auth && fb.auth.currentUser;
+      closePushAsk();
+      if (!reg || !u || u.uid !== reg.uid) return null;
+      writeJson(PUSH_REG_KEY, null);
+      var done = removeToken(reg).catch(function () { return false; });
+      var cap25 = new Promise(function (res) { setTimeout(function () { res(false); }, 2500); });
+      return Promise.race([done, cap25]);
+    }
+    function startPush() {
+      if (!pushActive() || push.timer) return;
+      push.timer = setInterval(function () { pushTick(); }, 4000);
+      setTimeout(function () { pushTick(); }, 1500);
+    }
+
+    window.pixlyNative = {
+      isNative: isNative,
+      _u: { cap: cap, isNative: isNative, plugin: plugin, errText: errText, authError: authError, toast: toast, readJson: readJson, writeJson: writeJson },
+      push: { active: pushActive, tick: pushTick, enable: function () { var p = plugin('PushNotifications'); return p ? enablePush(p) : Promise.resolve('unavailable'); }, openFromPush: openFromPush, _state: push },
+      beforeSignOut: beforeSignOut
+    };
+    if (!isNative()) return;
+    try { document.documentElement.classList.add('pixly-android-app'); } catch (e) {}
+    startPush();
+  })();
+  </script>
 
 </body>
 </html>

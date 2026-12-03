@@ -24,6 +24,17 @@
 
         </activity>
 
+        <!-- Push notifications (FCM): small status-bar icon, accent color, and the channel Pixlynote creates on first use. -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_stat_pixlynote" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_color"
+            android:resource="@color/pixly_notification_accent" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="pixly_default" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -41,4 +52,6 @@
     <!-- Camera: the site's "take a photo" input (capture="environment"). Asked at runtime, only when used. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- Android 13+: push notifications need this runtime permission. Asked only after the person taps "Turn on" in Pixlynote. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 </manifest>
