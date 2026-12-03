@@ -20,6 +20,15 @@ const LONG_TASK_BUDGET_MS = 450;  // no single task after account setup may run 
 
 const NAV = { feed: '#nav-btn-feed', explore: '#nav-btn-explore', profile: '#nav-btn-profile' };
 
+// Earlier suites leave the shared page signed in as other accounts or with overlays open: start from a known state.
+async function ensureSession(page, h) {
+  await h.closeOverlays(page);
+  await h.loginAs(page, h.ACCOUNTS.personal);
+  await h.closeOverlays(page);
+  await page.evaluate(() => { switchMainTab('profile'); });
+  await page.waitForTimeout(200);
+}
+
 async function withThrottle(page, rate, fn) {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setCPUThrottlingRate', { rate });
@@ -121,7 +130,7 @@ module.exports = {
       name: 'RESP Tab tap: tapped tab is shown inside the click, the page renders after, within the handler budget (feed, explore, profile)',
       accounts: ['personal'],
       async run({ page, a, h }) {
-        await h.closeOverlays(page);
+        await ensureSession(page, h);
         await addLongFeed(page, 100);
         const raw = await snapshotSessionAccounts(page);
         try {
@@ -153,7 +162,7 @@ module.exports = {
       name: 'RESP Tab tap: real mouse tap on a throttled phone paints the tab quickly and never locks the page',
       accounts: ['personal'],
       async run({ page, a, h }) {
-        await h.closeOverlays(page);
+        await ensureSession(page, h);
         await h.hideToasts(page).catch(() => {});
         await addLongFeed(page, 60);
         const raw = await snapshotSessionAccounts(page);
@@ -163,8 +172,11 @@ module.exports = {
           await withThrottle(page, 4, async () => {
             for (const tab of ['explore', 'feed', 'profile']) {
               await page.evaluate(() => { window.__respLong.length = 0; });
-              const box = await page.locator(NAV[tab]).boundingBox();
-              await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+              const loc = page.locator(NAV[tab]);
+              await loc.scrollIntoViewIfNeeded();
+              const box = await loc.boundingBox();
+              if (box) await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+              else await loc.click({ timeout: 8000 });
               await page.waitForTimeout(1500);
               const r = await page.evaluate(() => ({ tab: state.activeTab, long: window.__respLong.slice() }));
               a.equal(r.tab, tab, 'real tap on ' + tab + ' switches to it');
@@ -182,7 +194,7 @@ module.exports = {
       name: 'RESP Tab tap: failure paths (rapid taps keep only the last, a direct switch cancels a pending tap, a failing Explore refill still opens Explore)',
       accounts: ['personal'],
       async run({ page, a, h }) {
-        await h.closeOverlays(page);
+        await ensureSession(page, h);
         const r = await page.evaluate(async () => {
           const out = {};
           const wait = (ms) => new Promise((res) => setTimeout(res, ms));
@@ -233,7 +245,7 @@ module.exports = {
       name: 'RESP Session accounts: a feed render reads/writes the saved list a bounded number of times (was once per post)',
       accounts: ['personal'],
       async run({ page, a, h }) {
-        await h.closeOverlays(page);
+        await ensureSession(page, h);
         await addLongFeed(page, 80);
         const raw = await snapshotSessionAccounts(page);
         try {
@@ -262,7 +274,7 @@ module.exports = {
       name: 'RESP Session accounts: reused list stays correct (new account, changed profile, removed account, unchanged list not rewritten, full storage)',
       accounts: ['personal'],
       async run({ page, a, h }) {
-        await h.closeOverlays(page);
+        await ensureSession(page, h);
         const raw = await snapshotSessionAccounts(page);
         try {
           const r = await page.evaluate(() => {
@@ -276,15 +288,20 @@ module.exports = {
             out.afterRegister = names().indexOf('resp_fresh') !== -1;
             // profile name changes in the same task as a read: the list shows the new name
             getSessionAccounts();
-            const oldName = state.currentUser.fullName;
-            state.currentUser.fullName = 'Renamed In Same Task';
-            out.renamedShown = getSessionAccounts().find((x) => x.username === state.currentUser.username).fullName;
-            state.currentUser.fullName = oldName;
+            const cur = state.currentUser;
+            out.hasUser = !!(cur && cur.username);
+            const oldName = cur && cur.fullName;
+            if (cur) cur.fullName = 'Renamed In Same Task';
+            const norm = (u) => String(u || '').toLowerCase().replace(/^@/, '');
+            const hit = getSessionAccounts().find((x) => norm(x.username) === norm(cur && cur.username));
+            out.renamedShown = hit ? hit.fullName : '';
+            if (cur) cur.fullName = oldName;
             // a second read in a new task still agrees with storage
             return out;
           });
           a.ok(r.beforeHasMe, 'the signed-in account is in the list');
           a.ok(r.afterRegister, 'an account registered right after a read shows up in the same task');
+          a.ok(r.hasUser, 'a signed-in user is present for the rename check');
           a.equal(r.renamedShown, 'Renamed In Same Task', 'a profile change right after a read shows up in the same task');
 
           // removal through the deleted-accounts path and merge from cloud
@@ -339,7 +356,7 @@ module.exports = {
       name: 'RESP Profile Notes: New note composer opens and closes in the tap\'s own frame, no animated blank gap, focus follows the paint',
       accounts: ['personal'],
       async run({ page, a, h }) {
-        await h.closeOverlays(page);
+        await ensureSession(page, h);
         await page.evaluate(() => {
           const img = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
           window.__respNoteIds = [];
@@ -350,8 +367,15 @@ module.exports = {
           switchMainTab('profile');
           document.getElementById('tab-btn-notes').click();
           renderNotes();
+          if (typeof moveNoteComposerHome === 'function') moveNoteComposerHome();
+          if (typeof setNoteComposerExpanded === 'function') setNoteComposerExpanded(false, { focus: false });
+          if (typeof updateNoteComposerFab === 'function') updateNoteComposerFab();
         });
-        await page.waitForTimeout(400);
+        await page.waitForFunction(() => {
+          const notes = document.getElementById('profile-notes-container');
+          const fab = document.getElementById('btn-note-fab');
+          return !!(notes && !notes.classList.contains('hidden') && fab && fab.classList.contains('is-visible'));
+        }, null, { timeout: 8000 });
         try {
           await withThrottle(page, 6, async () => {
             const r = await page.evaluate(async () => {
@@ -359,7 +383,9 @@ module.exports = {
               const fab = document.getElementById('btn-note-fab');
               const panel = document.getElementById('note-composer-panel');
               const input = document.getElementById('note-input-text');
-              out.fabVisible = fab.classList.contains('is-visible');
+              out.fabVisible = !!(fab && fab.classList.contains('is-visible'));
+              out.notesShown = !!(document.getElementById('profile-notes-container') && !document.getElementById('profile-notes-container').classList.contains('hidden'));
+              out.sheetParent = !!(panel && panel.closest && panel.closest('#note-composer-sheet'));
               const cs = getComputedStyle(panel);
               out.transitionProps = cs.transitionProperty;
               const t0 = performance.now();
@@ -377,6 +403,8 @@ module.exports = {
               out.heightAfterClose = Math.round(panel.getBoundingClientRect().height);
               return out;
             });
+            a.ok(r.notesShown, 'the profile Notes panel is showing');
+            a.ok(!r.sheetParent, 'the in-profile composer is not inside the hidden feed sheet');
             a.ok(r.fabVisible, 'New note button is visible on the profile Notes tab');
             a.ok(!/max-height|margin/.test(r.transitionProps), 'composer does not animate max-height or margin (animated: ' + r.transitionProps + ')');
             a.ok(r.expandedInClick, 'composer is expanded inside the tap');
@@ -413,7 +441,7 @@ module.exports = {
       name: 'RESP Profile tabs (Posts, Notes, Replies, Saved, Likes): tapped tab shows in the tap, its list renders after the paint, last tap wins',
       accounts: ['personal'],
       async run({ page, a, h }) {
-        await h.closeOverlays(page);
+        await ensureSession(page, h);
         await page.evaluate(() => switchMainTab('profile'));
         await page.waitForTimeout(300);
         const r = await page.evaluate(async () => {
@@ -477,7 +505,7 @@ module.exports = {
       name: 'RESP Toasts: every toast leaves by itself (3.5 s, 6 s for errors), replaces the previous one, can be tapped or swiped away, and still leaves on a throttled page or a starved timer',
       accounts: ['personal'],
       async run({ page, a, h }) {
-        await h.closeOverlays(page);
+        await ensureSession(page, h);
         const vis = () => page.evaluate(() => { const t = document.getElementById('toast'); const cs = getComputedStyle(t); return { shown: t.classList.contains('opacity-100'), opacity: Number(cs.opacity), visibility: cs.visibility, text: document.getElementById('toast-text').textContent }; });
         await page.evaluate(() => hideToastNow());
         await page.waitForTimeout(400);
@@ -591,7 +619,7 @@ module.exports = {
       name: 'RESP Account switcher: 4, 5 and 8 saved accounts with big avatars stay responsive; list, badge and tab taps work',
       accounts: ['personal'],
       async run({ page, a, h }) {
-        await h.closeOverlays(page);
+        await ensureSession(page, h);
         await addLongFeed(page, 40);
         const raw0 = await snapshotSessionAccounts(page);
         try {
@@ -635,11 +663,13 @@ module.exports = {
       name: 'RESP Account switcher: switching works with 5+ accounts; wrong password and cancel leave the current account (failure paths)',
       accounts: ['personal'],
       async run({ page, a, h }) {
-        await h.closeOverlays(page);
+        await ensureSession(page, h);
         const raw0 = await snapshotSessionAccounts(page);
         const me = h.ACCOUNTS.personal;
         const target = h.ACCOUNTS.business;
         const pixly = h.ACCOUNTS.pixlynote;
+        const startU = await page.evaluate(() => (state.currentUser && state.currentUser.username) || '');
+        a.equal(startU, me.username, 'test starts signed in as @' + me.username + ' (got @' + startU + ')');
         try {
           const accts = [me, target, h.ACCOUNTS.empty, pixly].map((x, i) => ({ username: x.username, fullName: x.fullName, email: x.email, phone: x.phone, avatar: bigAvatar(i, 150), accountType: x.accountType }))
             .concat(fakeAccounts(11, 150, 4));

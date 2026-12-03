@@ -13607,7 +13607,10 @@ function syncLikedStateToPosts() {
       const panel = document.getElementById('note-composer-panel');
       const fab = document.getElementById('btn-note-fab');
       const sheet = document.getElementById('note-composer-sheet');
-      const useSheet = shouldUseNoteComposerSheet();
+      // If the profile Notes tab is showing, keep the composer in place. A leftover feed/explore display
+      // must not move the panel into the hidden bottom sheet (the tap would look like it did nothing: height 0).
+      const onProfileNotes = isOwnProfileNotesTabVisible();
+      const useSheet = !onProfileNotes && shouldUseNoteComposerSheet();
       if (expanded && useSheet) {
         moveNoteComposerToSheet();
         if (sheet) {
