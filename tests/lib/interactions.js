@@ -16,6 +16,7 @@ const SKIP_CLICK_IDS = new Set([
   'btn-ac-confirm-logout-others',
   'btn-ac-logout-other-sessions',
   'btn-confirm-delete-draft',
+  'btn-confirm-delete-note',
   'btn-modal-delete-post',
   'btn-ac-leave-associated-business',
   'btn-leave-associated-business',
