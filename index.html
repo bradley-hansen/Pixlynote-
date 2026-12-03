@@ -6026,10 +6026,23 @@
                 } catch(e) {}
               }
             }
+            // Tombstones first so a stale customPosts/notes mirror cannot resurrect a delete.
+            if (typeof applyCloudTombstones === 'function') {
+              const tombChanged = applyCloudTombstones(d);
+              if (tombChanged) {
+                if (typeof renderFeed === 'function') renderFeed();
+                if (typeof renderProfile === 'function') renderProfile();
+                if (typeof renderNotes === 'function') renderNotes();
+              }
+            }
             if (Array.isArray(d.customPosts) && typeof window.applyCustomPostsFromRemote === 'function') {
               window.applyCustomPostsFromRemote(d.customPosts);
             }
-            if (Array.isArray(d.notes)) {
+            if (Array.isArray(d.notes) && typeof applyNotesFromRemote === 'function') {
+              applyNotesFromRemote(d.notes);
+              if (typeof syncLikedStateToPosts === 'function') syncLikedStateToPosts();
+              if (typeof renderNotes === 'function') renderNotes();
+            } else if (Array.isArray(d.notes)) {
               state.notes = d.notes;
               if (typeof syncLikedStateToPosts === 'function') syncLikedStateToPosts();
               if (typeof renderNotes === 'function') renderNotes();
@@ -6046,23 +6059,7 @@
               window._likesHydratedFromCloud = true;
               if (window.pendingLikesSync && typeof syncAllLikesToFirestore === 'function') syncAllLikesToFirestore();
             }
-            // Delete tombstones from other devices (union only, so a delete can never be undone by a stale device)
-            try {
-              let tombChanged = false;
-              if (Array.isArray(d.deletedReplyIds)) {
-                if (!state.deletedReplyIds) state.deletedReplyIds = new Set();
-                d.deletedReplyIds.forEach(id => { const k = String(id); if (!state.deletedReplyIds.has(k)) { state.deletedReplyIds.add(k); tombChanged = true; } });
-              }
-              if (Array.isArray(d.deletedPostIds)) {
-                if (!state.deletedPostIds) state.deletedPostIds = new Set();
-                d.deletedPostIds.forEach(id => { const k = String(id); if (!state.deletedPostIds.has(k)) { state.deletedPostIds.add(k); tombChanged = true; } });
-                if (tombChanged && Array.isArray(state.posts)) state.posts = state.posts.filter(p => !(typeof isTombstonedPostId === 'function' ? isTombstonedPostId(p.id) : (state.deletedPostIds && state.deletedPostIds.has(String(p.id)))));
-              }
-              if (tombChanged) {
-                if (typeof renderFeed === 'function') renderFeed();
-                if (typeof renderProfile === 'function') renderProfile();
-              }
-            } catch(e) {}
+            // Tombstones were already unioned above, before customPosts/notes were applied.
             // Saved posts / notes for every account (previously only @bradley_hansen's listener applied them)
             if (cleanU !== 'bradley_hansen') {
               if (!hasPendingWrites && typeof window.applySavedFromRemote === 'function') {
@@ -7305,9 +7302,11 @@
                   }
                 }
 
-                // 3b. Saved Post IDs, Saved Note IDs & Deleted IDs from Cloud Firestore (replace so unsaves/deletes sync)
+                // 3b. Saved Post IDs, Saved Note IDs & Deleted IDs from Cloud Firestore
+                // Tombstones are union-only so a stale device cannot undo a delete.
                 const recentlyMutatedLikes = (Date.now() - (window._lastLocalLikesWriteTs || 0)) < 3500;
                 if (!snap.metadata.hasPendingWrites) {
+                  if (typeof applyCloudTombstones === 'function') applyCloudTombstones(data);
                   if (typeof window.applySavedFromRemote === 'function') {
                     window.applySavedFromRemote(
                       Array.isArray(data.savedPostIds) ? data.savedPostIds : undefined,
@@ -7315,14 +7314,6 @@
                     );
                     if (Array.isArray(data.savedPostIds) && !recentlyMutatedLikes) renderFeed();
                     if (Array.isArray(data.savedNoteIds) && !recentlyMutatedLikes && typeof renderNotes === 'function') renderNotes();
-                  }
-                  if (Array.isArray(data.deletedPostIds)) {
-                    state.deletedPostIds = new Set(data.deletedPostIds.map(String));
-                    state.posts = state.posts.filter(p => !(typeof isTombstonedPostId === 'function' ? isTombstonedPostId(p.id) : (state.deletedPostIds && state.deletedPostIds.has(String(p.id)))));
-                  }
-                  if (Array.isArray(data.deletedNoteIds)) {
-                    state.deletedNoteIds = new Set(data.deletedNoteIds.map(String));
-                    state.notes = state.notes.filter(n => !state.deletedNoteIds.has(String(n.id)));
                   }
                 }
 
@@ -7397,11 +7388,15 @@
                   }
                 }
 
-                // 4. Notes & Liked Notes (respect empty arrays too)
+                // 4. Notes & Liked Notes (respect empty arrays too). Tombstones already unioned in 3b.
                 if (Array.isArray(data.customPosts) && typeof window.applyCustomPostsFromRemote === 'function') {
                   window.applyCustomPostsFromRemote(data.customPosts);
                 }
-                if (Array.isArray(data.notes)) {
+                if (Array.isArray(data.notes) && typeof applyNotesFromRemote === 'function') {
+                  applyNotesFromRemote(data.notes);
+                  if (typeof syncLikedStateToPosts === 'function') syncLikedStateToPosts();
+                  renderNotes();
+                } else if (Array.isArray(data.notes)) {
                   state.notes = data.notes;
                   if (typeof syncLikedStateToPosts === 'function') syncLikedStateToPosts();
                   renderNotes();
@@ -10871,14 +10866,22 @@ function syncLikedStateToPosts() {
         const payload = {
           savedPostIds: Array.from(new Set(Array.from(state.savedPostIds || []).map(String))),
           savedNoteIds: Array.from(new Set(Array.from(state.savedNoteIds || []).map(String))),
-          deletedPostIds: Array.from(new Set(Array.from(state.deletedPostIds || []).map(String))),
-          deletedNoteIds: Array.from(new Set(Array.from(state.deletedNoteIds || []).map(String))),
           deletedReplyIds: Array.from(new Set(Array.from(state.deletedReplyIds || []).map(String))),
-          notes: state.notes || [],
+          notes: (typeof notesForCloudWrite === 'function') ? notesForCloudWrite(state.notes) : (state.notes || []),
           highlights: state.highlights || [],
           username: state.currentUser.username,
           lastUpdated: Date.now()
         };
+        // Never write an empty/partial tombstone list before cloud tombstones have loaded, or a stale
+        // tab would undelete a post or note that was removed on another device.
+        if (window._tombstonesHydratedFromCloud || window._tombstonesDirtyLocally) {
+          payload.deletedPostIds = (typeof uniqueTombstoneIds === 'function')
+            ? uniqueTombstoneIds(state.deletedPostIds)
+            : Array.from(new Set(Array.from(state.deletedPostIds || []).map(String)));
+          payload.deletedNoteIds = (typeof uniqueTombstoneIds === 'function')
+            ? uniqueTombstoneIds(state.deletedNoteIds)
+            : Array.from(new Set(Array.from(state.deletedNoteIds || []).map(String)));
+        }
 
         const stillActive = (typeof getActiveFirestoreUsername === 'function') ? getActiveFirestoreUsername() : activeU;
         if (stillActive !== syncTarget) return;
@@ -11107,7 +11110,9 @@ function syncLikedStateToPosts() {
             || (typeof normalizeUsername === 'function' ? normalizeUsername(state.currentUser && state.currentUser.username) : '')
             || (state.currentUser && state.currentUser.username) || '';
           if (curU) {
-            const myCustomPosts = (state.posts || []).filter(p => normalizeUsername(p.author) === normalizeUsername(curU));
+            const myCustomPosts = (typeof customPostsForCloudWrite === 'function')
+              ? customPostsForCloudWrite(state.posts, curU)
+              : (state.posts || []).filter(p => normalizeUsername(p.author) === normalizeUsername(curU) && !(typeof isTombstonedPostId === 'function' && isTombstonedPostId(p.id)));
             setDoc(doc(db, 'users', curU), { customPosts: myCustomPosts, lastUpdated: Date.now() }, { merge: true }).catch(() => {});
           }
           console.log("Saved post to Firestore posts/" + post.id);
@@ -15548,7 +15553,9 @@ function syncLikedStateToPosts() {
     function resyncMyCustomPostsMirror(me) {
       const fb = privateFs();
       if (!fb || !fb.setDoc || !fb.doc) return false;
-      const mine = (state.posts || []).filter(function (p) { return p && privacyNorm(p.author) === me; });
+      const mine = (typeof customPostsForCloudWrite === 'function')
+        ? customPostsForCloudWrite(state.posts, me)
+        : (state.posts || []).filter(function (p) { return p && privacyNorm(p.author) === me && !(typeof isTombstonedPostId === 'function' && isTombstonedPostId(p.id)); });
       try { fb.setDoc(fb.doc(fb.db, 'users', me), { customPosts: mine }, { merge: true }).catch(function () {}); } catch (e) { return false; }
       return true;
     }
@@ -21465,21 +21472,49 @@ function syncLikedStateToPosts() {
     window.handleDeleteReplyAction = handleDeleteReplyAction;
 
     // --- Universal Delete Note Controller (Deleted Everywhere Across Views & Cloud) ---
-    function handleDeleteNoteAction(noteId) {
+    function captureNoteDeleteSnapshot() {
+      return {
+        notes: (state.notes || []).slice(),
+        exploreNotes: (state.exploreNotes || []).slice(),
+        replies: (state.replies || []).slice(),
+        posts: (state.posts || []).slice(),
+        savedNoteIds: state.savedNoteIds ? new Set(state.savedNoteIds) : new Set(),
+        likedNoteIds: state.likedNoteIds ? new Set(state.likedNoteIds) : new Set(),
+        deletedNoteIds: state.deletedNoteIds ? new Set(state.deletedNoteIds) : new Set()
+      };
+    }
+    function restoreNoteDeleteSnapshot(snap) {
+      if (!snap) return;
+      state.notes = snap.notes;
+      state.exploreNotes = snap.exploreNotes;
+      state.replies = snap.replies;
+      state.posts = snap.posts;
+      state.savedNoteIds = snap.savedNoteIds;
+      state.likedNoteIds = snap.likedNoteIds;
+      state.deletedNoteIds = snap.deletedNoteIds;
+    }
+    function renderAfterNoteDelete() {
+      if (typeof renderNotes === 'function') renderNotes();
+      if (typeof renderReplies === 'function') renderReplies();
+      if (typeof renderSaved === 'function') renderSaved();
+      if (typeof renderLikes === 'function') renderLikes();
+      if (typeof renderExplore === 'function') renderExplore();
+      if (typeof renderFeed === 'function') renderFeed();
+    }
+    async function handleDeleteNoteAction(noteId) {
       if (noteId === undefined || noteId === null) return;
       const numId = parseInt(noteId, 10);
       const strId = String(noteId);
 
-      // Find note before removal
       const allNotes = (state.notes || []).concat(state.exploreNotes || []);
       const noteToDelete = allNotes.find(n => n.id === numId || String(n.id) === strId);
+      const snapshot = captureNoteDeleteSnapshot();
 
-      // 1. Permanently track in deletedNoteIds Set (both string and numeric)
       if (!state.deletedNoteIds) state.deletedNoteIds = new Set();
       state.deletedNoteIds.add(strId);
       if (!isNaN(numId)) state.deletedNoteIds.add(numId);
+      window._tombstonesDirtyLocally = true;
 
-      // 2. Remove from Notes (state.notes & state.exploreNotes)
       if (state.notes) {
         state.notes = state.notes.filter(n => n.id !== numId && String(n.id) !== strId);
       }
@@ -21487,7 +21522,6 @@ function syncLikedStateToPosts() {
         state.exploreNotes = state.exploreNotes.filter(n => n.id !== numId && String(n.id) !== strId);
       }
 
-      // 3. Remove from Replies (state.replies)
       if (state.replies && noteToDelete) {
         state.replies = state.replies.filter(r => {
           const matchText = noteToDelete.text && (
@@ -21500,19 +21534,14 @@ function syncLikedStateToPosts() {
         });
       }
 
-      // 4. Remove from Saved (state.savedNoteIds)
       if (state.savedNoteIds) {
         state.savedNoteIds.delete(numId);
         state.savedNoteIds.delete(strId);
       }
-
-      // 5. Remove from Likes under Liked Notes tab (state.likedNoteIds)
       if (state.likedNoteIds) {
         state.likedNoteIds.delete(numId);
         state.likedNoteIds.delete(strId);
       }
-
-      // 6. Remove from Newsfeed / Posts stream if any match
       if (state.posts && noteToDelete) {
         state.posts = state.posts.filter(p => {
           if (p.id === numId || String(p.id) === strId) return false;
@@ -21521,36 +21550,36 @@ function syncLikedStateToPosts() {
         });
       }
 
-      // 7. Persist state across localStorage & IndexedDB
       persistState();
+      renderAfterNoteDelete();
 
-      // 8. Sync deletion to Firestore user document
-      if (window.firebase && window.firebase.db) {
-        try {
-          const { db, doc, setDoc } = window.firebase;
-          const uid = (window.firebase.auth && window.firebase.auth.currentUser) ? window.firebase.auth.currentUser.uid : 'bradley_hansen';
-          const likedNotesArr = Array.from(state.likedNoteIds || []);
-          const payload = {
-            notes: state.notes || [],
-            likedNoteIds: likedNotesArr,
-            deletedNoteIds: Array.from(state.deletedNoteIds || []).map(String),
-            lastUpdated: Date.now()
-          };
-          const activeU = getActiveFirestoreUsername();
-          if (activeU) setDoc(doc(db, 'users', activeU), payload, { merge: true }).catch(() => {});
-        } catch(e) {
-          console.warn("Firestore note delete sync notice:", e);
+      let cloudOk = false;
+      try {
+        if (!window.firebaseReady || !window.firebase || !window.firebase.db || typeof window.firebase.setDoc !== 'function') {
+          throw new Error('unavailable');
         }
+        const { db, doc, setDoc } = window.firebase;
+        const activeU = (typeof getActiveFirestoreUsername === 'function') ? getActiveFirestoreUsername() : '';
+        if (!activeU) throw new Error('no-user');
+        const payload = {
+          notes: (typeof notesForCloudWrite === 'function') ? notesForCloudWrite(state.notes) : (state.notes || []),
+          likedNoteIds: Array.from(state.likedNoteIds || []).map(String),
+          deletedNoteIds: (typeof uniqueTombstoneIds === 'function') ? uniqueTombstoneIds(state.deletedNoteIds) : Array.from(new Set(Array.from(state.deletedNoteIds || []).map(String))),
+          lastUpdated: Date.now()
+        };
+        await setDoc(doc(db, 'users', activeU), payload, { merge: true });
+        cloudOk = true;
+      } catch (e) {
+        console.warn('Firestore note delete failed:', e);
       }
 
-      // 9. Re-render all views immediately
-      renderNotes();
-      renderReplies();
-      renderSaved();
-      renderLikes();
-      renderExplore();
-      renderFeed();
-
+      if (!cloudOk) {
+        restoreNoteDeleteSnapshot(snapshot);
+        persistState();
+        renderAfterNoteDelete();
+        showToast("Couldn't delete the note. Try again.");
+        return;
+      }
       showToast('Note deleted from everywhere');
     }
     window.handleDeleteNoteAction = handleDeleteNoteAction;
@@ -21842,30 +21871,61 @@ function syncLikedStateToPosts() {
     window.cancelDeletePostConfirm = cancelDeletePostConfirm;
     window.confirmDeletePostConfirm = confirmDeletePostConfirm;
 
-    function handleDeletePostAction(targetPostId) {
+    function capturePostDeleteSnapshot() {
+      return {
+        posts: (state.posts || []).slice(),
+        explorePosts: (state.explorePosts || []).slice(),
+        replies: (state.replies || []).slice(),
+        stories: (state.stories || []).slice(),
+        notifications: (state.notifications || []).slice(),
+        likedOrder: (state.likedOrder || []).slice(),
+        likedPostIds: state.likedPostIds ? new Set(state.likedPostIds) : new Set(),
+        savedPostIds: state.savedPostIds ? new Set(state.savedPostIds) : new Set(),
+        deletedPostIds: state.deletedPostIds ? new Set(state.deletedPostIds) : new Set(),
+        postsCount: state.currentUser && state.currentUser.postsCount
+      };
+    }
+    function restorePostDeleteSnapshot(snap) {
+      if (!snap) return;
+      state.posts = snap.posts;
+      state.explorePosts = snap.explorePosts;
+      state.replies = snap.replies;
+      state.stories = snap.stories;
+      state.notifications = snap.notifications;
+      state.likedOrder = snap.likedOrder;
+      state.likedPostIds = snap.likedPostIds;
+      state.savedPostIds = snap.savedPostIds;
+      state.deletedPostIds = snap.deletedPostIds;
+      if (state.currentUser) state.currentUser.postsCount = snap.postsCount;
+    }
+    function renderAfterPostDelete() {
+      if (typeof renderProfile === 'function') renderProfile();
+      if (typeof renderFeed === 'function') renderFeed();
+      if (typeof renderExplore === 'function') renderExplore();
+      if (typeof renderLikes === 'function') renderLikes();
+      if (typeof renderReplies === 'function') renderReplies();
+      if (typeof renderStories === 'function') renderStories();
+      if (typeof renderNotifications === 'function') renderNotifications();
+    }
+    async function handleDeletePostAction(targetPostId) {
       if (typeof privilegedActionBlocked === 'function' && privilegedActionBlocked('deletePost')) return;
+      const pid = targetPostId || state.currentModalPostId;
+      if (!pid) return;
+      const strId = String(pid);
+      const numId = parseInt(pid, 10);
+      const post = (typeof getPostById === 'function') ? getPostById(pid) : null;
+      const snapshot = capturePostDeleteSnapshot();
+      let deletedCloudPost = false;
+
       try {
-        const pid = targetPostId || state.currentModalPostId;
-        if (!pid) return;
-        const strId = String(pid);
-        const numId = parseInt(pid, 10);
-
-        // Find post object before removal to cross-reference image, caption, author
-        const post = getPostById(pid);
-
-        // 1. Permanently register in deletedPostIds Set
         if (!state.deletedPostIds) state.deletedPostIds = new Set();
         state.deletedPostIds.add(strId);
+        window._tombstonesDirtyLocally = true;
 
-        // 2. Remove from Posts (Profile Grid & Newsfeed)
         state.posts = state.posts.filter(p => String(p.id) !== strId && p.id !== numId);
-
-        // 3. Remove from Explore Page under Posts
         if (state.explorePosts) {
           state.explorePosts = state.explorePosts.filter(p => String(p.id) !== strId && p.id !== numId);
         }
-
-        // 4. Remove from Likes (Profile Likes tab & liked IDs state)
         if (state.likedPostIds) {
           state.likedPostIds.delete(strId);
           state.likedPostIds.delete(numId);
@@ -21873,14 +21933,10 @@ function syncLikedStateToPosts() {
         if (state.likedOrder) {
           state.likedOrder = state.likedOrder.filter(id => String(id) !== strId);
         }
-
-        // 5. Remove from Saved (Profile Saved tab)
         if (state.savedPostIds) {
           state.savedPostIds.delete(strId);
           state.savedPostIds.delete(numId);
         }
-
-        // 6. Remove from Replies (Profile Replies tab)
         if (post && state.replies) {
           state.replies = state.replies.filter(r => {
             const matchImg = r.postImg && (r.postImg === post.image);
@@ -21888,13 +21944,9 @@ function syncLikedStateToPosts() {
             return !matchImg && !matchTitle;
           });
         }
-
-        // 7. Remove from Stories if matching
         if (post && state.stories) {
           state.stories = state.stories.filter(s => s.image !== post.image);
         }
-
-        // 8. Remove from Notifications if matching (safe against notifications with no text)
         if (state.notifications) {
           const droppedNotifs = [];
           state.notifications = state.notifications.filter(n => {
@@ -21911,52 +21963,58 @@ function syncLikedStateToPosts() {
           }
         }
 
-        // 9. Update Profile Post Count
         const currentU = (state.currentUser.username || 'bradley_hansen').toLowerCase().replace(/^@/, '');
         const remainingUserPosts = state.posts.filter(p => {
           const postAuthor = (p.author || '').toLowerCase().replace(/^@/, '');
-          return postAuthor === currentU;
+          if (postAuthor !== currentU) return false;
+          if (typeof isSeededDemoForRealAccount === 'function' && isSeededDemoForRealAccount(p)) return false;
+          if (typeof isTombstonedPostId === 'function' && isTombstonedPostId(p.id)) return false;
+          return true;
         }).length;
         state.currentUser.postsCount = remainingUserPosts;
         const countEl = document.getElementById('profile-post-count');
         if (countEl) countEl.textContent = remainingUserPosts;
 
-        // 10. Persist locally across localStorage & IndexedDB
         persistState();
+        if (typeof closePostDetailModal === 'function') closePostDetailModal();
+        renderAfterPostDelete();
 
-        // 11. Delete from Firestore collection('posts') & update user doc
-        if (window.firebase && window.firebase.db) {
-          try {
-            const { db, doc, deleteDoc, setDoc } = window.firebase;
-            deleteDoc(doc(db, 'posts', strId)).catch(() => {});
-            const activeU = getActiveFirestoreUsername();
-            if (activeU) setDoc(doc(db, 'users', activeU), {
-              deletedPostIds: Array.from(state.deletedPostIds),
-              lastUpdated: Date.now()
-            }, { merge: true }).catch(() => {});
-            console.log("Permanently deleted post from Firestore posts/" + strId);
-          } catch(e) {
-            console.warn("Firestore delete notice:", e);
-          }
+        if (!window.firebaseReady || !window.firebase || !window.firebase.db) {
+          // Local-only mode (no cloud connection at all): nothing remote to fail, so the local delete stands, as before.
+          showToast('Photo permanently deleted from everywhere');
+          return;
         }
-        syncAllLikesToFirestore();
-
-        // 12. Close modal cleanly
-        closePostDetailModal();
-
-        // 13. Re-render ALL views across the application
-        renderProfile();
-        renderFeed();
-        renderExplore();
-        renderLikes();
-        renderReplies();
-        renderStories();
-        renderNotifications();
-
+        const { db, doc, deleteDoc, setDoc } = window.firebase;
+        const activeU = (typeof getActiveFirestoreUsername === 'function') ? getActiveFirestoreUsername() : '';
+        try {
+          await deleteDoc(doc(db, 'posts', strId));
+          deletedCloudPost = true;
+        } catch (delErr) {
+          // A missing doc is already gone on the server; still record the tombstone.
+          const code = delErr && (delErr.code || delErr.message || '');
+          if (!/not-found|NOT_FOUND|does not exist/i.test(String(code))) throw delErr;
+          deletedCloudPost = true;
+        }
+        if (activeU) {
+          const payload = {
+            deletedPostIds: (typeof uniqueTombstoneIds === 'function') ? uniqueTombstoneIds(state.deletedPostIds) : Array.from(new Set(Array.from(state.deletedPostIds || []).map(String))),
+            customPosts: (typeof customPostsForCloudWrite === 'function') ? customPostsForCloudWrite(state.posts, activeU) : (state.posts || []).filter(p => String(p.author || '').toLowerCase().replace(/^@/, '') === activeU && String(p.id) !== strId),
+            lastUpdated: Date.now()
+          };
+          await setDoc(doc(db, 'users', activeU), payload, { merge: true });
+        }
+        if (typeof syncAllLikesToFirestore === 'function') syncAllLikesToFirestore();
         showToast('Photo permanently deleted from everywhere');
-      } catch(err) {
-        console.error("Error deleting post:", err);
-        showToast('Deleted photo');
+      } catch (err) {
+        console.error('Error deleting post:', err);
+        // If the posts/{id} doc is already gone, keep the local tombstone so the photo cannot come back
+        // from customPosts. Only roll back when the server still has the post.
+        if (!deletedCloudPost) {
+          restorePostDeleteSnapshot(snapshot);
+          persistState();
+          renderAfterPostDelete();
+        }
+        showToast("Couldn't delete the photo. Try again.");
       }
     }
     window.handleDeletePostAction = handleDeletePostAction;
@@ -25433,6 +25491,101 @@ function syncLikedStateToPosts() {
       const s = String(id);
       return !!(state.deletedPostIds && state.deletedPostIds.has(s));
     }
+    function uniqueTombstoneIds(ids) {
+      const out = [];
+      const seen = new Set();
+      (ids || []).forEach((id) => {
+        const s = String(id);
+        if (!s || seen.has(s)) return;
+        seen.add(s);
+        out.push(s);
+      });
+      return out;
+    }
+    function unionTombstoneIds(target, incoming) {
+      const set = target || new Set();
+      let changed = false;
+      (incoming || []).forEach((id) => {
+        const s = String(id);
+        if (!s || set.has(s)) return;
+        set.add(s);
+        changed = true;
+      });
+      return { set, changed };
+    }
+    function isTombstonedNoteId(id) {
+      if (id === undefined || id === null) return false;
+      if (!state.deletedNoteIds) return false;
+      const s = String(id);
+      if (state.deletedNoteIds.has(s)) return true;
+      const n = Number(s);
+      return !isNaN(n) && state.deletedNoteIds.has(n);
+    }
+    function isHiddenSeedItem(item) {
+      return typeof isSeededDemoForRealAccount === 'function' && isSeededDemoForRealAccount(item);
+    }
+    function notesForCloudWrite(notes) {
+      return (notes || []).filter((n) => n && !isTombstonedNoteId(n.id) && !isHiddenSeedItem(n));
+    }
+    function customPostsForCloudWrite(posts, username) {
+      const u = (typeof normalizeUsername === 'function')
+        ? normalizeUsername(username)
+        : String(username || '').toLowerCase().replace(/^@/, '');
+      return (posts || []).filter((p) => {
+        if (!p) return false;
+        const author = (typeof normalizeUsername === 'function')
+          ? normalizeUsername(p.author)
+          : String(p.author || '').toLowerCase().replace(/^@/, '');
+        if (author !== u) return false;
+        if (typeof isTombstonedPostId === 'function' && isTombstonedPostId(p.id)) return false;
+        if (isHiddenSeedItem(p)) return false;
+        return true;
+      });
+    }
+    function applyNotesFromRemote(notes) {
+      if (!Array.isArray(notes)) return false;
+      state.notes = notes.filter((n) => n && !isTombstonedNoteId(n.id) && !isHiddenSeedItem(n));
+      return true;
+    }
+    function applyCloudTombstones(data) {
+      if (!data) return false;
+      let changed = false;
+      if (Array.isArray(data.deletedPostIds)) {
+        window._tombstonesHydratedFromCloud = true;
+        if (!state.deletedPostIds) state.deletedPostIds = new Set();
+        const r = unionTombstoneIds(state.deletedPostIds, data.deletedPostIds);
+        state.deletedPostIds = r.set;
+        if (r.changed) changed = true;
+        if (Array.isArray(state.posts)) {
+          state.posts = state.posts.filter((p) => !(typeof isTombstonedPostId === 'function' ? isTombstonedPostId(p.id) : state.deletedPostIds.has(String(p.id))));
+        }
+        if (Array.isArray(state.explorePosts)) {
+          state.explorePosts = state.explorePosts.filter((p) => !(typeof isTombstonedPostId === 'function' ? isTombstonedPostId(p.id) : state.deletedPostIds.has(String(p.id))));
+        }
+      }
+      if (Array.isArray(data.deletedNoteIds)) {
+        window._tombstonesHydratedFromCloud = true;
+        if (!state.deletedNoteIds) state.deletedNoteIds = new Set();
+        const r = unionTombstoneIds(state.deletedNoteIds, data.deletedNoteIds);
+        state.deletedNoteIds = r.set;
+        if (r.changed) changed = true;
+        if (Array.isArray(state.notes)) state.notes = state.notes.filter((n) => !isTombstonedNoteId(n.id));
+        if (Array.isArray(state.exploreNotes)) state.exploreNotes = state.exploreNotes.filter((n) => !isTombstonedNoteId(n.id));
+      }
+      if (Array.isArray(data.deletedReplyIds)) {
+        if (!state.deletedReplyIds) state.deletedReplyIds = new Set();
+        const r = unionTombstoneIds(state.deletedReplyIds, data.deletedReplyIds);
+        state.deletedReplyIds = r.set;
+        if (r.changed) changed = true;
+      }
+      return changed;
+    }
+    window.uniqueTombstoneIds = uniqueTombstoneIds;
+    window.isTombstonedNoteId = isTombstonedNoteId;
+    window.notesForCloudWrite = notesForCloudWrite;
+    window.customPostsForCloudWrite = customPostsForCloudWrite;
+    window.applyNotesFromRemote = applyNotesFromRemote;
+    window.applyCloudTombstones = applyCloudTombstones;
     window.getContentSortTime = getContentSortTime;
     window.sortNewestFirst = sortNewestFirst;
     window.isFabricatedFeedItem = isFabricatedFeedItem;
@@ -35071,7 +35224,10 @@ function syncLikedStateToPosts() {
             if (typeof window.applyActiveUserDocData === 'function') {
               window.applyActiveUserDocData(normLoginU, d, false);
             }
-            if (Array.isArray(d.notes)) {
+            if (Array.isArray(d.notes) && typeof applyNotesFromRemote === 'function') {
+              applyNotesFromRemote(d.notes);
+              if (typeof renderNotes === 'function') renderNotes();
+            } else if (Array.isArray(d.notes)) {
               state.notes = d.notes;
               if (typeof renderNotes === 'function') renderNotes();
             }
@@ -44760,7 +44916,9 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
             try {
               const { db, doc, setDoc } = window.firebase;
               setDoc(doc(db, 'posts', String(post.id)), { caption: post.caption, location: post.location || '', edited: true }, { merge: true }).catch(() => {});
-              const myCustomPosts = (state.posts || []).filter(p => normalizeUsername(p.author) === curU);
+              const myCustomPosts = (typeof customPostsForCloudWrite === 'function')
+                ? customPostsForCloudWrite(state.posts, curU)
+                : (state.posts || []).filter(p => normalizeUsername(p.author) === curU && !(typeof isTombstonedPostId === 'function' && isTombstonedPostId(p.id)));
               setDoc(doc(db, 'users', curU), { customPosts: myCustomPosts }, { merge: true }).catch(() => {});
             } catch(e) {}
           }
