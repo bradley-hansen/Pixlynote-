@@ -10,10 +10,26 @@
 const { installPixlyMockFirestore, uninstallPixlyMockFirestore } = require('../helpers/mock-firestore');
 
 async function openNotesTab(page, h) {
-  await h.gotoMainTab(page, 'profile');
-  await page.waitForTimeout(80);
-  await page.click('#tab-btn-notes');
+  // Full-suite pages are reused across tests. A leftover modal (e.g. from SMS 2FA,
+  // which runs immediately before this suite) can hide the profile tab bar, so
+  // Playwright's visible click on #tab-btn-notes times out. Close dialogs first
+  // and switch tabs in-page, which does not require the button to be "visible".
+  await page.evaluate(() => {
+    document.querySelectorAll('[role="dialog"]').forEach((el) => {
+      el.classList.add('hidden');
+      if (el.style) el.style.display = 'none';
+    });
+    if (typeof switchMainTab === 'function') switchMainTab('profile');
+    const btn = document.getElementById('tab-btn-notes');
+    if (btn) btn.click();
+  });
   await page.waitForTimeout(150);
+  const opened = await page.evaluate(() => {
+    const tab = document.getElementById('profile-notes-container');
+    const list = document.getElementById('notes-list');
+    return !!(list && tab && !tab.classList.contains('hidden') && tab.style.display !== 'none');
+  });
+  if (!opened) throw new Error('Profile Notes tab did not open');
 }
 
 async function seedNote(page, text) {
