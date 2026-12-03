@@ -4552,7 +4552,11 @@
               });
             });
           });
-          return withTimeout(tx, timeoutMs).catch(function (e) { var i = errorInfo(e); throw dmError(i.code, i.message, e && e.code); });
+          return withTimeout(tx, timeoutMs).then(function (r) {
+            // Committed: ask the Worker to push it to the other person's phone (never affects the send).
+            try { if (r && !r.already && root.pixlyPush) root.pixlyPush.dm(me, other, r.threadId, r.id); } catch (e) {}
+            return r;
+          }).catch(function (e) { var i = errorInfo(e); throw dmError(i.code, i.message, e && e.code); });
         },
         markRead: function (me, threadId) {
           me = norm(me);
@@ -9962,6 +9966,8 @@ function saveAccountLikes(username) {
             });
             delivered = true;
             if (!notifs) return;
+            // Written to the other account's notifications: let the Worker push it to their phone (no-op if unavailable).
+            try { if (window.pixlyPush) window.pixlyPush.afterNotification(cleanTarget, sanitizedNotif); } catch (e) {}
           } catch(e) {
             console.warn('addNotificationForUser Firestore write notice:', e);
             notifs = null;
@@ -50538,6 +50544,60 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
     }
 
     window.pixlyNative.google = { active: googleActive, signIn: googleSignIn, link: googleLink, credential: nativeGoogleCredential };
+  })();
+  </script>
+
+  <script>
+  // Push trigger (preview): after a like / comment / connection request / DM has been written to Firestore, tell the
+  // Worker (POST /push/notify) so the other person's Android phone can get a push. Runs for every signed-in sender
+  // (website or app), because most notifications come from the website. Fire-and-forget: it never blocks or changes
+  // the screen, never shows an error, and a failure only means no push. The Worker re-checks everything (sender
+  // identity, that the notification exists, blocks and mutes); nothing typed by anyone goes into the push text.
+  (function () {
+    'use strict';
+    var KIND_OF_TYPE = {
+      like_post: 'like', like_note: 'like', like_comment: 'like', like_reply: 'like', story_like: 'like',
+      comment_post: 'comment', comment_note: 'comment', reply_comment: 'comment', story_reply: 'comment',
+      connect_request: 'connect'
+    };
+    function endpoint() {
+      var e = window.PIXLYNOTE_API_ENDPOINT;
+      return (typeof e === 'string' && e) ? e.replace(/\/+$/, '') : '';
+    }
+    function off() { try { return localStorage.getItem('pixly_push_trigger') === 'off'; } catch (e) { return false; } }
+    // Resolves true when the Worker accepted the call (200), false otherwise. Never rejects.
+    function post(payload) {
+      try {
+        var fb = window.firebase, u = fb && fb.auth && fb.auth.currentUser, base = endpoint();
+        if (!base || off() || !u || u.isAnonymous || typeof u.getIdToken !== 'function') return Promise.resolve(false);
+        return Promise.resolve(u.getIdToken()).then(function (idToken) {
+          if (!idToken) return false;
+          var ctl = (typeof AbortController === 'function') ? new AbortController() : null;
+          var timer = setTimeout(function () { if (ctl) ctl.abort(); }, 8000);
+          var body = JSON.stringify(Object.assign({ idToken: idToken }, payload));
+          return fetch(base + '/push/notify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body, keepalive: true, signal: ctl ? ctl.signal : undefined })
+            .then(function (r) { clearTimeout(timer); return !!(r && r.ok); }, function () { clearTimeout(timer); return false; });
+        }).catch(function () { return false; });
+      } catch (e) { return Promise.resolve(false); }
+    }
+    // A notification that was just written into @target's notifications (see addNotificationForUser).
+    function afterNotification(target, notif) {
+      try {
+        var kind = notif && KIND_OF_TYPE[notif.type];
+        var id = notif && notif.id;
+        var t = String(target || '').trim().toLowerCase().replace(/^@/, '');
+        if (!kind || !t || id === undefined || id === null || !/^[0-9]{1,20}$/.test(String(id))) return Promise.resolve(false);
+        return post({ kind: kind, target: t, notifId: String(id) });
+      } catch (e) { return Promise.resolve(false); }
+    }
+    // A DM that the server has committed (see PixlyDm core send).
+    function dm(me, other, threadId, msgId) {
+      try {
+        if (!threadId || !msgId) return Promise.resolve(false);
+        return post({ kind: 'dm', threadId: String(threadId), msgId: String(msgId) });
+      } catch (e) { return Promise.resolve(false); }
+    }
+    window.pixlyPush = { afterNotification: afterNotification, dm: dm, _post: post };
   })();
   </script>
 

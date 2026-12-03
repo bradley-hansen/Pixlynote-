@@ -1,7 +1,19 @@
-# Pixlynote Android push: sender design (NOT built, NOT deployed)
+# Pixlynote Android push: sender design
 
-Status: design only, waiting on Bradley's decision. The Android app already asks for permission, gets an FCM
-token and stores it. Nothing sends pushes yet.
+Status: BUILT as a preview, NOT deployed (Bradley approved the recommendation on Dec 3, 2026; shipping needs his
+explicit Go). Code: `tools/push/push_module.js` + `tools/push/build_from_live.py` (adds `POST /push/notify` to the live
+Worker, purely additive), page trigger `window.pixlyPush` (last script block of index.html, hooks in
+`addNotificationForUser` and the DM core `send`), tests `tests/worker/worker-push-notify.test.js` and
+"Push trigger" tests in `tests/suites/105-android-native.js`. Deploy order and rollback:
+`/workspace/pixlynote/push-sender-notes/DEPLOY-AND-ROLLBACK.md`.
+
+Differences from the sketch below: the request carries `idToken` in the JSON body (like the other Worker routes);
+DMs send `{ kind:'dm', threadId, msgId }`; data keys are `kind`, `notifId`/`threadId`, `sender` (FCM reserves `from`);
+a skipped push (blocked, muted, no phone, collapsed) answers the same `200 { sent:0, skipped:true }` so a mute is never
+visible; likes collapse to one push per recipient per 5 minutes; kill switch `PUSH_NOTIFY=off`; first-deploy check
+`PUSH_VALIDATE_ONLY=1`.
+
+Original design (before the build): the Android app already asks for permission, gets an FCM token and stores it.
 
 ## What the app does today (branch feat/android-native)
 

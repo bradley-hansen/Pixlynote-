@@ -25,3 +25,7 @@ What the shell adds on top of the site:
 - Web side: three `pixlyNative` script blocks at the end of index.html. They do nothing unless `window.Capacitor` reports the Android app.
 - Preview APKs: `scripts/build-preview.sh <stage> [--release]` bundles this branch's site into the APK (served as https://pixlynote.com inside the app) and restores the live-site config afterwards. Output: /workspace/pixlynote/android-release/preview-<stage>/.
 - Push sender: not built. See docs/PUSH-SENDER-DESIGN.md.
+
+## Push sender (preview, not deployed)
+
+See `docs/PUSH-SENDER-DESIGN.md`. Worker route `POST /push/notify` is built from the live Worker by `tools/push/build_from_live.py`; the page calls it after a like, comment, connection request or DM is written. Nothing is live until Bradley says Go.

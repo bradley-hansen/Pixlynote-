@@ -757,7 +757,226 @@ const GOOGLE_TESTS = [
   }
 ];
 
+
+// ---------------------------------------------------------------- Push trigger (page -> Worker /push/notify)
+// Fake the network: record every /push/notify call (window.__pushCalls) and answer per window.__pushMode.
+async function installPushFetch(p2, mode) {
+  await p2.evaluate((mode) => {
+    window.__pushCalls = []; window.__pushMode = mode || 'ok';
+    const real = window.fetch;
+    window.fetch = function (url, opts) {
+      if (String(url).indexOf('/push/notify') >= 0) {
+        let body = {}; try { body = JSON.parse(opts && opts.body); } catch (e) {}
+        window.__pushCalls.push({ url: String(url), method: opts && opts.method, headers: opts && opts.headers, body, order: (window.__fbLog || []).length });
+        if (window.__pushMode === 'network') return Promise.reject(new TypeError('Failed to fetch'));
+        if (window.__pushMode === '500') return Promise.resolve(new Response('{"error":"internal_error"}', { status: 500 }));
+        if (window.__pushMode === '401') return Promise.resolve(new Response('{"error":"unauthorized"}', { status: 401 }));
+        return Promise.resolve(new Response('{"ok":true,"sent":1}', { status: 200 }));
+      }
+      return real.apply(this, arguments);
+    };
+  }, mode);
+}
+const same = (a, x, y, m) => a.equal(JSON.stringify(x), JSON.stringify(y), m);
+async function pushCalls(p2) { return p2.evaluate(() => (window.__pushCalls || []).slice()); }
+async function withIdToken(p2, impl) {
+  await p2.evaluate((impl) => {
+    const u = window.firebase.auth.currentUser;
+    if (!u) return;
+    u.isAnonymous = false;
+    u.getIdToken = impl === 'reject' ? (async () => { throw new Error('token-expired'); }) : (async () => 'id-token-' + u.uid);
+  }, impl || 'ok');
+}
+const PUSH_TRIGGER_TESTS = [
+  {
+    name: 'Push trigger: after a notification is written the page asks the Worker once (website and app alike), with the sender token',
+    accounts: ['signed-out'],
+    covers: [],
+    async run({ page, a }) {
+      for (const web of [true, false]) {
+        const p2 = await openNativePage(page, { web });
+        try {
+          await fakeSignedIn(p2, 'sender1', 'uid-s1'); await withIdToken(p2); await installPushFetch(p2);
+          const ok = await p2.evaluate(() => window.pixlyPush.afterNotification('@Target_One', { id: 1234567890123, type: 'like_post', fromUser: 'sender1', text: 'liked your photo: "SECRET"' }));
+          const calls = await pushCalls(p2);
+          a.equal(ok, true, (web ? 'web' : 'app') + ': resolves true on 200');
+          a.equal(calls.length, 1, 'one call');
+          a.ok(/\/push\/notify$/.test(calls[0].url) && /^https:\/\/misty-frog-0c99\./.test(calls[0].url), 'Worker URL: ' + calls[0].url);
+          a.equal(calls[0].method, 'POST');
+          same(a, calls[0].body, { idToken: 'id-token-uid-s1', kind: 'like', target: 'target_one', notifId: '1234567890123' }, 'only the kind, target, notification id and token are sent');
+          a.ok(!JSON.stringify(calls[0].body).includes('SECRET'), 'no text is sent');
+          a.equal((p2._errors || []).length, 0, 'no page errors: ' + (p2._errors || []).join(' | '));
+        } finally { await p2.close(); }
+      }
+    }
+  },
+  {
+    name: 'Push trigger: every pushable notification type maps to its kind; other types and bad ids never call the Worker',
+    accounts: ['signed-out'],
+    covers: [],
+    async run({ page, a }) {
+      const p2 = await openNativePage(page, { web: true });
+      try {
+        await fakeSignedIn(p2, 'sender2', 'uid-s2'); await withIdToken(p2); await installPushFetch(p2);
+        const want = { like_post: 'like', like_note: 'like', like_comment: 'like', like_reply: 'like', story_like: 'like', comment_post: 'comment', comment_note: 'comment', reply_comment: 'comment', story_reply: 'comment', connect_request: 'connect' };
+        let n = 100;
+        for (const t of Object.keys(want)) await p2.evaluate(([t, n]) => window.pixlyPush.afterNotification('bob', { id: n, type: t }), [t, ++n]);
+        const calls = await pushCalls(p2);
+        same(a, calls.map((c) => c.body.kind), Object.values(want), 'kinds in order');
+        const before = calls.length;
+        for (const t of ['mention', 'follow', 'follow_back', 'connect_approved', 'save_post', 'share_post', 'privileged_access_invite', 'business_verification', 'password', 'email', undefined]) {
+          await p2.evaluate((t) => window.pixlyPush.afterNotification('bob', { id: 555, type: t }), t);
+        }
+        await p2.evaluate(() => window.pixlyPush.afterNotification('bob', { id: 'abc', type: 'like_post' }));
+        await p2.evaluate(() => window.pixlyPush.afterNotification('bob', { type: 'like_post' }));
+        await p2.evaluate(() => window.pixlyPush.afterNotification('', { id: 5, type: 'like_post' }));
+        await p2.evaluate(() => window.pixlyPush.afterNotification('bob', null));
+        a.equal((await pushCalls(p2)).length, before, 'no extra calls for other types / bad ids / no target');
+      } finally { await p2.close(); }
+    }
+  },
+  {
+    name: 'Push trigger: signed out, anonymous, token failure, kill switch, Worker error and network failure all end quietly (no call, no toast, no error)',
+    accounts: ['signed-out'],
+    covers: [],
+    async run({ page, a }) {
+      const p2 = await openNativePage(page, { web: false });
+      try {
+        await installPushFetch(p2);
+        const fire = () => p2.evaluate(() => window.pixlyPush.afterNotification('bob', { id: 777, type: 'comment_post' }));
+        a.equal(await fire(), false, 'no firebase user');
+        await fakeSignedIn(p2, 'sender3', 'uid-s3'); await installPushFetch(p2);
+        await p2.evaluate(() => { window.firebase.auth.currentUser.isAnonymous = true; delete window.firebase.auth.currentUser.getIdToken; });
+        a.equal(await fire(), false, 'anonymous / no getIdToken');
+        await withIdToken(p2, 'reject');
+        a.equal(await fire(), false, 'token refresh fails');
+        a.equal((await pushCalls(p2)).length, 0, 'none of those reached the network');
+        await withIdToken(p2);
+        await p2.evaluate(() => { localStorage.setItem('pixly_push_trigger', 'off'); });
+        a.equal(await fire(), false, 'kill switch');
+        await p2.evaluate(() => { localStorage.removeItem('pixly_push_trigger'); });
+        a.equal((await pushCalls(p2)).length, 0, 'kill switch kept the call off the network');
+        await clearToast(p2);
+        for (const mode of ['500', '401', 'network']) {
+          await installPushFetch(p2, mode);
+          a.equal(await fire(), false, mode);
+          a.equal((await pushCalls(p2)).length, 1, mode + ': one attempt, no retry loop');
+        }
+        a.equal(await toastText(p2), '', 'nothing shown to the user');
+        await installPushFetch(p2, 'ok');
+        a.equal(await fire(), true, 'works again');
+        a.equal((p2._errors || []).length, 0, 'no page errors: ' + (p2._errors || []).join(' | '));
+      } finally { await p2.close(); }
+    }
+  },
+  {
+    name: 'Push trigger: addNotificationForUser calls the Worker only after the Firestore write succeeded (not for duplicates or failed writes)',
+    accounts: ['signed-out'],
+    covers: [],
+    async run({ page, a }) {
+      const p2 = await openNativePage(page, { web: false });
+      try {
+        await fakeSignedIn(p2, 'sender4', 'uid-s4'); await withIdToken(p2); await installPushFetch(p2);
+        await p2.evaluate(() => {
+          window.firebaseReady = true;
+          window.state.currentUser = Object.assign({}, window.state.currentUser, { username: 'sender4' });
+          window.__stored = []; window.__txMode = 'ok';
+          window.firebase.runTransaction = async (db, fn) => {
+            if (window.__txMode === 'fail') throw Object.assign(new Error('permission-denied'), { code: 'permission-denied' });
+            const tx = {
+              get: async () => ({ exists: () => true, data: () => ({ notifications: window.__stored }) }),
+              set: (ref, data) => { window.__fbLog.push({ op: 'tx.set', path: ref.path, n: data.notifications.length }); window.__stored = data.notifications; }
+            };
+            return fn(tx);
+          };
+        });
+        const send = (id) => p2.evaluate((id) => addNotificationForUser('victim', { id, type: 'comment_post', fromUser: 'sender4', text: 'commented', time: 'Just now', timestamp: Date.now(), read: false, postId: 'p1' }), id);
+        await send(4001);
+        await tick(p2, 150);
+        let calls = await pushCalls(p2);
+        a.equal(calls.length, 1, 'one call after a written notification');
+        same(a, [calls[0].body.kind, calls[0].body.target, calls[0].body.notifId], ['comment', 'victim', '4001']);
+        const log = await fbLog(p2);
+        const setIdx = log.findIndex((x) => x.op === 'tx.set');
+        a.ok(setIdx >= 0 && calls[0].order > setIdx, 'the Worker is called after the notification write (write at ' + setIdx + ', call saw ' + calls[0].order + ' log entries)');
+        // The same notification again within 10 s is a duplicate: not written, not pushed.
+        await send(4002);
+        await tick(p2, 150);
+        a.equal((await pushCalls(p2)).length, 1, 'duplicate is not pushed');
+        // A failed write falls back to the local list only: nothing to push.
+        await p2.evaluate(() => { window.__txMode = 'fail'; });
+        await p2.evaluate(() => addNotificationForUser('victim2', { id: 4003, type: 'like_post', fromUser: 'sender4', text: 'x', time: 'Just now', timestamp: Date.now(), read: false, postId: 'p2' }));
+        await tick(p2, 150);
+        a.equal((await pushCalls(p2)).length, 1, 'failed Firestore write is not pushed');
+        // Notifications to yourself and types outside the four kinds are written but never pushed.
+        await p2.evaluate(() => { window.__txMode = 'ok'; window.__stored = []; });
+        await p2.evaluate(() => addNotificationForUser('victim', { id: 4004, type: 'mention', fromUser: 'sender4', text: 'x', time: 'Just now', timestamp: Date.now(), read: false }));
+        await p2.evaluate(() => addNotificationForUser('sender4', { id: 4005, type: 'like_post', fromUser: 'sender4', text: 'x', time: 'Just now', timestamp: Date.now(), read: false }));
+        await tick(p2, 150);
+        a.equal((await pushCalls(p2)).length, 1, 'mentions and self notifications are not pushed');
+        // A Worker failure never changes the notification flow.
+        await installPushFetch(p2, '500');
+        await p2.evaluate(() => { window.__stored = []; });
+        await send(4006);
+        await tick(p2, 150);
+        a.equal((await pushCalls(p2)).length, 1, 'Worker 500: attempted once');
+        a.equal((await fbLog(p2)).filter((x) => x.op === 'tx.set').length >= 2, true, 'the notification itself was still written');
+        a.equal((p2._errors || []).length, 0, 'no page errors: ' + (p2._errors || []).join(' | '));
+      } finally { await p2.close(); }
+    }
+  },
+  {
+    name: 'Push trigger: a sent DM calls the Worker with the thread and message id (not for a failed or repeated send)',
+    accounts: ['signed-out'],
+    covers: [],
+    async run({ page, a }) {
+      const p2 = await openNativePage(page, { web: true });
+      try {
+        await fakeSignedIn(p2, 'zed', 'uid-zed'); await withIdToken(p2); await installPushFetch(p2);
+        const r = await p2.evaluate(async () => {
+          const mk = (mode) => {
+            const store = { thread: mode === 'existing' ? { status: 'active', createdBy: 'zed', unread: {}, readAt: {} } : null, msg: mode === 'existing-msg' };
+            return window.createPixlyDmCore({
+              db: {}, serverTimestamp: () => 'TS', doc: (db, ...p) => ({ path: p.join('/') }),
+              runTransaction: async (db, fn) => {
+                if (mode === 'fail') throw Object.assign(new Error('permission-denied'), { code: 'permission-denied' });
+                const t = {
+                  get: async (ref) => {
+                    if (/^users\//.test(ref.path)) return { exists: () => false };
+                    if (/\/messages\//.test(ref.path)) return { exists: () => !!store.msg };
+                    return { exists: () => !!store.thread || mode === 'existing-msg', data: () => store.thread || { status: 'active', unread: {}, readAt: {} } };
+                  },
+                  set: () => {}, update: () => {}
+                };
+                return fn(t);
+              }
+            });
+          };
+          const out = {};
+          out.created = await mk('new').send('zed', 'amy', { kind: 'text', text: 'hello there' }, 'msgid_1');
+          out.existing = await mk('existing').send('zed', 'amy', { kind: 'text', text: 'again' }, 'msgid_2');
+          try { await mk('fail').send('zed', 'amy', { kind: 'text', text: 'nope' }, 'msgid_3'); out.failed = false; } catch (e) { out.failed = true; }
+          out.already = await mk('existing-msg').send('zed', 'amy', { kind: 'text', text: 'dup' }, 'msgid_4');
+          return out;
+        });
+        await tick(p2, 150);
+        const calls = await pushCalls(p2);
+        a.equal(r.failed, true, 'the failed send still fails exactly as before');
+        a.equal(r.already && r.already.already, true, 'retry of a stored message resolves as already sent');
+        same(a, calls.map((c) => [c.body.kind, c.body.threadId, c.body.msgId]), [['dm', 'amy:zed', 'msgid_1'], ['dm', 'amy:zed', 'msgid_2']], 'one call per committed new message, none for the failed or repeated one');
+        a.ok(!JSON.stringify(calls).includes('hello there'), 'message text is never sent');
+        a.equal(calls[0].body.idToken, 'id-token-uid-zed');
+        // A Worker failure does not change the send result.
+        await installPushFetch(p2, 'network');
+        const again = await p2.evaluate(() => window.createPixlyDmCore({ db: {}, serverTimestamp: () => 'TS', doc: (db, ...p) => ({ path: p.join('/') }), runTransaction: async (db, fn) => fn({ get: async () => ({ exists: () => false }), set: () => {}, update: () => {} }) }).send('zed', 'amy', { kind: 'text', text: 'x' }, 'msgid_5'));
+        a.equal(again.created, true, 'send still succeeds when the push call fails');
+        a.equal((p2._errors || []).length, 0, 'no page errors: ' + (p2._errors || []).join(' | '));
+      } finally { await p2.close(); }
+    }
+  }
+];
+
 module.exports = {
   name: 'Android app native pieces',
-  tests: [].concat(PUSH_TESTS, CAMERA_TESTS, GOOGLE_TESTS)
+  tests: [].concat(PUSH_TESTS, CAMERA_TESTS, GOOGLE_TESTS, PUSH_TRIGGER_TESTS)
 };
