@@ -92,6 +92,10 @@ function capacitorMock() {
 }
 
 async function openNativePage(page, opts) {
+  // Same browser context as the signed-out page: start signed out (an earlier test may have signed in).
+  await page.evaluate(() => {
+    try { localStorage.removeItem('pixly_is_logged_in'); localStorage.removeItem('pixly_active_username'); sessionStorage.clear(); } catch (e) {}
+  }).catch(() => {});
   const p2 = await page.context().newPage();
   p2._errors = [];
   p2.on('pageerror', (err) => p2._errors.push(String(err)));
@@ -578,7 +582,182 @@ const CAMERA_TESTS = [
   }
 ];
 
+// Fake Firebase Auth for native Google: signInWithPopup must never be used in the app.
+async function installNativeGoogleFirebase(p2, opts) {
+  await p2.evaluate((opts) => {
+    const uid = opts.uid || 'google-uid-1';
+    const email = opts.email || 'new.user@gmail.com';
+    const log = window.__gLog = [];
+    const googleUser = {
+      uid, email, displayName: 'G User', photoURL: '', isAnonymous: false,
+      providerData: [{ email, providerId: 'google.com' }],
+      delete: async () => { log.push('user.delete'); }
+    };
+    function GoogleAuthProvider() { this.addScope = function () {}; this.setCustomParameters = function () {}; }
+    GoogleAuthProvider.credential = function (idToken, accessToken) { log.push('credential:' + idToken); return { idToken, accessToken, providerId: 'google.com', native: true }; };
+    GoogleAuthProvider.credentialFromResult = function () { return null; }; // force the app's own fallback
+    const prev = window.firebase || {};
+    window.firebase = Object.assign({}, prev, {
+      auth: { currentUser: null }, db: prev.db || {},
+      GoogleAuthProvider,
+      signInWithPopup: async () => { log.push('POPUP'); throw Object.assign(new Error('popup used'), { code: 'auth/popup-blocked' }); },
+      linkWithPopup: async () => { log.push('LINKPOPUP'); throw Object.assign(new Error('popup used'), { code: 'auth/popup-blocked' }); },
+      signInWithCredential: async (auth, cred) => {
+        log.push('signInWithCredential:' + (cred && cred.idToken));
+        if (opts.credentialThrow) throw Object.assign(new Error(opts.credentialThrow), { code: opts.credentialThrow });
+        window.firebase.auth.currentUser = googleUser;
+        return { user: googleUser };
+      },
+      linkWithCredential: async (user, cred) => { log.push('linkWithCredential:' + (user && user.uid) + ':' + (cred && cred.idToken)); return { user }; },
+      signOut: async () => { log.push('signOut'); window.firebase.auth.currentUser = null; },
+      deleteUser: async (u) => { log.push('deleteUser'); if (window.firebase.auth.currentUser === u) window.firebase.auth.currentUser = null; },
+      setDoc: async () => {}, updateDoc: async () => {},
+      updatePassword: async () => {},
+      doc: (db, ...path) => ({ path: path.join('/') }),
+      getDoc: async (ref) => {
+        const p = (ref && ref.path) || '';
+        if (p.indexOf('uidIndex/') === 0 && opts.uidIndex) return { exists: () => true, data: () => ({ username: opts.uidIndex }) };
+        return { exists: () => false, data: () => ({}) };
+      }
+    });
+    window.firebaseReady = true;
+    if (window.pixlyGuard && Array.isArray(opts.contactOwners)) {
+      if (window.pixlyGuard._contactOwners) window.pixlyGuard._contactOwners['email:' + email] = opts.contactOwners.slice();
+      window.pixlyGuard.lookupContactOwners = async (kind, value) => (kind === 'email' && String(value).toLowerCase() === email ? opts.contactOwners.slice() : []);
+    }
+  }, opts);
+}
+async function gLog(p2) { return p2.evaluate(() => (window.__gLog || []).slice()); }
+
+const GOOGLE_TESTS = [
+  {
+    name: 'Android app Google: website keeps the Google popup (no native Google)',
+    accounts: ['signed-out'],
+    covers: [],
+    async run({ page, a }) {
+      const p2 = await openNativePage(page, { web: true });
+      try {
+        a.equal(await p2.evaluate(() => window.pixlyNative.google.active()), false, 'no native Google on the web');
+        await installNativeGoogleFirebase(p2, {});
+        const r = await p2.evaluate(() => window.pixlyGuard.signInWithGoogle());
+        const log = await gLog(p2);
+        a.ok(log.includes('POPUP'), 'website still uses signInWithPopup');
+        a.ok(!log.some((x) => x.startsWith('signInWithCredential')), 'no credential sign-in on the web');
+        a.equal(r.code, 'blocked', 'popup error classified as before');
+      } finally { await p2.close(); }
+    }
+  },
+  {
+    name: 'Android app Google: linked account signs in through the Android account sheet (no popup)',
+    accounts: ['signed-out'],
+    covers: ['handler:handleGoogleSignIn', 'handler:handleLoginAction'],
+    async run({ page, h, a }) {
+      const p2 = await openNativePage(page);
+      try {
+        await h.seedAccountsStore(p2);
+        await h.installAppStubs(p2);
+        await h.openLoginForm(p2);
+        await installNativeGoogleFirebase(p2, { uid: 'google-uid-linked', email: 'reg.personal@example.test', uidIndex: 'reg_personal' });
+        await clearToast(p2);
+        await p2.click('#btn-login-google');
+        await p2.waitForFunction(() => window.state && state.isLoggedIn, null, { timeout: 8000 }).catch(() => {});
+        await tick(p2, 300);
+        const st = await p2.evaluate(() => ({ loggedIn: !!state.isLoggedIn, username: (state.currentUser && state.currentUser.username) || '', toast: ((document.getElementById('toast-text') || {}).textContent || '').trim() }));
+        a.ok(st.loggedIn, 'signed in');
+        a.equal(String(st.username).toLowerCase(), 'reg_personal', 'as the linked account');
+        a.match(st.toast, /Welcome back, @reg_personal/i, 'success toast after a real sign-in');
+        const c = await calls(p2);
+        const init = c.find((x) => x.startsWith('google.init:'));
+        a.ok(init && init.indexOf('323043964005-imf5djhijui664kdpko0r4121vjimr32.apps.googleusercontent.com') >= 0, 'initialized with the web client id');
+        a.ok(init.indexOf('"skipAuthOnlyAuthorizationAfterSignIn":true') >= 0, 'ID token only, no extra Google authorization screen');
+        a.ok(c.some((x) => x.startsWith('google.login:') && x.indexOf('"provider":"google"') >= 0), 'Android account sheet used');
+        a.ok(c.includes('google.logout'), 'account choice cleared so the next sign-in asks again');
+        const log = await gLog(p2);
+        a.ok(log.includes('signInWithCredential:google-native-id-token'), 'Firebase signInWithCredential with the native ID token');
+        a.ok(!log.includes('POPUP'), 'no popup in the app');
+        a.equal((p2._errors || []).length, 0, 'no page errors: ' + (p2._errors || []).join(' | '));
+      } finally {
+        await h.clearLoginSession(p2).catch(() => {});
+        await p2.close();
+      }
+    }
+  },
+  {
+    name: 'Android app Google: cancel, network, setup error, missing token and Firebase refusal stay signed out',
+    accounts: ['signed-out'],
+    covers: [],
+    async run({ page, a }) {
+      const p2 = await openNativePage(page);
+      try {
+        const cases = [
+          { cfg: 'cancel', code: 'canceled', msg: /canceled/i, cred: false },
+          { cfg: 'network', code: 'network', msg: /Could not reach Google/i, cred: false },
+          { cfg: 'error', code: 'failed', msg: /Couldn't sign in with Google/i, cred: false },
+          { cfg: 'notoken', code: 'failed', msg: /Couldn't sign in with Google/i, cred: false },
+          { cfg: 'ok', credentialThrow: 'auth/invalid-credential', code: 'failed', msg: /Couldn't sign in with Google/i, cred: true },
+          { cfg: 'ok', credentialThrow: 'auth/network-request-failed', code: 'network', msg: /Could not reach Google/i, cred: true }
+        ];
+        for (const k of cases) {
+          await installNativeGoogleFirebase(p2, { credentialThrow: k.credentialThrow, uidIndex: 'reg_personal' });
+          await p2.evaluate((g) => { window.__nativeCfg.google = g; window.__capCalls.length = 0; }, k.cfg);
+          const r = await p2.evaluate(() => window.pixlyGuard.signInWithGoogle());
+          const label = k.cfg + (k.credentialThrow ? '/' + k.credentialThrow : '');
+          a.equal(r.ok, false, label + ': not ok');
+          a.equal(r.code, k.code, label + ': code');
+          a.match(r.message, k.msg, label + ': message');
+          const log = await gLog(p2);
+          a.equal(log.some((x) => x.startsWith('signInWithCredential')), k.cred, label + ': Firebase sign-in attempted?');
+          a.ok(!log.includes('POPUP'), label + ': no popup');
+          a.equal(await p2.evaluate(() => !!(window.firebase.auth.currentUser)), false, label + ': nobody signed in to Firebase');
+          a.equal(await p2.evaluate(() => !!(window.state && state.isLoggedIn)), false, label + ': not logged in');
+        }
+        a.equal((p2._errors || []).length, 0, 'no page errors: ' + (p2._errors || []).join(' | '));
+      } finally { await p2.close(); }
+    }
+  },
+  {
+    name: 'Android app Google: first link keeps the native credential for after password (+2FA); Account Info link uses it too',
+    accounts: ['signed-out'],
+    covers: [],
+    async run({ page, a }) {
+      const p2 = await openNativePage(page);
+      try {
+        // Email matches an existing account that has no Google yet: ask for the password, link only afterwards.
+        await installNativeGoogleFirebase(p2, { uid: 'google-temp-uid', email: 'reg.personal@example.test', uidIndex: null, contactOwners: ['reg_personal'] });
+        const r = await p2.evaluate(() => window.pixlyGuard.signInWithGoogle());
+        a.equal(r.code, 'link_needed', 'asks for the password first');
+        a.equal(r.username, 'reg_personal', 'for the matching account');
+        let log = await gLog(p2);
+        a.ok(log.includes('deleteUser'), 'temporary Google-only user removed');
+        const pending = await p2.evaluate(() => window.pixlyGuard.pendingGoogleLink());
+        a.ok(pending && pending.credential && pending.credential.idToken === 'google-native-id-token', 'native credential kept for the link (credentialFromResult fallback)');
+        a.equal(await p2.evaluate(() => !!window.firebase.auth.currentUser), false, 'not signed in before the password');
+        // Password (+2FA) succeeded -> link with that same credential.
+        await p2.evaluate(() => { window.firebase.auth.currentUser = { uid: 'uid-reg-personal', isAnonymous: false, providerData: [] }; });
+        const l = await p2.evaluate(() => window.pixlyGuard.linkPendingGoogleAfterPassword('reg_personal'));
+        a.equal(l.ok, true, 'linked after the password');
+        log = await gLog(p2);
+        a.ok(log.includes('linkWithCredential:uid-reg-personal:google-native-id-token'), 'linkWithCredential on the account with the native token');
+        // Account Info "Choose a Google account" in the app: native sheet + linkWithCredential, never linkWithPopup.
+        await p2.evaluate(() => { window.__nativeCfg.google = 'ok'; window.__nativeCfg.googleIdToken = 'second-token'; });
+        const linked = await p2.evaluate(async () => { const u = window.firebase.auth.currentUser; const res = await window.pixlyNative.google.link(window.firebase, u); return !!(res && res.user); });
+        a.ok(linked, 'Account Info link resolves with the user');
+        log = await gLog(p2);
+        a.ok(log.includes('linkWithCredential:uid-reg-personal:second-token'), 'linked with the newly chosen Google account');
+        a.ok(!log.includes('LINKPOPUP'), 'no link popup in the app');
+        await p2.evaluate(() => { window.__nativeCfg.google = 'cancel'; });
+        const err = await p2.evaluate(async () => { try { await window.pixlyNative.google.link(window.firebase, window.firebase.auth.currentUser); return 'resolved'; } catch (e) { return e.code; } });
+        a.equal(err, 'auth/popup-closed-by-user', 'cancel maps to the same code as a closed popup (Account Info shows "Canceled...")');
+        // The Account Info call site switches to native in the app.
+        const src = await p2.evaluate(() => document.documentElement.outerHTML.indexOf('window.pixlyNative.google.link(fb, k.user)') >= 0);
+        a.ok(src, 'Account Info link uses the native path in the app');
+        a.equal((p2._errors || []).length, 0, 'no page errors: ' + (p2._errors || []).join(' | '));
+      } finally { await p2.close(); }
+    }
+  }
+];
+
 module.exports = {
   name: 'Android app native pieces',
-  tests: [].concat(PUSH_TESTS, CAMERA_TESTS)
+  tests: [].concat(PUSH_TESTS, CAMERA_TESTS, GOOGLE_TESTS)
 };

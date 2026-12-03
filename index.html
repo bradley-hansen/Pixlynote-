@@ -7078,7 +7078,13 @@
           var provider = new fb.GoogleAuthProvider();
           if (provider.addScope) provider.addScope('email');
           if (provider.setCustomParameters) provider.setCustomParameters({ prompt: 'select_account' });
-          result = await fb.signInWithPopup(fb.auth, provider);
+          // Android app: Android's Google account sheet instead of the popup (Google blocks its sign-in page inside
+          // app WebViews). Same result and auth/* error codes as signInWithPopup. Website: popup, unchanged.
+          if (window.pixlyNative && window.pixlyNative.google && window.pixlyNative.google.active()) {
+            result = await window.pixlyNative.google.signIn(fb);
+          } else {
+            result = await fb.signInWithPopup(fb.auth, provider);
+          }
         } catch (e) {
           var code = classifyGoogleError(e);
           return { ok: false, code: code, message: GOOGLE_ERR[code] || GOOGLE_ERR.failed };
@@ -7103,6 +7109,7 @@
             credential = fb.GoogleAuthProvider.credentialFromResult(result);
           }
         } catch (e) {}
+        if (!credential && result && result._pixlyNativeCredential) credential = result._pixlyNativeCredential;
         var linkedName = '';
         try {
           linkedName = await readUidIndexUsername(user.uid);
@@ -7247,7 +7254,8 @@
             signInWithPopup,
             linkWithCredential,
             linkWithPopup,
-            deleteUser
+            deleteUser,
+            signInWithCredential
           },
           {
             getFirestore,
@@ -7305,6 +7313,8 @@
           signInWithCustomToken,
           // Google sign-in on the signed-out home and login screens (alongside passkeys).
           GoogleAuthProvider, signInWithPopup, linkWithCredential, linkWithPopup, deleteUser,
+          // Android app: native Google sign-in hands back an ID token that signs in with this (not used on the website).
+          signInWithCredential,
           // Owner switch-back keeps each owned account's sign-in in its own named Auth instance.
           updateCurrentUser, initializeApp, getApp, getAuth, firebaseConfig,
           collection, doc, setDoc, getDoc, getDocs,
@@ -32539,7 +32549,10 @@ function syncLikedStateToPosts() {
             const provider = new fb.GoogleAuthProvider();
             if (provider.addScope) provider.addScope('email');
             if (provider.setCustomParameters) provider.setCustomParameters({ prompt: 'select_account' });
-            res = await fb.linkWithPopup(k.user, provider);
+            // Android app: native Google account sheet + linkWithCredential (no popups in the app). Website: popup.
+            res = (window.pixlyNative && window.pixlyNative.google && window.pixlyNative.google.active())
+              ? await window.pixlyNative.google.link(fb, k.user)
+              : await fb.linkWithPopup(k.user, provider);
           } catch (e) {
             if (/provider-already-linked/i.test(String((e && (e.code || e.message)) || ''))) renderAccountInfoGoogle(k.username);
             setMsg(linkErrorMessage(e));
@@ -50460,6 +50473,71 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
     window.pixlyNative.camera = { active: cameraActive, capture: capture, openPhotoSheet: openPhotoSheet, closePhotoSheet: closePhotoSheet };
     if (!isNative()) return;
     installPhotoChoice();
+  })();
+  </script>
+
+  <script>
+  // Pixlynote Android app only: native Google sign-in (Android account sheet + Firebase signInWithCredential).
+  // No-op on the website, where signInWithPopup / linkWithPopup stay in use.
+  (function () {
+    'use strict';
+    var U = window.pixlyNative && window.pixlyNative._u;
+    if (!U) return;
+    var cap = U.cap, isNative = U.isNative, plugin = U.plugin, errText = U.errText, authError = U.authError, toast = U.toast;
+    var GOOGLE_WEB_CLIENT_ID = '323043964005-imf5djhijui664kdpko0r4121vjimr32.apps.googleusercontent.com';
+    // ---------------------------------------------------------------- Google sign-in
+    var googleInit = null;
+    function googleActive() { return !!plugin('SocialLogin'); }
+    function initGoogle(p) {
+      if (!googleInit) {
+        googleInit = Promise.resolve(p.initialize({
+          google: { webClientId: GOOGLE_WEB_CLIENT_ID, mode: 'online', skipAuthOnlyAuthorizationAfterSignIn: true }
+        })).catch(function (e) { googleInit = null; throw e; });
+      }
+      return googleInit;
+    }
+    function mapGoogleError(e) {
+      var t = errText(e);
+      if (/USER_CANCELLED|cancel/i.test(t)) return authError('auth/popup-closed-by-user', 'Google sign-in was canceled.', e);
+      if (/network|offline|timed? ?out|unreachable|NETWORK_ERROR/i.test(t)) return authError('auth/network-request-failed', 'Could not reach Google.', e);
+      return authError('auth/pixly-native-google-failed', 'Google sign-in did not finish on this phone.', e);
+    }
+    // Shows Android's Google account sheet and returns a Firebase Google credential (ID token only).
+    async function nativeGoogleCredential(fb) {
+      var p = plugin('SocialLogin');
+      if (!p) throw authError('auth/operation-not-supported-in-this-environment', 'Native Google sign-in is not available.');
+      if (!fb || !fb.GoogleAuthProvider || typeof fb.GoogleAuthProvider.credential !== 'function') {
+        throw authError('auth/pixly-native-google-failed', 'Google sign-in is not ready.');
+      }
+      var res;
+      try {
+        await initGoogle(p);
+        res = await p.login({ provider: 'google', options: { style: 'standard', filterByAuthorizedAccounts: false, autoSelectEnabled: false } });
+      } catch (e) {
+        throw mapGoogleError(e);
+      }
+      var r = (res && res.result) || {};
+      if (!r.idToken) throw authError('auth/pixly-native-google-failed', 'Google did not return a sign-in token.');
+      // Forget the choice on the phone so the next "Sign in with Google" asks which account again (like prompt=select_account).
+      try { Promise.resolve(p.logout({ provider: 'google' })).catch(function () {}); } catch (e) {}
+      return fb.GoogleAuthProvider.credential(r.idToken, r.accessToken || null);
+    }
+    // Same contract as fb.signInWithPopup(auth, provider): resolves to a UserCredential, rejects with an auth/* code.
+    async function googleSignIn(fb) {
+      var cred = await nativeGoogleCredential(fb);
+      if (typeof fb.signInWithCredential !== 'function') throw authError('auth/pixly-native-google-failed', 'Google sign-in is not ready.');
+      var result = await fb.signInWithCredential(fb.auth, cred);
+      try { Object.defineProperty(result, '_pixlyNativeCredential', { value: cred, enumerable: false }); } catch (e) {}
+      return result;
+    }
+    // Same contract as fb.linkWithPopup(user, provider).
+    async function googleLink(fb, user) {
+      var cred = await nativeGoogleCredential(fb);
+      if (typeof fb.linkWithCredential !== 'function') throw authError('auth/pixly-native-google-failed', 'Google sign-in is not ready.');
+      return fb.linkWithCredential(user, cred);
+    }
+
+    window.pixlyNative.google = { active: googleActive, signIn: googleSignIn, link: googleLink, credential: nativeGoogleCredential };
   })();
   </script>
 
