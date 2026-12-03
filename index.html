@@ -142,6 +142,9 @@
     }
     
 
+    /* Long notes lists: lay out and paint only the cards near the screen (the rest keep a placeholder height). */
+    .profile-note-card { content-visibility: auto; contain-intrinsic-size: auto 140px; }
+
     /* Notes composer FAB — mockup shutter+pen art as the disc, pink/cyan CSS glow.
        Visible on the Feed and on the own-profile Notes tab. */
     #note-composer-panel {
@@ -151,7 +154,10 @@
       transform: translateY(-8px);
       margin: 0;
       pointer-events: none;
-      transition: max-height 0.38s ease, opacity 0.28s ease, transform 0.38s ease, margin 0.38s ease;
+      /* Only opacity and transform animate. max-height and margin used to animate too, which re-laid out the whole
+         profile (every note and post below the composer) on every frame: seconds of lag on a phone, and a large
+         blank gap while the panel collapsed. The panel now opens and closes in the tap's own frame. */
+      transition: opacity 0.2s ease, transform 0.2s ease;
     }
     #note-composer-panel.is-expanded {
       max-height: 24rem;
@@ -617,6 +623,11 @@
     }
 
     #toast { z-index: 80 !important; }
+    /* Toast visibility must not depend on the Tailwind CDN having generated opacity-0 / opacity-100 yet (it builds its
+       CSS in the browser, and on a slow phone that build lags): these ID rules key off the same two class names. */
+    #toast { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.25s ease, visibility 0s linear 0.25s; touch-action: none; }
+    #toast.opacity-100 { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity 0.25s ease, visibility 0s; }
+    #toast.opacity-0 { opacity: 0; visibility: hidden; pointer-events: none; }
     #auth-view.hidden { display: none !important; }
     input.secret-mask {
       -webkit-text-security: disc;
@@ -810,6 +821,10 @@
   </style>
 </head>
 <body class="bg-neutral-50 text-neutral-900 min-h-screen flex flex-col antialiased selection:bg-rose-500 selection:text-white">
+  <!-- Class warm-up for the Tailwind CDN: it rebuilds its CSS and restyles the whole page the first time it sees a class
+       name, which cost ~0.5 s on a phone the first time the note composer, Explore or the feed button was used. These
+       state classes are toggled from script, so list them here once while the page is still small. Never visible. -->
+  <div hidden aria-hidden="true" class="pixly-on-explore is-visible is-expanded is-open"></div>
 
   <!-- Modal: Custom In-Page Delete Confirmation (Canvas-Safe, No blocked window.confirm) -->
   <div id="modal-delete-confirm" role="dialog" aria-modal="true" aria-labelledby="delete-confirm-title" style="z-index: 75;" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
@@ -12939,19 +12954,65 @@ function syncLikedStateToPosts() {
     captureSeedLikeBases();
 
     // --- Helper Utilities ---
+    // Toast: one element, a new toast replaces the old one. It always leaves on its own (3.5 s, 6 s for errors; Undo
+    // toasts keep their longer time), on a tap, or on an upward swipe. A deadline is stored, so if the timer is starved
+    // by a busy page or a throttled WebView the next tap, scroll, focus or an interval still takes it down.
+    let _toastHideAt = 0;
+    let _toastWatch = null;
+    function toastIsError(msg) {
+      return /couldn'?t|could not|can'?t|cannot|failed|failure|error|denied|not allowed|unable|invalid|incorrect|wrong|try again|not saved|blocked|no camera|permission/i.test(String(msg || ''));
+    }
+    function hideToastNow() {
+      const toast = document.getElementById('toast');
+      _toastHideAt = 0;
+      clearTimeout(window._toastTimeout);
+      if (_toastWatch) { clearInterval(_toastWatch); _toastWatch = null; }
+      if (!toast) return;
+      toast.classList.remove('opacity-100');
+      toast.classList.add('opacity-0', 'pointer-events-none');
+      const btn = document.getElementById('toast-action');
+      if (btn) { btn.classList.add('hidden'); btn.onclick = null; }
+    }
+    window.hideToastNow = hideToastNow;
+    function checkToastDeadline() {
+      if (_toastHideAt && Date.now() >= _toastHideAt) hideToastNow();
+    }
+    function armToast(ms) {
+      _toastHideAt = Date.now() + ms;
+      clearTimeout(window._toastTimeout);
+      window._toastTimeout = setTimeout(hideToastNow, ms);
+      if (_toastWatch) clearInterval(_toastWatch);
+      _toastWatch = setInterval(checkToastDeadline, 500);
+    }
+    (function wireToastDismiss() {
+      const toast = document.getElementById('toast');
+      if (!toast || toast.dataset.dismissBound) return;
+      toast.dataset.dismissBound = '1';
+      let y0 = null;
+      toast.addEventListener('touchstart', (e) => { y0 = e.touches && e.touches[0] ? e.touches[0].clientY : null; }, { passive: true });
+      toast.addEventListener('touchend', (e) => {
+        const y1 = e.changedTouches && e.changedTouches[0] ? e.changedTouches[0].clientY : null;
+        if (y0 !== null && y1 !== null && y0 - y1 > 12) hideToastNow();
+        y0 = null;
+      }, { passive: true });
+      toast.addEventListener('click', (e) => {
+        if (e.target && e.target.closest && e.target.closest('#toast-action')) return;
+        hideToastNow();
+      });
+      ['pointerdown', 'touchstart', 'scroll', 'keydown', 'focus', 'pageshow', 'visibilitychange'].forEach((ev) => {
+        (ev === 'visibilitychange' ? document : window).addEventListener(ev, checkToastDeadline, { passive: true, capture: true });
+      });
+    })();
     function showToast(msg) {
       const toast = document.getElementById('toast');
       const toastText = document.getElementById('toast-text');
+      if (!toast || !toastText) return;
       toastText.textContent = msg;
       const toastAction = document.getElementById('toast-action');
       if (toastAction) { toastAction.classList.add('hidden'); toastAction.onclick = null; }
       toast.classList.remove('opacity-0', 'pointer-events-none');
       toast.classList.add('opacity-100');
-      clearTimeout(window._toastTimeout);
-      window._toastTimeout = setTimeout(() => {
-        toast.classList.remove('opacity-100');
-        toast.classList.add('opacity-0', 'pointer-events-none');
-      }, 2600);
+      armToast(toastIsError(msg) ? 6000 : 3500);
     }
 
     // ===== Feed post "..." menu: Copy link, Not interested, Help > Submit feedback =====
@@ -13091,12 +13152,7 @@ function syncLikedStateToPosts() {
         try { onAction(); } catch (err) {}
       };
       toast.classList.remove('pointer-events-none');
-      clearTimeout(window._toastTimeout);
-      window._toastTimeout = setTimeout(() => {
-        toast.classList.remove('opacity-100');
-        toast.classList.add('opacity-0', 'pointer-events-none');
-        btn.classList.add('hidden');
-      }, ms || 5000);
+      armToast(ms || 5000);
     }
     function buildPostShareUrl(postId) {
       const base = (typeof PIXLYNOTE_SITE_ORIGIN === 'string' && PIXLYNOTE_SITE_ORIGIN.indexOf('http') === 0)
@@ -13583,13 +13639,17 @@ function syncLikedStateToPosts() {
       }
       updateNoteComposerFab();
       if (expanded && opts.focus !== false) {
-        const input = document.getElementById('note-input-text');
-        if (input) {
-          try { input.focus(); } catch (e) {}
-        }
-        if (!useSheet) {
-          try { if (panel) panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (e) {}
-        }
+        // The composer is already showing; focusing (keyboard) and scrolling force a layout, so they follow the paint.
+        afterPaint('note-composer-focus', () => {
+          if (!_noteComposerOpen) return;
+          const input = document.getElementById('note-input-text');
+          if (input) {
+            try { input.focus(); } catch (e) {}
+          }
+          if (!useSheet) {
+            try { if (panel) panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (e) {}
+          }
+        });
       }
       return expanded;
     }
@@ -13647,7 +13707,70 @@ function syncLikedStateToPosts() {
 
 
     // --- Tab Navigation Handlers ---
+    // Run fn after the next paint (a tap's visible change first, heavy work second). A newer call with the same key
+    // replaces a pending one. Falls back to a timer when animation frames are paused (backgrounded page).
+    const _afterPaintTokens = {};
+    function afterPaint(key, fn) {
+      const token = (_afterPaintTokens[key] = (_afterPaintTokens[key] || 0) + 1);
+      let ran = false;
+      const run = () => {
+        if (ran || _afterPaintTokens[key] !== token) return;
+        ran = true;
+        try { fn(); } catch (e) { console.warn('afterPaint ' + key, e); }
+      };
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => setTimeout(run, 0));
+      setTimeout(run, 120);
+    }
+    window.afterPaint = afterPaint;
+
+    // Tab taps: show the tapped tab (button highlight + empty-or-previous page) in the same frame as the tap, then
+    // build its contents after that frame has painted. Feed/Profile/Explore rendering is a long synchronous task, so
+    // doing it inside the click handler made every tab tap feel like it was ignored for 100 ms to over a second.
+    let _tabTapSeq = 0;
+    function tapMainTab(tabName, beforeRender) {
+      const seq = ++_tabTapSeq;
+      try { paintMainTabChrome(tabName); } catch (e) {}
+      let ran = false;
+      const run = () => {
+        if (ran || seq !== _tabTapSeq) return;
+        ran = true;
+        if (typeof beforeRender === 'function') { try { beforeRender(); } catch (e) { console.warn('tab tap prep', e); } }
+        switchMainTab(tabName);
+      };
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => setTimeout(run, 0));
+      setTimeout(run, 120); // backgrounded pages do not run animation frames
+    }
+    window.tapMainTab = tapMainTab;
+
+    function paintMainTabChrome(tabName) {
+      const tabFeed = document.getElementById('tab-feed');
+      const tabProfile = document.getElementById('tab-profile');
+      const tabExplore = document.getElementById('tab-explore');
+      const tabUserProfile = document.getElementById('tab-user-profile');
+      const show = (el, display) => { if (el) { el.classList.remove('hidden'); el.style.display = display; } };
+      const hide = (el) => { if (el) { el.classList.add('hidden'); el.style.display = 'none'; } };
+      [tabFeed, tabProfile, tabExplore, tabUserProfile].forEach(hide);
+      const btnFeed = document.getElementById('nav-btn-feed');
+      const btnExplore = document.getElementById('nav-btn-explore');
+      const btnProfile = document.getElementById('nav-btn-profile');
+      const navProfileRing = document.getElementById('nav-profile-ring');
+      const inactiveBtnCls = "flex-1 py-1 px-2 flex flex-col items-center justify-center rounded-xl text-neutral-500 hover:text-neutral-900 hover:bg-neutral-50 transition cursor-pointer";
+      const activeBtnCls = "flex-1 py-1 px-2 flex flex-col items-center justify-center rounded-xl text-violet-700 bg-violet-50 font-bold transition cursor-pointer";
+      if (btnFeed) btnFeed.className = tabName === 'feed' ? activeBtnCls : inactiveBtnCls;
+      if (btnExplore) btnExplore.className = tabName === 'explore' ? activeBtnCls : inactiveBtnCls;
+      if (btnProfile) btnProfile.className = tabName === 'profile' ? activeBtnCls : inactiveBtnCls;
+      if (navProfileRing) navProfileRing.className = tabName === 'profile'
+        ? "w-6 h-6 rounded-full overflow-hidden p-0.5 border-2 border-violet-600 transition"
+        : "w-6 h-6 rounded-full overflow-hidden p-0.5 border border-transparent transition";
+      if (tabName === 'feed') show(tabFeed, 'block');
+      else if (tabName === 'profile') show(tabProfile, 'block');
+      else if (tabName === 'explore') show(tabExplore, 'block');
+      else if (tabName === 'user-profile') show(tabUserProfile, 'block');
+      document.body.classList.toggle('pixly-on-explore', tabName === 'explore');
+    }
+
     function switchMainTab(tabName) {
+      _tabTapSeq++; // a direct switch supersedes any tap whose contents are still waiting to be built
       state.activeTab = tabName;
       if (tabName !== 'user-profile' && typeof detachViewedConnections === 'function') detachViewedConnections();
       
@@ -20284,10 +20407,10 @@ function syncLikedStateToPosts() {
     function handleNavExploreClick() {
       if (state.activeTab === 'explore') {
         handleInstantExploreRefresh();
-      } else {
         switchMainTab('explore');
-        repopulateExploreContent();
-        renderExplore();
+      } else {
+        // One render of the new Explore content after the tap has painted (was: render, refill, render, render).
+        tapMainTab('explore', repopulateExploreContent);
       }
     }
     window.handleNavExploreClick = handleNavExploreClick;
@@ -25597,7 +25720,7 @@ function syncLikedStateToPosts() {
         }
         localStorage.setItem('pixly_active_username', newU);
         const sess = JSON.parse(sessionStorage.getItem('pixly_current_session_accounts') || '[]');
-        if (Array.isArray(sess)) sessionStorage.setItem('pixly_current_session_accounts', JSON.stringify(sess.map(a => (a && normalizeUsername(a.username) === oldU) ? { ...a, username: newU } : a)));
+        if (Array.isArray(sess)) setSessionAccountsRaw(JSON.stringify(sess.map(a => (a && normalizeUsername(a.username) === oldU) ? { ...a, username: newU } : a)));
       } catch(e) {}
       if (window._pixlyAccounts) {
         if (window._pixlyAccounts[oldU]) {
@@ -28156,10 +28279,38 @@ function syncLikedStateToPosts() {
       return String(owner || 'guest').toLowerCase().replace(/^@/, '').trim() || 'guest';
     }
 
+    // getSessionAccounts() is called per post/note while feeds and Explore render (isKnownRealAccount), and every call
+    // re-parsed and re-wrote the whole list including avatar data URLs. With 4+ saved accounts a single tab tap did
+    // dozens of megabyte-sized serialisations and froze the app. The result is now reused for the rest of the current
+    // task (cleared on the next microtask, and by every writer through setSessionAccountsRaw), and an unchanged list
+    // is no longer written back to sessionStorage.
+    let _sessionAccountsMemo = null;
+    function invalidateSessionAccountsMemo() { _sessionAccountsMemo = null; }
+    window.invalidateSessionAccountsMemo = invalidateSessionAccountsMemo;
+    function setSessionAccountsRaw(str) {
+      _sessionAccountsMemo = null;
+      try { sessionStorage.setItem('pixly_current_session_accounts', str); } catch(e) {}
+    }
+    function sessionAccountsMemoKey() {
+      const cu = (state && state.isLoggedIn && state.currentUser) ? state.currentUser : null;
+      const del = window._pixlyDeletedUsernames;
+      return [
+        cu ? 1 : 0,
+        cu ? cu.username : '', cu ? cu.fullName : '', cu ? cu.email : '', cu ? cu.phone : '', cu ? cu.accountType : '',
+        cu && typeof cu.avatar === 'string' ? cu.avatar.length : 0,
+        del ? del.size : 0
+      ].join('\u0001');
+    }
     function getSessionAccounts() {
+      const memoKey = sessionAccountsMemoKey();
+      if (_sessionAccountsMemo && _sessionAccountsMemo.key === memoKey && _sessionAccountsMemo.accts === window._pixlyAccounts && _sessionAccountsMemo.cu === (state && state.currentUser)) {
+        return _sessionAccountsMemo.list.slice();
+      }
       let list = [];
+      let rawStored = null;
       try {
         const raw = sessionStorage.getItem('pixly_current_session_accounts');
+        rawStored = raw;
         if (raw) {
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed)) list = parsed;
@@ -28194,8 +28345,11 @@ function syncLikedStateToPosts() {
         else list[idx] = { ...list[idx], ...curEntry };
       }
       try {
-        sessionStorage.setItem('pixly_current_session_accounts', JSON.stringify(list));
+        const nextRaw = JSON.stringify(list);
+        if (nextRaw !== rawStored) sessionStorage.setItem('pixly_current_session_accounts', nextRaw);
       } catch(e) {}
+      _sessionAccountsMemo = { key: memoKey, accts: window._pixlyAccounts, cu: (state && state.currentUser), list: list.slice() };
+      Promise.resolve().then(invalidateSessionAccountsMemo);
       return list;
     }
 
@@ -28275,9 +28429,7 @@ function syncLikedStateToPosts() {
         const norm = normalizeUsername(a.username);
         return !removedSet.has(norm);
       });
-      try {
-        sessionStorage.setItem('pixly_current_session_accounts', JSON.stringify(currentSession));
-      } catch(e) {}
+      setSessionAccountsRaw(JSON.stringify(currentSession));
 
       updateChatHeadBadge();
       const switcherModal = document.getElementById('modal-account-switcher');
@@ -28373,11 +28525,12 @@ function syncLikedStateToPosts() {
       const idx = list.findIndex(a => normalizeUsername(a.username) === norm);
       if (idx === -1) list.push({ ...acc });
       else list[idx] = { ...list[idx], ...acc };
-      try {
-        sessionStorage.setItem('pixly_current_session_accounts', JSON.stringify(list));
-      } catch(e) {}
+      setSessionAccountsRaw(JSON.stringify(list));
       syncAccountCenterToFirestore(list);
-      if (typeof renderAccountSwitcherList === 'function') renderAccountSwitcherList();
+      // Only repaint the switcher while it is open (opening it always repaints). Repainting a hidden list rebuilt every
+      // avatar for every registered account, which grew with the square of the account count.
+      const switcherModal = document.getElementById('modal-account-switcher');
+      if (typeof renderAccountSwitcherList === 'function' && switcherModal && !switcherModal.classList.contains('hidden') && switcherModal.style.display !== 'none') renderAccountSwitcherList();
       if (typeof renderAccountCenterList === 'function') {
         const acModal = document.getElementById('modal-account-center');
         if (acModal && !acModal.classList.contains('hidden')) renderAccountCenterList();
@@ -33926,7 +34079,7 @@ function syncLikedStateToPosts() {
         if (curSessRaw) {
           const curSess = JSON.parse(curSessRaw);
           if (Array.isArray(curSess)) {
-            sessionStorage.setItem('pixly_current_session_accounts', JSON.stringify(curSess.filter(a => normalizeUsername(a && a.username) !== normU)));
+            setSessionAccountsRaw(JSON.stringify(curSess.filter(a => normalizeUsername(a && a.username) !== normU)));
           }
         }
       } catch(e) {}
@@ -35036,6 +35189,7 @@ function syncLikedStateToPosts() {
         localStorage.removeItem('pixly_is_logged_in');
         localStorage.removeItem('pixly_active_username');
         sessionStorage.removeItem('pixly_current_session_accounts');
+        invalidateSessionAccountsMemo();
       } catch(e) {}
       state.messages = [];
       state.notes = [];
@@ -35468,10 +35622,10 @@ function syncLikedStateToPosts() {
         });
         window.addEventListener('mouseup', handlePullEnd);
 
-        bind('nav-brand-btn', 'click', () => switchMainTab('feed'));
-        bind('nav-btn-feed', 'click', () => switchMainTab('feed'));
-        bind('nav-btn-explore', 'click', () => switchMainTab('explore'));
-        bind('nav-btn-profile', 'click', () => switchMainTab('profile'));
+        bind('nav-brand-btn', 'click', () => tapMainTab('feed'));
+        bind('nav-btn-feed', 'click', () => tapMainTab('feed'));
+        // nav-btn-explore is handled by its own onclick (handleNavExploreClick), which already switches tabs.
+        bind('nav-btn-profile', 'click', () => tapMainTab('profile'));
         bind('btn-header-profile', 'click', openAccountSwitcher);
         bind('btn-close-account-switcher', 'click', closeAccountSwitcher);
         const modalAccountSwitcher = document.getElementById('modal-account-switcher');
@@ -40600,9 +40754,9 @@ function syncLikedStateToPosts() {
         window.activateOwnerProfileSubTab = activateSubTab;
 
         if (tabBtnPosts) tabBtnPosts.addEventListener('click', () => activateSubTab(tabBtnPosts, postsGrid));
-        if (tabBtnNotes) tabBtnNotes.addEventListener('click', () => { activateSubTab(tabBtnNotes, notesContainer); renderNotes(); });
+        if (tabBtnNotes) tabBtnNotes.addEventListener('click', () => { activateSubTab(tabBtnNotes, notesContainer); afterPaint('profile-subtab', renderNotes); });
         if (tabBtnInfo) tabBtnInfo.addEventListener('click', () => activateSubTab(tabBtnInfo, infoContainer));
-        if (tabBtnReplies) tabBtnReplies.addEventListener('click', () => { activateSubTab(tabBtnReplies, repliesContainer); renderReplies(); });
+        if (tabBtnReplies) tabBtnReplies.addEventListener('click', () => { activateSubTab(tabBtnReplies, repliesContainer); afterPaint('profile-subtab', () => renderReplies()); });
         if (tabBtnSaved) tabBtnSaved.addEventListener('click', () => {
           activateSubTab(tabBtnSaved, savedContainer);
           // Always ensure Saved Photos is visible by default
@@ -40614,7 +40768,7 @@ function syncLikedStateToPosts() {
           if (pSavedNotes) pSavedNotes.classList.add('hidden');
           if (savedSubtabPhotos) savedSubtabPhotos.className = "flex-1 py-1.5 px-3 text-xs font-semibold rounded-lg bg-white text-neutral-900 shadow-xs transition flex items-center justify-center space-x-1.5 cursor-pointer";
           if (savedSubtabNotes) savedSubtabNotes.className = "flex-1 py-1.5 px-3 text-xs font-semibold rounded-lg text-neutral-500 hover:text-neutral-800 transition flex items-center justify-center space-x-1.5 cursor-pointer";
-          renderSaved();
+          afterPaint('profile-subtab', renderSaved);
         });
 
         // Wire Saved subtab switcher (Saved Photos vs Saved Notes)
@@ -40629,14 +40783,14 @@ function syncLikedStateToPosts() {
             savedSubtabNotesBtn.className = "flex-1 py-1.5 px-3 text-xs font-semibold rounded-lg text-neutral-500 hover:text-neutral-800 transition flex items-center justify-center space-x-1.5 cursor-pointer";
             if (pSavedPhotosPanel) pSavedPhotosPanel.classList.remove('hidden');
             if (pSavedNotesPanel) pSavedNotesPanel.classList.add('hidden');
-            renderSaved();
+            afterPaint('profile-subtab', renderSaved);
           });
           savedSubtabNotesBtn.addEventListener('click', () => {
             savedSubtabNotesBtn.className = "flex-1 py-1.5 px-3 text-xs font-semibold rounded-lg bg-white text-neutral-900 shadow-xs transition flex items-center justify-center space-x-1.5 cursor-pointer";
             savedSubtabPhotosBtn.className = "flex-1 py-1.5 px-3 text-xs font-semibold rounded-lg text-neutral-500 hover:text-neutral-800 transition flex items-center justify-center space-x-1.5 cursor-pointer";
             if (pSavedPhotosPanel) pSavedPhotosPanel.classList.add('hidden');
             if (pSavedNotesPanel) pSavedNotesPanel.classList.remove('hidden');
-            renderSaved();
+            afterPaint('profile-subtab', renderSaved);
           });
         }
         if (tabBtnLikes) tabBtnLikes.addEventListener('click', () => {
@@ -40650,7 +40804,7 @@ function syncLikedStateToPosts() {
           if (pLikesNotesPanel) pLikesNotesPanel.classList.add('hidden');
           if (likesSubtabPhotos) likesSubtabPhotos.className = "flex-1 py-1.5 px-3 text-xs font-semibold rounded-lg bg-white text-neutral-900 shadow-xs transition flex items-center justify-center space-x-1.5";
           if (likesSubtabNotes) likesSubtabNotes.className = "flex-1 py-1.5 px-3 text-xs font-semibold rounded-lg text-neutral-500 hover:text-neutral-800 transition flex items-center justify-center space-x-1.5";
-          renderLikes();
+          afterPaint('profile-subtab', renderLikes);
         });
 
         // Robust Event Delegation for Explore Grid (Works on All Taps & Clicks Instantly)
