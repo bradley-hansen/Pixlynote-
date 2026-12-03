@@ -17,3 +17,11 @@ What the shell adds on top of the site:
   button; with nothing open the app goes to the background. WebView passkey support switched on (needs
   assetlinks.json + Worker origin, see notes).
 - Camera permission (asked only when the site's camera input is used), icon and splash.
+
+## Native pieces (branch feat/android-native, preview only)
+
+- Plugins: @capacitor/push-notifications 9.0.2 (FCM), @capacitor/camera 9.0.0, @capgo/capacitor-social-login 9.0.0 (Google only; Facebook/Apple/Twitter SDKs excluded in android/gradle.properties).
+- `android/app/google-services.json` comes from Firebase app 1:323043964005:android:2ec475d9da9425d7f9428c (gitignored; copy kept in /workspace/pixlynote/android-release/google-services.json).
+- Web side: three `pixlyNative` script blocks at the end of index.html. They do nothing unless `window.Capacitor` reports the Android app.
+- Preview APKs: `scripts/build-preview.sh <stage> [--release]` bundles this branch's site into the APK (served as https://pixlynote.com inside the app) and restores the live-site config afterwards. Output: /workspace/pixlynote/android-release/preview-<stage>/.
+- Push sender: not built. See docs/PUSH-SENDER-DESIGN.md.
