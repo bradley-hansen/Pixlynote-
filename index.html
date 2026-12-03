@@ -3219,6 +3219,10 @@
   <style id="profile-crop-css">
     #profile-crop-overlay, #profile-crop-box, #profile-crop-canvas-wrap, .profile-crop-handle { touch-action: none; }
     #profile-crop-canvas-wrap { overflow: hidden; border-radius: 0.75rem; }
+    /* Preview size is set by pixlyFitProfileCropCanvas so the CSS box matches
+       the bitmap aspect and fits inside #profile-crop-stage. The crop circle
+       is then laid out from the fitted client size, so drag/zoom/export stay aligned. */
+    #profile-crop-canvas { object-fit: contain; }
     #profile-crop-box {
       position: absolute;
       border: 2px solid #fff;
@@ -23627,6 +23631,38 @@ function syncLikedStateToPosts() {
       return { w: 1, h: 1 };
     }
 
+    function pixlyFitProfileCropCanvas() {
+      const canvas = document.getElementById('profile-crop-canvas');
+      const wrap = document.getElementById('profile-crop-canvas-wrap');
+      const stage = document.getElementById('profile-crop-stage');
+      if (!canvas || !stage || !canvas.width || !canvas.height) return;
+      const cs = window.getComputedStyle(stage);
+      const availW = Math.max(1, stage.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0));
+      const availH = Math.max(1, stage.clientHeight - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0));
+      const ar = canvas.width / canvas.height;
+      let w = Math.min(availW, canvas.width);
+      let h = w / ar;
+      if (h > availH) { h = availH; w = h * ar; }
+      if (w < 1) w = 1;
+      if (h < 1) h = 1;
+      canvas.style.width = w + 'px';
+      canvas.style.height = h + 'px';
+      canvas.style.maxWidth = 'none';
+      canvas.style.maxHeight = 'none';
+      if (wrap) {
+        wrap.style.width = w + 'px';
+        wrap.style.height = h + 'px';
+      }
+    }
+    function pixlyOnProfileCropCanvasResize() {
+      const overlay = document.getElementById('profile-crop-overlay');
+      if (!overlay || overlay.classList.contains('hidden') || overlay.style.display === 'none') return;
+      pixlyFitProfileCropCanvas();
+      pixlyLayoutProfileCropOverlay();
+    }
+    window.addEventListener('resize', pixlyOnProfileCropCanvasResize);
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', pixlyOnProfileCropCanvasResize);
+
     function pixlyLayoutProfileCropOverlay() {
       const wrap = document.getElementById('profile-crop-canvas-wrap');
       const canvas = document.getElementById('profile-crop-canvas');
@@ -23643,6 +23679,7 @@ function syncLikedStateToPosts() {
       box.style.height = (work.h * ch) + 'px';
     }
     window.pixlyLayoutProfileCropOverlay = pixlyLayoutProfileCropOverlay;
+    window.pixlyFitProfileCropCanvas = pixlyFitProfileCropCanvas;
 
     function pixlyLoadProfilePhotoFile(file) {
       return new Promise((resolve, reject) => {
@@ -23752,6 +23789,18 @@ function syncLikedStateToPosts() {
 
     function pixlyCloseProfileCropOverlay() {
       pixlyShowOverlay('profile-crop-overlay', false);
+      const canvas = document.getElementById('profile-crop-canvas');
+      const wrap = document.getElementById('profile-crop-canvas-wrap');
+      if (canvas) {
+        canvas.style.width = '';
+        canvas.style.height = '';
+        canvas.style.maxWidth = '100%';
+        canvas.style.maxHeight = '100%';
+      }
+      if (wrap) {
+        wrap.style.width = '';
+        wrap.style.height = '';
+      }
       pixlyProfileCrop.src = null;
       pixlyProfileCrop.cropWork = null;
       pixlyProfileCrop.cropDrag = null;
@@ -23981,8 +24030,16 @@ function syncLikedStateToPosts() {
         const next = pixlyDefaultCropForRatio('1:1', size.w, size.h);
         pixlyProfileCrop.cropWork = { x: next.x, y: next.y, w: next.w, h: next.h, ratio: '1:1' };
         pixlyShowOverlay('profile-crop-overlay', true);
-        requestAnimationFrame(() => pixlyLayoutProfileCropOverlay());
-        setTimeout(pixlyLayoutProfileCropOverlay, 40);
+        pixlyFitProfileCropCanvas();
+        pixlyLayoutProfileCropOverlay();
+        requestAnimationFrame(() => {
+          pixlyFitProfileCropCanvas();
+          pixlyLayoutProfileCropOverlay();
+        });
+        setTimeout(() => {
+          pixlyFitProfileCropCanvas();
+          pixlyLayoutProfileCropOverlay();
+        }, 40);
         return true;
       } catch (e) {
         return false;
