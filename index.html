@@ -3128,6 +3128,11 @@
     .photo-crop-handle { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; padding: 0; background: #fff; border: 2px solid #171717; border-radius: 9999px; box-shadow: 0 0 0 10px rgba(0,0,0,0); touch-action: none; cursor: pointer; }
     #photo-crop-overlay, #photo-crop-box, .photo-crop-handle { touch-action: none; }
     #photo-edit-canvas-wrap { overflow: hidden; border-radius: 0.75rem; }
+    /* Preview size is set by pixlyFitEditCanvas so the CSS box matches the
+       bitmap aspect and fits inside #photo-edit-stage. Without that, a tall
+       photo kept its bitmap width while the wrap's max-height clipped it, so
+       the visible preview looked squashed on laptop/desktop widths. */
+    #photo-edit-canvas { object-fit: contain; }
   </style>
   <!-- PHOTO REVIEW + EDIT PHOTO (after Camera or Upload photo from your phone) -->
   <div id="photo-review-overlay" class="hidden fixed inset-0 bg-neutral-950 text-white flex-col" style="display: none; z-index: 70;" role="dialog" aria-modal="true" aria-label="Review photo">
@@ -3218,6 +3223,10 @@
   <style id="profile-crop-css">
     #profile-crop-overlay, #profile-crop-box, #profile-crop-canvas-wrap, .profile-crop-handle { touch-action: none; }
     #profile-crop-canvas-wrap { overflow: hidden; border-radius: 0.75rem; }
+    /* Preview size is set by pixlyFitProfileCropCanvas so the CSS box matches
+       the bitmap aspect and fits inside #profile-crop-stage. The crop circle
+       is then laid out from the fitted client size, so drag/zoom/export stay aligned. */
+    #profile-crop-canvas { object-fit: contain; }
     #profile-crop-box {
       position: absolute;
       border: 2px solid #fff;
@@ -22555,6 +22564,7 @@ function syncLikedStateToPosts() {
     const PIXLY_PHOTO_JPEG_QUALITY = 0.82;
     const PIXLY_PHOTO_FILTERS = [
       { id: 'original', name: 'Original', p: {} },
+      { id: 'paint', name: 'Paint', p: { paint: 1 } },
       { id: 'golden', name: 'Golden Hour', p: { brightness: 1.05, contrast: 1.05, saturate: 1.18, tint: [255, 168, 76, 0.16] } },
       { id: 'citrus', name: 'Citrus', p: { brightness: 1.08, contrast: 1.08, saturate: 1.22, tint: [255, 210, 70, 0.14] } },
       { id: 'frost', name: 'Frost', p: { brightness: 1.04, contrast: 1.02, saturate: 0.88, tint: [92, 164, 255, 0.17] } },
@@ -22619,9 +22629,253 @@ function syncLikedStateToPosts() {
     }
     window.matchPhotoAiKeyword = matchPhotoAiKeyword;
 
+    // Paint filter: an in-browser oil-paint look. Edge-preserving Kuwahara smoothing (integral images, so cost does not
+    // grow with brush size), brush-stroke relief that follows the photo's contours, soft posterizing, then a teal /
+    // cyan shadow-and-highlight grade with warm orange skin. Deterministic (fixed noise seed), so the preview, the
+    // thumbnail and the saved photo always match. Runs on the already capped (max 800 px) photo.
+    function pixlyPaintSmoothstep(a, b, x) {
+      if (x <= a) return 0;
+      if (x >= b) return 1;
+      const t = (x - a) / (b - a);
+      return t * t * (3 - 2 * t);
+    }
+    function pixlyPaintKuwahara(d, w, h, R) {
+      const W1 = w + 1;
+      const iR = new Int32Array(W1 * (h + 1)), iG = new Int32Array(W1 * (h + 1)), iB = new Int32Array(W1 * (h + 1));
+      const iL = new Int32Array(W1 * (h + 1)), iQ = new Float64Array(W1 * (h + 1));
+      for (let y = 0; y < h; y++) {
+        let sr = 0, sg = 0, sb = 0, sl = 0, sq = 0;
+        for (let x = 0; x < w; x++) {
+          const i = (y * w + x) * 4;
+          const r = d[i], g = d[i + 1], b = d[i + 2];
+          const l = (r * 54 + g * 183 + b * 19) >> 8;
+          sr += r; sg += g; sb += b; sl += l; sq += l * l;
+          const k = (y + 1) * W1 + x + 1, u = y * W1 + x + 1;
+          iR[k] = iR[u] + sr; iG[k] = iG[u] + sg; iB[k] = iB[u] + sb; iL[k] = iL[u] + sl; iQ[k] = iQ[u] + sq;
+        }
+      }
+      const out = new Uint8ClampedArray(d.length);
+      const q = new Float64Array(16); // per quadrant: mr, mg, mb, var
+      const ox = [-R, 0, -R, 0], oy = [-R, -R, 0, 0];
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          let minV = 1e18;
+          for (let k = 0; k < 4; k++) {
+            let x0 = x + ox[k], y0 = y + oy[k], x1 = x0 + R + 1, y1 = y0 + R + 1;
+            if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > w) x1 = w; if (y1 > h) y1 = h;
+            const cnt = (x1 - x0) * (y1 - y0) || 1;
+            const a = y0 * W1 + x0, b = y0 * W1 + x1, c = y1 * W1 + x0, e = y1 * W1 + x1;
+            const ml = (iL[e] - iL[b] - iL[c] + iL[a]) / cnt;
+            const v = (iQ[e] - iQ[b] - iQ[c] + iQ[a]) / cnt - ml * ml;
+            q[k * 4] = (iR[e] - iR[b] - iR[c] + iR[a]) / cnt;
+            q[k * 4 + 1] = (iG[e] - iG[b] - iG[c] + iG[a]) / cnt;
+            q[k * 4 + 2] = (iB[e] - iB[b] - iB[c] + iB[a]) / cnt;
+            q[k * 4 + 3] = v;
+            if (v < minV) minV = v;
+          }
+          let wr = 0, wg = 0, wb = 0, ws = 0;
+          for (let k = 0; k < 4; k++) {
+            const t = (minV + 8) / (q[k * 4 + 3] + 8);
+            const wt = t * t * t * t;
+            wr += q[k * 4] * wt; wg += q[k * 4 + 1] * wt; wb += q[k * 4 + 2] * wt; ws += wt;
+          }
+          const o = (y * w + x) * 4;
+          out[o] = wr / ws; out[o + 1] = wg / ws; out[o + 2] = wb / ws; out[o + 3] = 255;
+        }
+      }
+      return out;
+    }
+    // Separable box blur on a Float32Array, in place (edge clamped).
+    function pixlyPaintBoxBlur(a, w, h, r) {
+      if (r < 1) return;
+      const tmp = new Float32Array(Math.max(w, h));
+      const inv = 1 / (2 * r + 1);
+      for (let y = 0; y < h; y++) {
+        const row = y * w;
+        let s = 0;
+        for (let k = -r; k <= r; k++) s += a[row + Math.min(w - 1, Math.max(0, k))];
+        for (let x = 0; x < w; x++) {
+          tmp[x] = s * inv;
+          s += a[row + Math.min(w - 1, x + r + 1)] - a[row + Math.max(0, x - r)];
+        }
+        for (let x = 0; x < w; x++) a[row + x] = tmp[x];
+      }
+      for (let x = 0; x < w; x++) {
+        let s = 0;
+        for (let k = -r; k <= r; k++) s += a[Math.min(h - 1, Math.max(0, k)) * w + x];
+        for (let y = 0; y < h; y++) {
+          tmp[y] = s * inv;
+          s += a[Math.min(h - 1, y + r + 1) * w + x] - a[Math.max(0, y - r) * w + x];
+        }
+        for (let y = 0; y < h; y++) a[y * w + x] = tmp[y];
+      }
+    }
+    function pixlyApplyPaintFilter(ctx, w, h, amount) {
+      const amt = amount == null ? 1 : amount;
+      if (!(amt > 0) || w < 4 || h < 4) return;
+      const img = ctx.getImageData(0, 0, w, h);
+      const orig = amt < 1 ? new Uint8ClampedArray(img.data) : null;
+      const n = w * h;
+      const dim = Math.max(w, h);
+      const R = Math.max(2, Math.min(6, Math.round(dim / 160)));
+      const sm = pixlyPaintKuwahara(img.data, w, h, R);
+      const d = sm;
+      // Luminance of the smoothed photo, gradient structure tensor -> local stroke direction.
+      const L = new Float32Array(n);
+      for (let i = 0, p = 0; i < n; i++, p += 4) L[i] = 0.2126 * d[p] + 0.7152 * d[p + 1] + 0.0722 * d[p + 2];
+      const jxx = new Float32Array(n), jxy = new Float32Array(n), jyy = new Float32Array(n);
+      for (let y = 0; y < h; y++) {
+        const ym = Math.max(0, y - 1) * w, yc = y * w, yp = Math.min(h - 1, y + 1) * w;
+        for (let x = 0; x < w; x++) {
+          const xm = Math.max(0, x - 1), xp = Math.min(w - 1, x + 1);
+          const gx = (L[ym + xp] + 2 * L[yc + xp] + L[yp + xp]) - (L[ym + xm] + 2 * L[yc + xm] + L[yp + xm]);
+          const gy = (L[yp + xm] + 2 * L[yp + x] + L[yp + xp]) - (L[ym + xm] + 2 * L[ym + x] + L[ym + xp]);
+          const i = yc + x;
+          jxx[i] = gx * gx; jxy[i] = gx * gy; jyy[i] = gy * gy;
+        }
+      }
+      const br = Math.max(2, Math.round(R * 1.6));
+      pixlyPaintBoxBlur(jxx, w, h, br); pixlyPaintBoxBlur(jxy, w, h, br); pixlyPaintBoxBlur(jyy, w, h, br);
+      // Seeded noise: fine bristles + coarser stroke cells.
+      let seed = 1234567;
+      function rnd() { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296 - 0.5; }
+      const fine = new Float32Array(n);
+      for (let i = 0; i < n; i++) fine[i] = rnd();
+      const cell = Math.max(2, Math.round(R * 0.9));
+      const cw = Math.ceil(w / cell), ch = Math.ceil(h / cell);
+      const cn = new Float32Array(cw * ch);
+      for (let i = 0; i < cn.length; i++) cn[i] = rnd();
+      const coarse = new Float32Array(n);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) coarse[y * w + x] = cn[((y / cell) | 0) * cw + ((x / cell) | 0)];
+      const half = Math.max(3, Math.round(R * 1.7));
+      const relief = new Float32Array(n), tone = new Float32Array(n);
+      // Flat areas (no contour) get a gentle diagonal stroke direction instead of random noise.
+      const gAng = 0.6 + Math.PI / 2;
+      const prior = Math.max(200, dim * 2);
+      const pa = Math.cos(gAng) * Math.cos(gAng), pb = Math.cos(gAng) * Math.sin(gAng), pc = Math.sin(gAng) * Math.sin(gAng);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const i = y * w + x;
+          const a = jxx[i] + prior * pa, b = jxy[i] + prior * pb, c = jyy[i] + prior * pc;
+          // Tangent of the contour = perpendicular to the dominant gradient direction.
+          const th = 0.5 * Math.atan2(2 * b, a - c) + Math.PI / 2;
+          const tx = Math.cos(th), ty = Math.sin(th);
+          let sf = 0, sc = 0, wsum = 0;
+          for (let s = -half; s <= half; s++) {
+            const px = Math.round(x + tx * s), py = Math.round(y + ty * s);
+            if (px < 0 || py < 0 || px >= w || py >= h) continue;
+            const wt = 1 - Math.abs(s) / (half + 1);
+            sf += fine[py * w + px] * wt; sc += coarse[py * w + px] * wt; wsum += wt;
+          }
+          relief[i] = wsum ? sf / Math.sqrt(wsum) : 0;
+          tone[i] = wsum ? sc / Math.sqrt(wsum) : 0;
+        }
+      }
+      // Grade. Warm tones (skin, hair, beard highlights) keep their own hue, shifted a little toward copper, with a
+      // cyan rim in the brightest areas and deep red-brown shadows. Everything else (cloth, walls, shirt, sky) is
+      // pulled toward deep teal / cyan. A tone curve darkens and adds contrast, and a vignette darkens the edges.
+      const out = img.data;
+      const K = 7;
+      const SS = pixlyPaintSmoothstep;
+      const hueMix = function (hh, target, t) {
+        let dh = ((target - hh + 540) % 360) - 180;
+        return (hh + dh * t + 360) % 360;
+      };
+      const hsv2 = function (hh, ss, vv, o) {
+        const c = vv * ss, hp = hh / 60, x = c * (1 - Math.abs((hp % 2) - 1)), m = vv - c;
+        let r1 = 0, g1 = 0, b1 = 0;
+        if (hp < 1) { r1 = c; g1 = x; } else if (hp < 2) { r1 = x; g1 = c; } else if (hp < 3) { g1 = c; b1 = x; }
+        else if (hp < 4) { g1 = x; b1 = c; } else if (hp < 5) { r1 = x; b1 = c; } else { r1 = c; b1 = x; }
+        o[0] = (r1 + m) * 255; o[1] = (g1 + m) * 255; o[2] = (b1 + m) * 255;
+      };
+      const wc = [0, 0, 0], cc = [0, 0, 0];
+      // Per-brightness curves precomputed once (V in 0..1 -> 1024 steps) so the pixel loop has no pow() calls.
+      const LN = 1024;
+      const lutVw = new Float32Array(LN + 1), lutHiW = new Float32Array(LN + 1), lutMidW = new Float32Array(LN + 1), lutShW = new Float32Array(LN + 1);
+      const lutVc = new Float32Array(LN + 1), lutShC = new Float32Array(LN + 1), lutHiC = new Float32Array(LN + 1);
+      for (let k = 0; k <= LN; k++) {
+        const v = k / LN;
+        const vw = Math.pow(v, 1.6), vc = Math.pow(v, 1.15) * (1 - 0.45 * SS(0.6, 0.95, v));
+        lutVw[k] = vw;
+        lutHiW[k] = SS(0.62, 0.95, vw) * 0.32;
+        lutMidW[k] = Math.max(0, 1 - Math.abs(vw - 0.5) / 0.28) * 0.2;
+        lutShW[k] = Math.pow(1 - vw, 2.2) * 0.4;
+        lutVc[k] = vc;
+        lutShC[k] = Math.pow(1 - vc, 1.8) * 0.45;
+        lutHiC[k] = Math.pow(vc, 3) * 0.3;
+      }
+      for (let y = 0; y < h; y++) {
+        const yp = Math.min(h - 1, y + 1) * w, ym = Math.max(0, y - 1) * w;
+        const vy = (y / h - 0.45) / 0.62;
+        for (let x = 0; x < w; x++) {
+          const i = y * w + x, p = i * 4;
+          const xp = Math.min(w - 1, x + 1), xm = Math.max(0, x - 1);
+          // Bristle relief lit from the top left + a little per-stroke brightness change.
+          const shade = (relief[yp + xp] - relief[ym + xm]) * 0.5;
+          let kk = 1 + shade * 0.11 + tone[i] * 0.08;
+          const dmx = Math.max(d[p], d[p + 1], d[p + 2]) * kk;
+          if (dmx > 250) kk *= 250 / dmx; // never blow a stroke highlight out to white
+          let r = d[p] * kk, g = d[p + 1] * kk, b = d[p + 2] * kk;
+          r = r < 0 ? 0 : r > 255 ? 255 : r; g = g < 0 ? 0 : g > 255 ? 255 : g; b = b < 0 ? 0 : b > 255 ? 255 : b;
+          // Soft posterize on luminance (keeps hue by scaling RGB).
+          let Y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          if (Y > 1) {
+            const t = Y / 255 * K, f = Math.floor(t);
+            const Yp = (f + SS(0.2, 0.8, t - f)) / K * 255;
+            const Yn = Y + (Yp - Y) * 0.38;
+            const sc = Yn / Y;
+            r *= sc; g *= sc; b *= sc;
+            r = r > 255 ? 255 : r; g = g > 255 ? 255 : g; b = b > 255 ? 255 : b;
+          }
+          const mx = Math.max(r, g, b), mn = Math.min(r, g, b), dl = mx - mn;
+          let hue = 0;
+          if (dl > 0) {
+            if (mx === r) hue = ((g - b) / dl + 6) % 6; else if (mx === g) hue = (b - r) / dl + 2; else hue = (r - g) / dl + 4;
+            hue *= 60;
+          }
+          const V = mx / 255, S = mx > 0 ? dl / mx : 0;
+          const hueN = hue > 180 ? hue - 360 : hue;
+          // Warm weight: skin / hair / beard hues with moderate saturation. Beige (low sat) and very saturated brick stay out.
+          const W = SS(-18, -4, hueN) * (1 - SS(26, 40, hueN)) * SS(0.09, 0.22, S) * (1 - SS(0.58, 0.8, S)) * SS(0.08, 0.26, V);
+          // Warm path.
+          const li = (V * LN + 0.5) | 0;
+          const Vw = lutVw[li];
+          hsv2(hueMix(hue, 20, 0.55), Math.min(0.62, S * 1.15), Vw, wc);
+          const hiW = lutHiW[li];
+          wc[0] += (84 - wc[0]) * hiW; wc[1] += (186 - wc[1]) * hiW; wc[2] += (200 - wc[2]) * hiW;
+          const midW = lutMidW[li];
+          wc[0] += (216 * Vw * 1.5 - wc[0]) * midW; wc[1] += (126 * Vw * 1.5 - wc[1]) * midW; wc[2] += (70 * Vw * 1.5 - wc[2]) * midW;
+          const shW = lutShW[li];
+          wc[0] += (58 - wc[0]) * shW; wc[1] += (20 - wc[1]) * shW; wc[2] += (24 - wc[2]) * shW;
+          // Cool path.
+          const Vc = lutVc[li];
+          hsv2(hueMix(hue, 197, 0.85), Math.min(0.78, S * 1.4 + 0.2 * (1 - V) + 0.06), Vc, cc);
+          const shC = lutShC[li];
+          cc[0] += (6 - cc[0]) * shC; cc[1] += (40 - cc[1]) * shC; cc[2] += (56 - cc[2]) * shC;
+          const hiC = lutHiC[li];
+          cc[0] += (120 - cc[0]) * hiC; cc[1] += (226 - cc[1]) * hiC; cc[2] += (232 - cc[2]) * hiC;
+          r = cc[0] + (wc[0] - cc[0]) * W; g = cc[1] + (wc[1] - cc[1]) * W; b = cc[2] + (wc[2] - cc[2]) * W;
+          // Contrast curve, then vignette (darker edges).
+          r = (r - 112) * 1.18 + 112; g = (g - 112) * 1.18 + 112; b = (b - 112) * 1.18 + 112;
+          const vx = (x / w - 0.5) / 0.62;
+          const vg = 1 - 0.68 * SS(0.5, 1.2, Math.sqrt(vx * vx + vy * vy));
+          r *= vg; g *= vg; b *= vg;
+          if (orig) {
+            r = orig[p] + (r - orig[p]) * amt; g = orig[p + 1] + (g - orig[p + 1]) * amt; b = orig[p + 2] + (b - orig[p + 2]) * amt;
+          }
+          out[p] = r < 0 ? 0 : r > 255 ? 255 : r;
+          out[p + 1] = g < 0 ? 0 : g > 255 ? 255 : g;
+          out[p + 2] = b < 0 ? 0 : b > 255 ? 255 : b;
+          out[p + 3] = 255;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+    }
+
     function pixlyApplyFilterPixels(ctx, w, h, params) {
       const p = params || {};
       if (!Object.keys(p).length) return;
+      if (p.paint) { pixlyApplyPaintFilter(ctx, w, h, p.paint); return; }
       const imgData = ctx.getImageData(0, 0, w, h);
       const d = imgData.data;
       const br = p.brightness == null ? 1 : p.brightness;
@@ -23191,6 +23445,38 @@ function syncLikedStateToPosts() {
     }
     window.photoReviewNext = photoReviewNext;
 
+    function pixlyFitEditCanvas() {
+      const canvas = document.getElementById('photo-edit-canvas');
+      const wrap = document.getElementById('photo-edit-canvas-wrap');
+      const stage = document.getElementById('photo-edit-stage');
+      if (!canvas || !stage || !canvas.width || !canvas.height) return;
+      const cs = window.getComputedStyle(stage);
+      const availW = Math.max(1, stage.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0));
+      const availH = Math.max(1, stage.clientHeight - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0));
+      const ar = canvas.width / canvas.height;
+      let w = Math.min(availW, canvas.width);
+      let h = w / ar;
+      if (h > availH) { h = availH; w = h * ar; }
+      if (w < 1) w = 1;
+      if (h < 1) h = 1;
+      canvas.style.width = w + 'px';
+      canvas.style.height = h + 'px';
+      canvas.style.maxWidth = 'none';
+      canvas.style.maxHeight = 'none';
+      if (wrap) {
+        wrap.style.width = w + 'px';
+        wrap.style.height = h + 'px';
+      }
+    }
+    function pixlyOnEditCanvasResize() {
+      const overlay = document.getElementById('photo-edit-overlay');
+      if (!overlay || overlay.classList.contains('hidden') || overlay.style.display === 'none') return;
+      pixlyFitEditCanvas();
+      if (pixlyPhotoEdit.tool === 'crop') pixlyLayoutCropOverlay();
+    }
+    window.addEventListener('resize', pixlyOnEditCanvasResize);
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', pixlyOnEditCanvasResize);
+
     async function pixlyRefreshEditCanvas() {
       const token = ++pixlyPhotoEdit.renderToken;
       const canvas = document.getElementById('photo-edit-canvas');
@@ -23207,7 +23493,13 @@ function syncLikedStateToPosts() {
         canvas.dataset.ears = (pixlyPhotoEdit.draft.faces && pixlyPhotoEdit.draft.faces.length) ? '1' : '0';
         canvas.dataset.crop = pixlyHasCrop(pixlyPhotoEdit.draft.crop) ? '1' : '0';
         canvas.dataset.stamp = pixlyPhotoEdit.draft.stamp ? '1' : '0';
+        pixlyFitEditCanvas();
         if (pixlyPhotoEdit.tool === 'crop') pixlyLayoutCropOverlay();
+        requestAnimationFrame(() => {
+          if (token !== pixlyPhotoEdit.renderToken) return;
+          pixlyFitEditCanvas();
+          if (pixlyPhotoEdit.tool === 'crop') pixlyLayoutCropOverlay();
+        });
       } catch (e) {}
     }
 
@@ -23626,6 +23918,38 @@ function syncLikedStateToPosts() {
       return { w: 1, h: 1 };
     }
 
+    function pixlyFitProfileCropCanvas() {
+      const canvas = document.getElementById('profile-crop-canvas');
+      const wrap = document.getElementById('profile-crop-canvas-wrap');
+      const stage = document.getElementById('profile-crop-stage');
+      if (!canvas || !stage || !canvas.width || !canvas.height) return;
+      const cs = window.getComputedStyle(stage);
+      const availW = Math.max(1, stage.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0));
+      const availH = Math.max(1, stage.clientHeight - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0));
+      const ar = canvas.width / canvas.height;
+      let w = Math.min(availW, canvas.width);
+      let h = w / ar;
+      if (h > availH) { h = availH; w = h * ar; }
+      if (w < 1) w = 1;
+      if (h < 1) h = 1;
+      canvas.style.width = w + 'px';
+      canvas.style.height = h + 'px';
+      canvas.style.maxWidth = 'none';
+      canvas.style.maxHeight = 'none';
+      if (wrap) {
+        wrap.style.width = w + 'px';
+        wrap.style.height = h + 'px';
+      }
+    }
+    function pixlyOnProfileCropCanvasResize() {
+      const overlay = document.getElementById('profile-crop-overlay');
+      if (!overlay || overlay.classList.contains('hidden') || overlay.style.display === 'none') return;
+      pixlyFitProfileCropCanvas();
+      pixlyLayoutProfileCropOverlay();
+    }
+    window.addEventListener('resize', pixlyOnProfileCropCanvasResize);
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', pixlyOnProfileCropCanvasResize);
+
     function pixlyLayoutProfileCropOverlay() {
       const wrap = document.getElementById('profile-crop-canvas-wrap');
       const canvas = document.getElementById('profile-crop-canvas');
@@ -23642,6 +23966,7 @@ function syncLikedStateToPosts() {
       box.style.height = (work.h * ch) + 'px';
     }
     window.pixlyLayoutProfileCropOverlay = pixlyLayoutProfileCropOverlay;
+    window.pixlyFitProfileCropCanvas = pixlyFitProfileCropCanvas;
 
     function pixlyLoadProfilePhotoFile(file) {
       return new Promise((resolve, reject) => {
@@ -23751,6 +24076,18 @@ function syncLikedStateToPosts() {
 
     function pixlyCloseProfileCropOverlay() {
       pixlyShowOverlay('profile-crop-overlay', false);
+      const canvas = document.getElementById('profile-crop-canvas');
+      const wrap = document.getElementById('profile-crop-canvas-wrap');
+      if (canvas) {
+        canvas.style.width = '';
+        canvas.style.height = '';
+        canvas.style.maxWidth = '100%';
+        canvas.style.maxHeight = '100%';
+      }
+      if (wrap) {
+        wrap.style.width = '';
+        wrap.style.height = '';
+      }
       pixlyProfileCrop.src = null;
       pixlyProfileCrop.cropWork = null;
       pixlyProfileCrop.cropDrag = null;
@@ -23980,8 +24317,16 @@ function syncLikedStateToPosts() {
         const next = pixlyDefaultCropForRatio('1:1', size.w, size.h);
         pixlyProfileCrop.cropWork = { x: next.x, y: next.y, w: next.w, h: next.h, ratio: '1:1' };
         pixlyShowOverlay('profile-crop-overlay', true);
-        requestAnimationFrame(() => pixlyLayoutProfileCropOverlay());
-        setTimeout(pixlyLayoutProfileCropOverlay, 40);
+        pixlyFitProfileCropCanvas();
+        pixlyLayoutProfileCropOverlay();
+        requestAnimationFrame(() => {
+          pixlyFitProfileCropCanvas();
+          pixlyLayoutProfileCropOverlay();
+        });
+        setTimeout(() => {
+          pixlyFitProfileCropCanvas();
+          pixlyLayoutProfileCropOverlay();
+        }, 40);
         return true;
       } catch (e) {
         return false;

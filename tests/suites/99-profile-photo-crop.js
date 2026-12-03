@@ -477,6 +477,205 @@ module.exports = {
           await page.evaluate(() => { if (window.__pixlyRealProfileDraw) { window.pixlyDrawProfileCropSource = window.__pixlyRealProfileDraw; delete window.__pixlyRealProfileDraw; } }).catch(() => {});
         }
       }
+    },
+    {
+      name: 'Profile crop: preview keeps the photo aspect at 390, 768 and 1280 widths for portrait, landscape and square, and the saved JPEG matches the selected circle',
+      accounts: ['personal'],
+      covers: ['el:#profile-crop-canvas', 'el:#profile-crop-canvas-wrap', 'el:#profile-crop-box', 'el:#profile-crop-stage'],
+      async run({ page, h, a }) {
+        const viewports = [
+          { width: 390, height: 844 },
+          { width: 768, height: 1024 },
+          { width: 1280, height: 800 }
+        ];
+        const photos = [
+          { kind: 'portrait', w: 600, h: 800, aspect: 600 / 800 },
+          { kind: 'landscape', w: 800, h: 450, aspect: 800 / 450 },
+          { kind: 'square', w: 800, h: 800, aspect: 1 }
+        ];
+        const TOL = 0.02;
+
+        async function makeAspectPhoto(w, h) {
+          const b64 = await page.evaluate(({ w, h }) => {
+            const c = document.createElement('canvas');
+            c.width = w; c.height = h;
+            const ctx = c.getContext('2d');
+            const side = Math.min(w, h);
+            const x0 = Math.round((w - side) / 2);
+            const y0 = Math.round((h - side) / 2);
+            ctx.fillStyle = '#e11d48';
+            ctx.fillRect(0, 0, w, h);
+            if (h >= w) {
+              ctx.fillStyle = '#2563eb';
+              ctx.fillRect(0, y0 + side, w, h - (y0 + side));
+            } else {
+              ctx.fillStyle = '#2563eb';
+              ctx.fillRect(x0 + side, 0, w - (x0 + side), h);
+            }
+            ctx.fillStyle = '#16a34a';
+            ctx.fillRect(x0, y0, side, side);
+            ctx.fillStyle = '#d946ef';
+            const r = Math.max(8, Math.round(side / 10));
+            ctx.beginPath();
+            ctx.arc(w / 2, h / 2, r, 0, Math.PI * 2);
+            ctx.fill();
+            return c.toDataURL('image/png').split(',')[1];
+          }, { w, h });
+          return { name: 'profile-aspect.png', mimeType: 'image/png', buffer: Buffer.from(b64, 'base64') };
+        }
+
+        async function measure() {
+          return page.evaluate(() => {
+            const c = document.getElementById('profile-crop-canvas');
+            const stage = document.getElementById('profile-crop-stage');
+            const wrap = document.getElementById('profile-crop-canvas-wrap');
+            const box = document.getElementById('profile-crop-box');
+            if (!c || !stage || !box) return null;
+            const cr = c.getBoundingClientRect();
+            const sr = stage.getBoundingClientRect();
+            const wr = wrap ? wrap.getBoundingClientRect() : cr;
+            const br = box.getBoundingClientRect();
+            const visL = Math.max(cr.left, wr.left, sr.left);
+            const visT = Math.max(cr.top, wr.top, sr.top);
+            const visR = Math.min(cr.right, wr.right, sr.right);
+            const visB = Math.min(cr.bottom, wr.bottom, sr.bottom);
+            const visW = Math.max(0, visR - visL);
+            const visH = Math.max(0, visB - visT);
+            const cs = window.getComputedStyle(stage);
+            const availW = Math.max(1, stage.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0));
+            const availH = Math.max(1, stage.clientHeight - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0));
+            const ar = c.width / c.height;
+            let expW = Math.min(availW, c.width);
+            let expH = expW / ar;
+            if (expH > availH) { expH = availH; expW = expH * ar; }
+            const overflow = cr.left < sr.left - 1 || cr.right > sr.right + 1 || cr.top < sr.top - 1 || cr.bottom > sr.bottom + 1
+              || wr.left < sr.left - 1 || wr.right > sr.right + 1 || wr.top < sr.top - 1 || wr.bottom > sr.bottom + 1
+              || Math.abs(cr.width - visW) > 1.5 || Math.abs(cr.height - visH) > 1.5;
+            const work = window.pixlyProfileCrop && pixlyProfileCrop.cropWork;
+            const dispW = visW || cr.width;
+            const dispH = visH || cr.height;
+            const norm = {
+              x: (br.left - visL) / dispW,
+              y: (br.top - visT) / dispH,
+              w: br.width / dispW,
+              h: br.height / dispH
+            };
+            return {
+              bitmapW: c.width, bitmapH: c.height,
+              visW, visH, visAspect: visH ? visW / visH : 0,
+              bitmapAspect: c.width / c.height,
+              expW, expH,
+              overflow,
+              boxW: br.width, boxH: br.height,
+              boxInside: br.left >= visL - 2 && br.right <= visR + 2 && br.top >= visT - 2 && br.bottom <= visB + 2,
+              boxSquare: Math.abs(br.width - br.height) < 2,
+              work: work ? { x: work.x, y: work.y, w: work.w, h: work.h } : null,
+              norm
+            };
+          });
+        }
+
+        function closeColor(p, q, tol) {
+          return Math.abs(p[0] - q[0]) <= tol && Math.abs(p[1] - q[1]) <= tol && Math.abs(p[2] - q[2]) <= tol;
+        }
+
+        function assertFit(m, expectAspect, label) {
+          a.ok(m && m.visW > 8 && m.visH > 8, label + ': preview is visible: ' + JSON.stringify(m));
+          a.ok(Math.abs(m.visAspect - expectAspect) < TOL, label + ': displayed aspect matches the photo: ' + JSON.stringify(m) + ' expected ' + expectAspect);
+          a.ok(Math.abs(m.bitmapAspect - expectAspect) < TOL, label + ': bitmap aspect matches the photo: ' + JSON.stringify(m));
+          a.ok(!m.overflow, label + ': preview does not overflow or clip the stage: ' + JSON.stringify(m));
+          a.ok(Math.abs(m.visW - m.expW) < 3 && Math.abs(m.visH - m.expH) < 3, label + ': preview fills the stage at the true aspect: ' + JSON.stringify(m));
+          a.ok(m.boxSquare, label + ': crop guide is square: ' + JSON.stringify(m));
+          a.ok(m.boxInside, label + ': crop circle stays on the displayed photo: ' + JSON.stringify(m));
+          a.ok(m.work, label + ': crop work is present');
+          a.ok(Math.abs(m.norm.x - m.work.x) < 0.03 && Math.abs(m.norm.y - m.work.y) < 0.03 && Math.abs(m.norm.w - m.work.w) < 0.03 && Math.abs(m.norm.h - m.work.h) < 0.03,
+            label + ': circle on screen matches the crop maths: ' + JSON.stringify(m));
+        }
+
+        async function assertExportMatches(label) {
+          const sample = await page.evaluate(() => {
+            const exported = pixlyExportProfileCropJpeg();
+            const c = document.getElementById('profile-crop-canvas');
+            const work = pixlyProfileCrop.cropWork;
+            if (!exported || !exported.dataUrl || !c || !work) return { ok: false };
+            const ctx = c.getContext('2d');
+            const sx = (x, y) => {
+              const d = ctx.getImageData(Math.max(0, Math.min(c.width - 1, Math.round(x))), Math.max(0, Math.min(c.height - 1, Math.round(y))), 1, 1).data;
+              return [d[0], d[1], d[2]];
+            };
+            const x0 = work.x * c.width, y0 = work.y * c.height, w = work.w * c.width, h = work.h * c.height;
+            return {
+              ok: true,
+              dataUrl: exported.dataUrl,
+              center: sx(x0 + w / 2, y0 + h / 2),
+              tl: sx(x0 + w * 0.15, y0 + h * 0.15),
+              tr: sx(x0 + w * 0.85, y0 + h * 0.15),
+              bl: sx(x0 + w * 0.15, y0 + h * 0.85),
+              br: sx(x0 + w * 0.85, y0 + h * 0.85)
+            };
+          });
+          a.ok(sample.ok && sample.dataUrl, label + ': export produced a JPEG');
+          const meta = await decodeAvatar(page, sample.dataUrl);
+          a.equal(meta.w, 512, label + ': saved photo width is 512');
+          a.equal(meta.h, 512, label + ': saved photo height is 512');
+          a.ok(meta.isJpeg, label + ': saved photo is a JPEG');
+          a.ok(closeColor(meta.center, sample.center, 45), label + ': saved center matches the selected circle: ' + JSON.stringify({ saved: meta.center, source: sample.center }));
+          a.ok(closeColor(meta.tl, sample.tl, 45) && closeColor(meta.tr, sample.tr, 45) && closeColor(meta.bl, sample.bl, 45) && closeColor(meta.br, sample.br, 45),
+            label + ': saved corners match the selected circle: ' + JSON.stringify({ saved: { tl: meta.tl, tr: meta.tr, bl: meta.bl, br: meta.br }, source: sample }));
+        }
+
+        async function openWith(photo, vp) {
+          await page.setViewportSize(vp);
+          await h.openEditProfile(page);
+          const file = await makeAspectPhoto(photo.w, photo.h);
+          await page.setInputFiles('#edit-profile-avatar-file', file);
+          await waitCropOpen(page);
+          await page.waitForTimeout(80);
+        }
+
+        async function closeCrop() {
+          await page.evaluate(() => { if (typeof cancelProfilePhotoCrop === 'function') cancelProfilePhotoCrop(); });
+          await waitCropClosed(page);
+        }
+
+        await h.gotoMainTab(page, 'feed');
+        for (const vp of viewports) {
+          for (const photo of photos) {
+            const label = vp.width + 'x' + vp.height + ' ' + photo.kind;
+            await openWith(photo, vp);
+            assertFit(await measure(), photo.aspect, label);
+            await assertExportMatches(label + ' default crop');
+            await closeCrop();
+          }
+        }
+
+        // Drag + zoom at desktop, then shrink the window: the circle must stay lined up
+        // and the saved JPEG must still be the selected region.
+        await openWith(photos[0], viewports[2]);
+        assertFit(await measure(), photos[0].aspect, '1280 portrait before drag');
+        const beforeWork = await page.evaluate(() => pixlyProfileCrop.cropWork && { x: pixlyProfileCrop.cropWork.x, y: pixlyProfileCrop.cropWork.y, w: pixlyProfileCrop.cropWork.w, h: pixlyProfileCrop.cropWork.h });
+        const box = await page.locator('#profile-crop-box').boundingBox();
+        a.ok(box, 'crop circle has a hit target');
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 - 70, { steps: 8 });
+        await page.mouse.up();
+        const afterDrag = await page.evaluate(() => pixlyProfileCrop.cropWork && { x: pixlyProfileCrop.cropWork.x, y: pixlyProfileCrop.cropWork.y, w: pixlyProfileCrop.cropWork.w, h: pixlyProfileCrop.cropWork.h });
+        a.ok(afterDrag.y < beforeWork.y - 0.02, 'dragging the circle moves the crop up: ' + JSON.stringify({ beforeWork, afterDrag }));
+        const wrapBox = await page.locator('#profile-crop-canvas-wrap').boundingBox();
+        await page.mouse.move(wrapBox.x + wrapBox.width / 2, wrapBox.y + wrapBox.height / 2);
+        await page.mouse.wheel(0, -400);
+        const afterZoom = await page.evaluate(() => pixlyProfileCrop.cropWork && { x: pixlyProfileCrop.cropWork.x, y: pixlyProfileCrop.cropWork.y, w: pixlyProfileCrop.cropWork.w, h: pixlyProfileCrop.cropWork.h });
+        a.ok(afterZoom.w < afterDrag.w - 0.005, 'mouse wheel zooms the crop in: ' + JSON.stringify({ afterDrag, afterZoom }));
+        assertFit(await measure(), photos[0].aspect, '1280 portrait after drag/zoom');
+        await assertExportMatches('1280 dragged crop');
+
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.waitForTimeout(150);
+        assertFit(await measure(), photos[0].aspect, 'resized 1280 -> 390 portrait');
+        await assertExportMatches('resized 390 dragged crop');
+        await closeCrop();
+      }
     }
   ]
 };
