@@ -5,8 +5,8 @@
  * teal / cyan shadows and highlights, warm orange skin). Nothing is written to Firestore.
  */
 
-// 640x480 test photo with a neutral dark left band, a neutral bright right band, a mid-grey middle with a
-// skin-tone ellipse, and deterministic per-pixel noise on top.
+// 640x480 test photo with a neutral dark band and a neutral bright band (both clear of the vignette), a mid-grey
+// background with a skin-tone ellipse between them, and deterministic per-pixel noise on top.
 async function makePaintPhoto(page) {
   const b64 = await page.evaluate(() => {
     const w = 640, h = 480;
@@ -14,10 +14,10 @@ async function makePaintPhoto(page) {
     c.width = w; c.height = h;
     const ctx = c.getContext('2d');
     ctx.fillStyle = 'rgb(120,120,120)'; ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = 'rgb(28,28,28)'; ctx.fillRect(0, 0, 160, h);
-    ctx.fillStyle = 'rgb(238,238,238)'; ctx.fillRect(480, 0, 160, h);
+    ctx.fillStyle = 'rgb(28,28,28)'; ctx.fillRect(130, 0, 100, h);
+    ctx.fillStyle = 'rgb(238,238,238)'; ctx.fillRect(410, 0, 100, h);
     ctx.fillStyle = 'rgb(222,170,140)';
-    ctx.beginPath(); ctx.ellipse(320, 240, 90, 120, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(320, 240, 62, 110, 0, 0, Math.PI * 2); ctx.fill();
     const im = ctx.getImageData(0, 0, w, h), d = im.data;
     let s = 99;
     for (let i = 0; i < d.length; i += 4) {
@@ -77,10 +77,10 @@ function region(page, src, box) {
   }), { s: src, box });
 }
 
-const DARK = { x: 20, y: 40, w: 100, h: 380 };
-const BRIGHT = { x: 520, y: 40, w: 100, h: 380 };
-const SKIN = { x: 290, y: 190, w: 60, h: 100 };
-const MIDGREY = { x: 180, y: 20, w: 100, h: 100 };
+const DARK = { x: 145, y: 130, w: 70, h: 220 };
+const BRIGHT = { x: 425, y: 130, w: 70, h: 220 };
+const SKIN = { x: 300, y: 190, w: 40, h: 100 };
+const MIDGREY = { x: 235, y: 20, w: 150, h: 60 };
 
 const COVERS = ['handler:donePhotoEdit', 'handler:cancelPhotoEdit', 'handler:renderPhotoEdit', 'handler:photoReviewNext', 'handler:openPhotoEditor'];
 
@@ -136,7 +136,7 @@ module.exports = {
         a.ok(before.dark.b - before.dark.r < 3, 'the dark band started neutral');
         a.ok(after.bright.b - after.bright.r >= 8 && (after.bright.g + after.bright.b) / 2 > after.bright.r, 'highlights lean cyan: ' + JSON.stringify(after.bright));
         a.ok(before.bright.b - before.bright.r < 3, 'the bright band started neutral');
-        a.ok((after.skin.r - after.skin.b) > (before.skin.r - before.skin.b) + 10, 'skin gets warmer and more orange: red minus blue ' + (before.skin.r - before.skin.b).toFixed(0) + ' -> ' + (after.skin.r - after.skin.b).toFixed(0));
+        a.ok(after.skin.r - after.skin.b >= 40 && (after.skin.r - after.skin.b) / after.skin.r <= 0.6, 'skin stays a warm copper / orange, not flat or neon: ' + JSON.stringify(after.skin));
         a.ok(after.skin.r > after.skin.g && after.skin.g > after.skin.b, 'skin stays in the orange family (R > G > B): ' + JSON.stringify(after.skin));
         a.ok(after.mid.adj < before.mid.adj * 0.75, 'pixel grain is smoothed into broader paint strokes (neighbour-to-neighbour change): ' + before.mid.adj.toFixed(1) + ' -> ' + after.mid.adj.toFixed(1));
 
@@ -219,7 +219,7 @@ module.exports = {
         const skin = await region(page, current, SKIN);
         const skinBefore = await region(page, original, SKIN);
         a.ok(dark.b - dark.r >= 15, 'the saved photo has the teal shadows: ' + JSON.stringify(dark));
-        a.ok((skin.r - skin.b) > (skinBefore.r - skinBefore.b) + 8, 'the saved photo has the warm skin');
+        a.ok(skin.r - skin.b >= 35 && skin.r > skin.g && skin.g > skin.b && skinBefore.r > skinBefore.b, 'the saved photo keeps the warm copper skin: ' + JSON.stringify(skin));
 
         await page.click('#btn-photo-review-next');
         await page.waitForFunction(() => ((state && state.selectedCreateImage) || '').startsWith('data:image'), null, { timeout: 5000 });
@@ -278,8 +278,8 @@ module.exports = {
             const band = ctx.getImageData(0, 0, c.width, Math.round(c.height * 0.28)).data;
             let white = 0;
             for (let p = 0; p < band.length; p += 4) if (band[p] > 230 && band[p + 1] > 230 && band[p + 2] > 230) white++;
-            // left edge strip = the dark band, below the stamp
-            const strip = ctx.getImageData(2, Math.round(c.height * 0.5), Math.max(4, Math.round(c.width * 0.1)), Math.round(c.height * 0.4)).data;
+            // strip inside the dark band, below the stamp
+            const strip = ctx.getImageData(Math.round(c.width * 0.12), Math.round(c.height * 0.5), Math.max(4, Math.round(c.width * 0.12)), Math.round(c.height * 0.4)).data;
             let r = 0, b = 0, n = 0;
             for (let p = 0; p < strip.length; p += 4) { r += strip[p]; b += strip[p + 2]; n++; }
             res({ w: c.width, h: c.height, white, stripBminusR: (b - r) / n });
@@ -313,6 +313,27 @@ module.exports = {
           return out;
         });
         a.ok(res.tinyOk && res.tinyUnchanged, 'a photo too small to paint is left as is');
+        // Regression: near-white areas with grain once produced isolated black pixels (a NaN in the tone maths).
+        const speckle = await page.evaluate(() => {
+          const w = 240, h = 240;
+          const c = document.createElement('canvas');
+          c.width = w; c.height = h;
+          const ctx = c.getContext('2d', { willReadFrequently: true });
+          const im = ctx.createImageData(w, h);
+          let s = 7;
+          for (let i = 0; i < w * h; i++) {
+            s = (s * 1664525 + 1013904223) >>> 0;
+            const v = 246 + Math.floor((s / 4294967296) * 10);
+            im.data[i * 4] = v; im.data[i * 4 + 1] = v; im.data[i * 4 + 2] = v; im.data[i * 4 + 3] = 255;
+          }
+          ctx.putImageData(im, 0, 0);
+          pixlyApplyPaintFilter(ctx, w, h, 1);
+          const d = ctx.getImageData(70, 70, 100, 100).data;
+          let min = 255;
+          for (let i = 0; i < d.length; i += 4) min = Math.min(min, 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]);
+          return { min };
+        });
+        a.ok(speckle.min > 110, 'no black speckles in a bright grainy area: darkest pixel ' + speckle.min.toFixed(0));
         a.equal(res.bad, null, 'an unreadable photo returns null (the caller keeps the original)');
       }
     }

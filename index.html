@@ -22666,7 +22666,7 @@ function syncLikedStateToPosts() {
       const orig = amt < 1 ? new Uint8ClampedArray(img.data) : null;
       const n = w * h;
       const dim = Math.max(w, h);
-      const R = Math.max(2, Math.min(6, Math.round(dim / 140)));
+      const R = Math.max(2, Math.min(6, Math.round(dim / 160)));
       const sm = pixlyPaintKuwahara(img.data, w, h, R);
       const d = sm;
       // Luminance of the smoothed photo, gradient structure tensor -> local stroke direction.
@@ -22720,58 +22720,95 @@ function syncLikedStateToPosts() {
           tone[i] = wsum ? sc / Math.sqrt(wsum) : 0;
         }
       }
-      // Grade.
+      // Grade. Warm tones (skin, hair, beard highlights) keep their own hue, shifted a little toward copper, with a
+      // cyan rim in the brightest areas and deep red-brown shadows. Everything else (cloth, walls, shirt, sky) is
+      // pulled toward deep teal / cyan. A tone curve darkens and adds contrast, and a vignette darkens the edges.
       const out = img.data;
       const K = 7;
+      const SS = pixlyPaintSmoothstep;
+      const hueMix = function (hh, target, t) {
+        let dh = ((target - hh + 540) % 360) - 180;
+        return (hh + dh * t + 360) % 360;
+      };
+      const hsv2 = function (hh, ss, vv, o) {
+        const c = vv * ss, hp = hh / 60, x = c * (1 - Math.abs((hp % 2) - 1)), m = vv - c;
+        let r1 = 0, g1 = 0, b1 = 0;
+        if (hp < 1) { r1 = c; g1 = x; } else if (hp < 2) { r1 = x; g1 = c; } else if (hp < 3) { g1 = c; b1 = x; }
+        else if (hp < 4) { g1 = x; b1 = c; } else if (hp < 5) { r1 = x; b1 = c; } else { r1 = c; b1 = x; }
+        o[0] = (r1 + m) * 255; o[1] = (g1 + m) * 255; o[2] = (b1 + m) * 255;
+      };
+      const wc = [0, 0, 0], cc = [0, 0, 0];
+      // Per-brightness curves precomputed once (V in 0..1 -> 1024 steps) so the pixel loop has no pow() calls.
+      const LN = 1024;
+      const lutVw = new Float32Array(LN + 1), lutHiW = new Float32Array(LN + 1), lutMidW = new Float32Array(LN + 1), lutShW = new Float32Array(LN + 1);
+      const lutVc = new Float32Array(LN + 1), lutShC = new Float32Array(LN + 1), lutHiC = new Float32Array(LN + 1);
+      for (let k = 0; k <= LN; k++) {
+        const v = k / LN;
+        const vw = Math.pow(v, 1.6), vc = Math.pow(v, 1.15) * (1 - 0.45 * SS(0.6, 0.95, v));
+        lutVw[k] = vw;
+        lutHiW[k] = SS(0.62, 0.95, vw) * 0.32;
+        lutMidW[k] = Math.max(0, 1 - Math.abs(vw - 0.5) / 0.28) * 0.2;
+        lutShW[k] = Math.pow(1 - vw, 2.2) * 0.4;
+        lutVc[k] = vc;
+        lutShC[k] = Math.pow(1 - vc, 1.8) * 0.45;
+        lutHiC[k] = Math.pow(vc, 3) * 0.3;
+      }
       for (let y = 0; y < h; y++) {
         const yp = Math.min(h - 1, y + 1) * w, ym = Math.max(0, y - 1) * w;
+        const vy = (y / h - 0.45) / 0.62;
         for (let x = 0; x < w; x++) {
           const i = y * w + x, p = i * 4;
           const xp = Math.min(w - 1, x + 1), xm = Math.max(0, x - 1);
           // Bristle relief lit from the top left + a little per-stroke brightness change.
           const shade = (relief[yp + xp] - relief[ym + xm]) * 0.5;
-          let k = 1 + shade * 0.15 + tone[i] * 0.08;
-          let r = d[p] * k, g = d[p + 1] * k, b = d[p + 2] * k;
+          let kk = 1 + shade * 0.11 + tone[i] * 0.08;
+          const dmx = Math.max(d[p], d[p + 1], d[p + 2]) * kk;
+          if (dmx > 250) kk *= 250 / dmx; // never blow a stroke highlight out to white
+          let r = d[p] * kk, g = d[p + 1] * kk, b = d[p + 2] * kk;
+          r = r < 0 ? 0 : r > 255 ? 255 : r; g = g < 0 ? 0 : g > 255 ? 255 : g; b = b < 0 ? 0 : b > 255 ? 255 : b;
           // Soft posterize on luminance (keeps hue by scaling RGB).
           let Y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
           if (Y > 1) {
             const t = Y / 255 * K, f = Math.floor(t);
-            const Yp = (f + pixlyPaintSmoothstep(0.2, 0.8, t - f)) / K * 255;
-            const Yn = Y + (Yp - Y) * 0.55;
+            const Yp = (f + SS(0.2, 0.8, t - f)) / K * 255;
+            const Yn = Y + (Yp - Y) * 0.38;
             const sc = Yn / Y;
-            r *= sc; g *= sc; b *= sc; Y = Yn;
+            r *= sc; g *= sc; b *= sc;
+            r = r > 255 ? 255 : r; g = g > 255 ? 255 : g; b = b > 255 ? 255 : b;
           }
-          // Hue / saturation for the skin test.
           const mx = Math.max(r, g, b), mn = Math.min(r, g, b), dl = mx - mn;
           let hue = 0;
           if (dl > 0) {
             if (mx === r) hue = ((g - b) / dl + 6) % 6; else if (mx === g) hue = (b - r) / dl + 2; else hue = (r - g) / dl + 4;
             hue *= 60;
           }
-          const sat = mx > 0 ? dl / mx : 0;
+          const V = mx / 255, S = mx > 0 ? dl / mx : 0;
           const hueN = hue > 180 ? hue - 360 : hue;
-          const hueW = pixlyPaintSmoothstep(-14, 2, hueN) * (1 - pixlyPaintSmoothstep(36, 56, hueN));
-          const skin = hueW * pixlyPaintSmoothstep(0.16, 0.30, sat) * (1 - pixlyPaintSmoothstep(0.62, 0.85, sat)) * pixlyPaintSmoothstep(75, 135, Y);
-          const yn = Y / 255;
-          // Teal shadows, cyan highlights (less on skin).
-          const keep = 1 - 0.9 * skin;
-          const sh = Math.pow(1 - yn, 1.6) * 0.5 * keep, hi = Math.pow(yn, 2.4) * 0.34 * keep;
-          r += (14 - r) * sh; g += (96 - g) * sh; b += (112 - b) * sh;
-          r += (150 - r) * hi; g += (232 - g) * hi; b += (236 - b) * hi;
-          // Mid tones lean cool/teal away from skin.
-          const mid = (1 - Math.abs(yn - 0.5) * 2) * 0.16 * keep;
-          r -= r * mid * 0.5; b += (b * 0.1) * mid * 4;
-          // Warm orange skin: push toward orange, more saturation, a touch brighter.
-          if (skin > 0) {
-            const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-            const sr = lum * 1.25 + 22, sg = lum * 0.95 + 4, sb = lum * 0.62;
-            const m = skin * 0.45;
-            r += (sr - r) * m; g += (sg - g) * m; b += (sb - b) * m;
-          }
-          // Saturation + S curve.
-          const l2 = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-          r = l2 + (r - l2) * 1.18; g = l2 + (g - l2) * 1.18; b = l2 + (b - l2) * 1.18;
-          r = (r - 128) * 1.1 + 128; g = (g - 128) * 1.1 + 128; b = (b - 128) * 1.1 + 128;
+          // Warm weight: skin / hair / beard hues with moderate saturation. Beige (low sat) and very saturated brick stay out.
+          const W = SS(-18, -4, hueN) * (1 - SS(26, 40, hueN)) * SS(0.09, 0.22, S) * (1 - SS(0.58, 0.8, S)) * SS(0.08, 0.26, V);
+          // Warm path.
+          const li = (V * LN + 0.5) | 0;
+          const Vw = lutVw[li];
+          hsv2(hueMix(hue, 20, 0.55), Math.min(0.62, S * 1.15), Vw, wc);
+          const hiW = lutHiW[li];
+          wc[0] += (84 - wc[0]) * hiW; wc[1] += (186 - wc[1]) * hiW; wc[2] += (200 - wc[2]) * hiW;
+          const midW = lutMidW[li];
+          wc[0] += (216 * Vw * 1.5 - wc[0]) * midW; wc[1] += (126 * Vw * 1.5 - wc[1]) * midW; wc[2] += (70 * Vw * 1.5 - wc[2]) * midW;
+          const shW = lutShW[li];
+          wc[0] += (58 - wc[0]) * shW; wc[1] += (20 - wc[1]) * shW; wc[2] += (24 - wc[2]) * shW;
+          // Cool path.
+          const Vc = lutVc[li];
+          hsv2(hueMix(hue, 197, 0.85), Math.min(0.78, S * 1.4 + 0.2 * (1 - V) + 0.06), Vc, cc);
+          const shC = lutShC[li];
+          cc[0] += (6 - cc[0]) * shC; cc[1] += (40 - cc[1]) * shC; cc[2] += (56 - cc[2]) * shC;
+          const hiC = lutHiC[li];
+          cc[0] += (120 - cc[0]) * hiC; cc[1] += (226 - cc[1]) * hiC; cc[2] += (232 - cc[2]) * hiC;
+          r = cc[0] + (wc[0] - cc[0]) * W; g = cc[1] + (wc[1] - cc[1]) * W; b = cc[2] + (wc[2] - cc[2]) * W;
+          // Contrast curve, then vignette (darker edges).
+          r = (r - 112) * 1.18 + 112; g = (g - 112) * 1.18 + 112; b = (b - 112) * 1.18 + 112;
+          const vx = (x / w - 0.5) / 0.62;
+          const vg = 1 - 0.68 * SS(0.5, 1.2, Math.sqrt(vx * vx + vy * vy));
+          r *= vg; g *= vg; b *= vg;
           if (orig) {
             r = orig[p] + (r - orig[p]) * amt; g = orig[p + 1] + (g - orig[p + 1]) * amt; b = orig[p + 2] + (b - orig[p + 2]) * amt;
           }
