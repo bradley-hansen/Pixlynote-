@@ -1,5 +1,8 @@
 // ---------- Two-factor sign-in (authenticator app, RFC 6238 TOTP) and passkeys (WebAuthn) — to-do #3 ----------
-// Free and standard: no SMS, no paid service.
+// Authenticator app and backup codes are free. Text message (SMS) codes go through Twilio Verify (paid per code);
+// SMS_MODE=test (staging/tests only) keeps hashed codes in the Guard and never calls Twilio.
+// - SMS 2FA texts only the US number already on the profile (users/{u}/private/account.phone), read here, never sent
+//   by the page. If that number is removed or changed, SMS turns off on the next check (see tfaSmsReconcile).
 // - Secrets live in authFactors/{uid}. Firestore rules deny every client (the owner, delegates and @pixlynote);
 //   only this Worker (service account) reads or writes it. Responses never include a stored secret.
 // - "2FA is on" is the Firebase Auth custom claim pxtfa on the account (set and cleared only here).
@@ -248,15 +251,160 @@ async function tfaLimit(env, req, uid, kind) {
   return (await guard.hit(rules)).ok;
 }
 // A password-only session on a 2FA account must not add or remove factors (it could add a passkey and skip 2FA).
-const tfaNeedsMfa = (who, f) => (who.tfaClaim || !!f.totpSecret) && !who.mfa;
+const tfaOn = f => !!(f.totpSecret || f.smsOn === true);
+const tfaNeedsMfa = (who, f) => (who.tfaClaim || tfaOn(f)) && !who.mfa;
+
+// ---- Text message (SMS) codes ----
+const TFA_SMS_FIELDS = ["smsOn", "smsPhoneHash", "smsMasked", "smsEnabledAt"];
+const TFA_SMS_RESEND_SECONDS = 30;
+const tfaSmsMask = e164 => { const d = String(e164 || "").replace(/\D/g, "").slice(-4); return d.length === 4 ? "(•••) •••-" + d : ""; };
+async function tfaSmsPhoneHash(uid, e164) { return sha256("pxsms1:" + uid + ":" + e164); }
+const tfaSmsTest = env => env.SMS_MODE === "test";
+function tfaSmsTtl(env) { const n = Number(env.TFA_SMS_TTL_MS); return tfaSmsTest(env) && n > 0 && n < 10 * 60 * 1000 ? n : 10 * 60 * 1000; }
+// The phone number on the caller's own profile (never one from the request). Throws when Firestore can't be read,
+// so a read problem never turns SMS off.
+async function tfaProfilePhone(env, uid) {
+  const username = await tfaUsernameOf(env, uid);
+  if (!username) return { username: "", raw: "", e164: "" };
+  const enc = encodeURIComponent(username);
+  const priv = await fsGetDocAdmin(env, `users/${enc}/private/account`);
+  let raw = priv ? String(fsVal(priv.phone) || "") : "";
+  if (!priv) { const pub = await fsGetDocAdmin(env, "users/" + enc); raw = pub ? String(fsVal(pub.phone) || "") : ""; }
+  raw = raw.trim();
+  const n = raw ? normalizeUsE164(raw) : { ok: false };
+  return { username, raw, e164: n.ok ? n.phone : "" };
+}
+// SMS on, but the profile number was removed or changed: SMS turns off. With the authenticator app on, the app and the
+// backup codes keep working. If SMS was the only method, 2FA turns off entirely (pxtfa cleared) so nobody is locked out.
+// Returns { f, updateTime, phone, off } where off is "phone_removed" / "phone_changed" when SMS was just turned off.
+async function tfaSmsReconcile(env, uid, f, updateTime) {
+  const phone = await tfaProfilePhone(env, uid);
+  if (f.smsOn !== true) return { f, updateTime, phone, off: null };
+  if (phone.e164 && tfaEq(await tfaSmsPhoneHash(uid, phone.e164), f.smsPhoneHash || "")) return { f, updateTime, phone, off: null };
+  const reason = phone.e164 ? "phone_changed" : "phone_removed";
+  for (let i = 0; i < 3; i++) {
+    const keepApp = !!f.totpSecret;
+    const del = keepApp ? TFA_SMS_FIELDS.slice() : [...TFA_SMS_FIELDS, "backup", "trustedGoogle"];
+    if (await afWrite(env, uid, { smsOffReason: reason, smsOffAt: Date.now(), updatedAt: Date.now() }, del, updateTime)) {
+      if (!keepApp) await tfaSetClaim(env, uid, false);
+      const fresh = await afGet(env, uid);
+      return { f: fresh.f, updateTime: fresh.updateTime, phone, off: reason };
+    }
+    const again = await afGet(env, uid); f = again.f; updateTime = again.updateTime;
+    if (f.smsOn !== true) return { f, updateTime, phone, off: null };
+  }
+  throw new Error("sms_reconcile");
+}
+async function tfaSmsStart(env, uid, e164) {
+  if (tfaSmsTest(env)) {
+    const guard = env.GUARD.get(env.GUARD.idFromName("global"));
+    const key = await sha256("tfasms:" + uid + ":" + e164);
+    const code = randomCode();
+    await guard.putCode(key, "tfa_sms", await sha256(key + ":" + code), Date.now() + tfaSmsTtl(env));
+    return { ok: true, test: true, debug_code: code };
+  }
+  if (!twilioConfigured(env)) return { ok: false, status: 503, error: "sms_unavailable" };
+  const r = await twilioVerifyStart(env, e164);
+  if (r.ok) return { ok: true };
+  const code = r.twilio_code;
+  return { ok: false, status: code === 60203 ? 429 : code === 60410 ? 403 : 502, error: code === 60203 ? "rate_limited" : code === 60410 ? "sms_blocked" : "send_failed" };
+}
+// { valid: true } or { valid: false, error: wrong_code | code_expired | too_many_attempts | check_failed }
+async function tfaSmsCheck(env, uid, e164, code) {
+  if (tfaSmsTest(env)) {
+    const guard = env.GUARD.get(env.GUARD.idFromName("global"));
+    const key = await sha256("tfasms:" + uid + ":" + e164);
+    const r = await guard.checkCode(key, await sha256(key + ":" + code));
+    if (r.valid) return { valid: true };
+    return { valid: false, error: r.error === "expired" ? "code_expired" : r.error === "too_many_attempts" ? "too_many_attempts" : "wrong_code" };
+  }
+  if (!twilioConfigured(env)) return { valid: false, error: "sms_unavailable" };
+  const r = await twilioVerifyCheck(env, e164, code);
+  if (r.valid) return { valid: true };
+  return { valid: false, error: r.error === "expired" ? "code_expired" : r.twilio_code === 60202 ? "too_many_attempts" : r.error === "check_failed" ? "check_failed" : "wrong_code" };
+}
+function tfaSmsPublic(f, phone, test) {
+  return {
+    available: !!phone.e164, enabled: f.smsOn === true, phone: phone.e164 ? tfaSmsMask(phone.e164) : (f.smsMasked || ""),
+    usOnly: !!phone.raw && !phone.e164, offReason: f.smsOn === true ? "" : String(f.smsOffReason || ""), offAt: Number(f.smsOffAt || 0), test: !!test,
+  };
+}
+// Sends a code to the profile number: an enrollment code when SMS is off (the session must have passed 2FA if 2FA is on),
+// otherwise a sign-in / turn-off code to the enrolled number. Limits: IP 5/hour 15/day, phone and account 3/hour 10/day,
+// and one send per 30 seconds per account (the page shows the same resend cooldown).
+async function handleTfaSmsSend(req, env, cors, body) {
+  if (!tfaAdminReady(env)) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
+  const who = await tfaCaller(env, body);
+  if (who && who.down) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
+  if (!who) return json({ ok: false, error: "unauthorized" }, 401, cors);
+  let st;
+  try { const g = await afGet(env, who.uid); st = await tfaSmsReconcile(env, who.uid, g.f, g.updateTime); }
+  catch (e) { return json({ ok: false, error: "two_factor_unavailable" }, 503, cors); }
+  if (st.off) return json({ ok: false, error: "sms_off", reason: st.off, twoFactorOn: tfaOn(st.f) }, 409, cors);
+  if (!st.phone.e164) return json({ ok: false, error: st.phone.raw ? "us_only" : "no_phone" }, 409, cors);
+  if (st.f.smsOn !== true && tfaNeedsMfa(who, st.f)) return json({ ok: false, error: "verify_first" }, 403, cors);
+  const ip = req.headers.get("CF-Connecting-IP") || "unknown";
+  const guard = env.GUARD.get(env.GUARD.idFromName("global"));
+  const phoneKey = await sha256("tfasms:" + st.phone.e164);
+  const rl = await guard.hit([
+    { k: `tfasms:cool:${who.uid}`, limit: 1, win: TFA_SMS_RESEND_SECONDS },
+    { k: `tfasms:ip:h:${ip}`, limit: 5, win: HOUR },
+    { k: `tfasms:ip:d:${ip}`, limit: 15, win: DAY },
+    { k: `tfasms:ph:h:${phoneKey}`, limit: 3, win: HOUR },
+    { k: `tfasms:ph:d:${phoneKey}`, limit: 10, win: DAY },
+    { k: `tfasms:uid:h:${who.uid}`, limit: 3, win: HOUR },
+    { k: `tfasms:uid:d:${who.uid}`, limit: 10, win: DAY },
+  ]);
+  if (!rl.ok) return json({ ok: false, error: "rate_limited", retryAfter: rl.retryAfter }, 429, { ...cors, "Retry-After": String(rl.retryAfter) });
+  const s = await tfaSmsStart(env, who.uid, st.phone.e164);
+  if (!s.ok) return json({ ok: false, error: s.error }, s.status || 502, cors);
+  const out = { ok: true, sent: true, phone: tfaSmsMask(st.phone.e164), resendAfter: TFA_SMS_RESEND_SECONDS, purpose: st.f.smsOn === true ? "sign_in" : "enroll" };
+  if (s.test) { out.test = true; out.debug_code = s.debug_code; }
+  return json(out, 200, cors);
+}
+// Turns SMS on with a code texted to the profile number. Backup codes are created only when 2FA was off.
+async function handleTfaSmsEnable(req, env, cors, body) {
+  if (!tfaAdminReady(env)) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
+  const who = await tfaCaller(env, body);
+  if (who && who.down) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
+  if (!who) return json({ ok: false, error: "unauthorized" }, 401, cors);
+  if (!(await tfaLimit(env, req, who.uid, "code"))) return json({ ok: false, error: "rate_limited" }, 429, cors);
+  let st;
+  try { const g = await afGet(env, who.uid); st = await tfaSmsReconcile(env, who.uid, g.f, g.updateTime); }
+  catch (e) { return json({ ok: false, error: "two_factor_unavailable" }, 503, cors); }
+  const f = st.f;
+  if (f.smsOn === true) return json({ ok: false, error: "already_on" }, 409, cors);
+  if (tfaNeedsMfa(who, f)) return json({ ok: false, error: "verify_first" }, 403, cors);
+  if (!st.phone.e164) return json({ ok: false, error: st.phone.raw ? "us_only" : "no_phone" }, 409, cors);
+  const code = String(body.code || body.smsCode || "").trim();
+  if (!/^\d{6}$/.test(code)) return json({ ok: false, error: "wrong_code" }, 400, cors);
+  const chk = await tfaSmsCheck(env, who.uid, st.phone.e164, code);
+  if (!chk.valid) return json({ ok: false, error: chk.error }, chk.error === "sms_unavailable" ? 503 : 400, cors);
+  const customToken = await tfaCustomToken(env, who.uid);
+  const wasOn = tfaOn(f);
+  const codes = wasOn ? null : tfaBackupCodes();
+  const set = { smsOn: true, smsPhoneHash: await tfaSmsPhoneHash(who.uid, st.phone.e164), smsMasked: tfaSmsMask(st.phone.e164), smsEnabledAt: Date.now(), username: st.phone.username, updatedAt: Date.now() };
+  if (codes) { const hashes = []; for (const c of codes) hashes.push(await tfaBackupHash(who.uid, c)); set.backup = JSON.stringify(hashes); }
+  if (!(await afWrite(env, who.uid, set, ["smsOffReason", "smsOffAt"], st.updateTime))) return json({ ok: false, error: "try_again" }, 409, cors);
+  if (!wasOn && !(await tfaSetClaim(env, who.uid, true))) {
+    await afWrite(env, who.uid, { updatedAt: Date.now() }, [...TFA_SMS_FIELDS, "backup"], null, true).catch(() => {});
+    return json({ ok: false, error: "save_failed" }, 502, cors);
+  }
+  return json({ ok: true, customToken, backupCodes: codes, phone: set.smsMasked }, 200, cors);
+}
 
 async function handleTfaStatus(req, env, cors, body) {
   if (!tfaAdminReady(env)) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
   const who = await tfaCaller(env, body);
   if (who && who.down) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
   if (!who) return json({ ok: false, error: "unauthorized" }, 401, cors);
-  const { f } = await afGet(env, who.uid);
-  return json({ ok: true, totp: !!f.totpSecret, backupCodesLeft: f.totpSecret ? afList(f, "backup").length : 0, passkeys: pkPublic(afList(f, "passkeys")), sessionVerified: who.mfa }, 200, cors);
+  let { f, updateTime } = await afGet(env, who.uid);
+  let sms = null, smsTurnedOff = "";
+  try {
+    const st = await tfaSmsReconcile(env, who.uid, f, updateTime);
+    f = st.f; smsTurnedOff = st.off || ""; sms = tfaSmsPublic(f, st.phone, tfaSmsTest(env));
+  } catch (e) { sms = { available: false, enabled: f.smsOn === true, phone: f.smsMasked || "", usOnly: false, offReason: "", offAt: 0, error: true }; }
+  return json({ ok: true, totp: !!f.totpSecret, twoFactorOn: tfaOn(f), backupCodesLeft: tfaOn(f) ? afList(f, "backup").length : 0, passkeys: pkPublic(afList(f, "passkeys")), sms, smsTurnedOff, sessionVerified: who.mfa }, 200, cors);
 }
 async function handleTfaSetup(req, env, cors, body) {
   if (!tfaAdminReady(env)) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
@@ -268,6 +416,7 @@ async function handleTfaSetup(req, env, cors, body) {
   if (!username) return json({ ok: false, error: "no_account" }, 404, cors);
   const { f, updateTime } = await afGet(env, who.uid);
   if (f.totpSecret) return json({ ok: false, error: "already_on" }, 409, cors);
+  if (tfaNeedsMfa(who, f)) return json({ ok: false, error: "verify_first" }, 403, cors);
   const secret = tfaB32Encode(tfaRandom(20));
   if (!(await afWrite(env, who.uid, { totpPending: secret, totpPendingExp: Date.now() + TFA_PENDING_TTL, username, updatedAt: Date.now() }, [], updateTime))) return json({ ok: false, error: "try_again" }, 409, cors);
   const label = encodeURIComponent(TFA_ISSUER + ":" + username);
@@ -284,21 +433,36 @@ async function handleTfaEnable(req, env, cors, body) {
   if (!f.totpPending || Number(f.totpPendingExp || 0) < Date.now()) return json({ ok: false, error: "setup_expired" }, 410, cors);
   const step = await tfaTotpMatch(f.totpPending, body.code, 0);
   if (step < 0) return json({ ok: false, error: "wrong_code" }, 400, cors);
+  if (tfaNeedsMfa(who, f)) return json({ ok: false, error: "verify_first" }, 403, cors);
   const customToken = await tfaCustomToken(env, who.uid); // before any change, so a signing problem changes nothing
-  const codes = tfaBackupCodes();
-  const hashes = []; for (const c of codes) hashes.push(await tfaBackupHash(who.uid, c));
-  const ok = await afWrite(env, who.uid, { totpSecret: f.totpPending, totpLastStep: step, backup: JSON.stringify(hashes), totpEnabledAt: Date.now(), updatedAt: Date.now() }, ["totpPending", "totpPendingExp"], updateTime);
+  // With text message codes already on, the existing backup codes stay (none are shown again).
+  const keepBackup = f.smsOn === true;
+  const codes = keepBackup ? null : tfaBackupCodes();
+  const set = { totpSecret: f.totpPending, totpLastStep: step, totpEnabledAt: Date.now(), updatedAt: Date.now() };
+  if (codes) { const hashes = []; for (const c of codes) hashes.push(await tfaBackupHash(who.uid, c)); set.backup = JSON.stringify(hashes); }
+  const ok = await afWrite(env, who.uid, set, ["totpPending", "totpPendingExp"], updateTime);
   if (!ok) return json({ ok: false, error: "try_again" }, 409, cors);
   if (!(await tfaSetClaim(env, who.uid, true))) {
-    await afWrite(env, who.uid, { updatedAt: Date.now() }, ["totpSecret", "totpLastStep", "backup", "totpEnabledAt"], null, true).catch(() => {});
+    await afWrite(env, who.uid, { updatedAt: Date.now() }, ["totpSecret", "totpLastStep", "totpEnabledAt", ...(keepBackup ? [] : ["backup"])], null, true).catch(() => {});
     return json({ ok: false, error: "save_failed" }, 502, cors);
   }
-  return json({ ok: true, backupCodes: codes, customToken }, 200, cors);
+  return json({ ok: true, backupCodes: codes || [], keptBackupCodes: keepBackup, backupCodesLeft: keepBackup ? afList(f, "backup").length : codes.length, customToken }, 200, cors);
 }
-// A 6-digit code from the app, or one unused backup code. Returns the doc changes that use it up, or null.
-async function tfaCheckSecond(uid, f, body) {
+// A 6-digit code from the app, a texted code (body.smsCode, checked by Twilio Verify), or one unused backup code.
+// Returns the doc changes that use it up, null (wrong code), or { error } for a texted code that expired / was tried too often.
+async function tfaCheckSecond(env, uid, f, body) {
+  if (body.smsCode !== undefined && body.smsCode !== null && String(body.smsCode).trim() !== "") {
+    const sc = String(body.smsCode).trim();
+    if (!/^\d{6}$/.test(sc) || f.smsOn !== true) return null;
+    const phone = await tfaProfilePhone(env, uid);
+    if (!phone.e164 || !tfaEq(await tfaSmsPhoneHash(uid, phone.e164), f.smsPhoneHash || "")) return { error: "sms_off" };
+    const r = await tfaSmsCheck(env, uid, phone.e164, sc);
+    if (!r.valid) return r.error === "wrong_code" ? null : { error: r.error };
+    return { set: {}, del: [], backup: false, sms: true };
+  }
   const code = String(body.code || "").trim();
   if (/^\d{6}$/.test(code)) {
+    if (!f.totpSecret) return null;
     const step = await tfaTotpMatch(f.totpSecret, code, f.totpLastStep);
     return step < 0 ? null : { set: { totpLastStep: step }, del: [], backup: false };
   }
@@ -315,10 +479,16 @@ async function handleTfaVerify(req, env, cors, body) {
   if (who && who.down) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
   if (!who) return json({ ok: false, error: "unauthorized" }, 401, cors);
   if (!(await tfaLimit(env, req, who.uid, "code"))) return json({ ok: false, error: "rate_limited" }, 429, cors);
-  const { f, updateTime } = await afGet(env, who.uid);
-  if (!f.totpSecret) return json({ ok: false, error: "not_on" }, 409, cors);
-  const use = await tfaCheckSecond(who.uid, f, body);
-  if (!use) return json({ ok: false, error: "wrong_code" }, 400, cors);
+  let { f, updateTime } = await afGet(env, who.uid);
+  if (body.smsCode) {
+    let st;
+    try { st = await tfaSmsReconcile(env, who.uid, f, updateTime); } catch (e) { return json({ ok: false, error: "two_factor_unavailable" }, 503, cors); }
+    if (st.off) return json({ ok: false, error: "sms_off", reason: st.off, twoFactorOn: tfaOn(st.f) }, 409, cors);
+    f = st.f; updateTime = st.updateTime;
+  }
+  if (!tfaOn(f)) return json({ ok: false, error: "not_on" }, 409, cors);
+  const use = await tfaCheckSecond(env, who.uid, f, body);
+  if (!use || use.error) return json({ ok: false, error: (use && use.error) || "wrong_code" }, use && use.error === "sms_off" ? 409 : 400, cors);
   const customToken = await tfaCustomToken(env, who.uid);
   const set = { ...use.set, updatedAt: Date.now() };
   let deviceTrusted = false;
@@ -328,25 +498,44 @@ async function handleTfaVerify(req, env, cors, body) {
     deviceTrusted = true;
   }
   if (!(await afWrite(env, who.uid, set, use.del, updateTime))) return json({ ok: false, error: "try_again" }, 409, cors);
-  return json({ ok: true, customToken, usedBackupCode: use.backup, backupCodesLeft: use.backup ? use.left : afList(f, "backup").length, deviceTrusted }, 200, cors);
+  return json({ ok: true, customToken, usedBackupCode: use.backup, usedSms: !!use.sms, backupCodesLeft: use.backup ? use.left : afList(f, "backup").length, deviceTrusted }, 200, cors);
 }
+// body.method: "app" (authenticator app only), "sms" (text message only) or "all" (default, the old behavior).
+// When no method is left, backup codes and trusted devices are cleared and pxtfa is removed.
 async function handleTfaDisable(req, env, cors, body) {
   if (!tfaAdminReady(env)) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
   const who = await tfaCaller(env, body);
   if (who && who.down) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
   if (!who) return json({ ok: false, error: "unauthorized" }, 401, cors);
   if (!(await tfaLimit(env, req, who.uid, "code"))) return json({ ok: false, error: "rate_limited" }, 429, cors);
-  const { f, updateTime } = await afGet(env, who.uid);
-  if (!f.totpSecret) return json({ ok: false, error: "not_on" }, 409, cors);
-  const use = await tfaCheckSecond(who.uid, f, body);
-  if (!use) return json({ ok: false, error: "wrong_code" }, 400, cors);
-  const prev = { totpSecret: f.totpSecret, totpLastStep: Number(f.totpLastStep || 0), backup: f.backup || "[]", totpEnabledAt: Number(f.totpEnabledAt || 0), trustedGoogle: f.trustedGoogle || "[]" };
-  if (!(await afWrite(env, who.uid, { updatedAt: Date.now() }, ["totpSecret", "totpLastStep", "backup", "totpEnabledAt", "totpPending", "totpPendingExp", "trustedGoogle"], updateTime))) return json({ ok: false, error: "try_again" }, 409, cors);
-  if (!(await tfaSetClaim(env, who.uid, false))) {
-    await afWrite(env, who.uid, { ...prev, updatedAt: Date.now() }, [], null, true).catch(() => {});
+  const method = body.method === "app" || body.method === "sms" ? body.method : "all";
+  let st;
+  try { const g = await afGet(env, who.uid); st = await tfaSmsReconcile(env, who.uid, g.f, g.updateTime); }
+  catch (e) { return json({ ok: false, error: "two_factor_unavailable" }, 503, cors); }
+  const f = st.f, updateTime = st.updateTime;
+  if (st.off && method === "sms") return json({ ok: false, error: "sms_off", reason: st.off, twoFactorOn: tfaOn(f) }, 409, cors);
+  if (!tfaOn(f) || (method === "app" && !f.totpSecret) || (method === "sms" && f.smsOn !== true)) return json({ ok: false, error: "not_on" }, 409, cors);
+  const use = await tfaCheckSecond(env, who.uid, f, body);
+  if (!use || use.error) return json({ ok: false, error: (use && use.error) || "wrong_code" }, use && use.error === "sms_off" ? 409 : 400, cors);
+  const appLeft = method === "sms" && !!f.totpSecret;
+  const smsLeft = method === "app" && f.smsOn === true;
+  const TOTP_FIELDS = ["totpSecret", "totpLastStep", "totpEnabledAt", "totpPending", "totpPendingExp"];
+  let del = [];
+  if (method !== "sms") del.push(...TOTP_FIELDS);
+  if (method !== "app") del.push(...TFA_SMS_FIELDS, "smsOffReason", "smsOffAt");
+  const allOff = !appLeft && !smsLeft;
+  if (allOff) del.push("backup", "trustedGoogle");
+  del = [...new Set(del)];
+  const set = { updatedAt: Date.now() };
+  if (!allOff) for (const [k, v] of Object.entries(use.set || {})) if (!del.includes(k)) set[k] = v;
+  const prev = { updatedAt: Date.now() };
+  for (const k of del) if (f[k] !== undefined) prev[k] = f[k];
+  if (!(await afWrite(env, who.uid, set, del, updateTime))) return json({ ok: false, error: "try_again" }, 409, cors);
+  if (allOff && !(await tfaSetClaim(env, who.uid, false))) {
+    await afWrite(env, who.uid, prev, [], null, true).catch(() => {});
     return json({ ok: false, error: "save_failed" }, 502, cors);
   }
-  return json({ ok: true }, 200, cors);
+  return json({ ok: true, method, twoFactorOn: !allOff, totp: appLeft, smsOn: smsLeft, backupCodesLeft: allOff ? 0 : (use.backup ? use.left : afList(f, "backup").length) }, 200, cors);
 }
 
 // ---- WebAuthn ----
@@ -555,7 +744,7 @@ async function handleGoogleLogin(req, env, cors, body) {
   const providers = (u && Array.isArray(u.providerUserInfo)) ? u.providerUserInfo : [];
   if (!providers.some(p => p && p.providerId === "google.com")) return json({ ok: false, error: "not_google" }, 401, cors);
   const { f, updateTime } = await afGet(env, who.uid);
-  const twoFactor = !!(who.tfaClaim || f.totpSecret);
+  const twoFactor = !!(who.tfaClaim || tfaOn(f));
   if (twoFactor) {
     if (!tfaDeviceTokenOk(body.deviceToken)) return json({ ok: false, error: "verify_first" }, 401, cors);
     const h = await tfaDeviceHash(who.uid, body.deviceToken);
@@ -588,14 +777,14 @@ async function handleGoogleRemove(req, env, cors, body) {
   const username = await tfaUsernameOf(env, who.uid);
   if (!username) return json({ ok: false, error: "no_account" }, 404, cors);
   const { f, updateTime } = await afGet(env, who.uid);
-  const twoFactor = !!(who.tfaClaim || f.totpSecret);
+  const twoFactor = !!(who.tfaClaim || tfaOn(f));
   let use = null;
   if (twoFactor) {
     if (!who.mfa) return json({ ok: false, error: "verify_first" }, 403, cors);
     if (!String(body.code || body.backupCode || "").trim()) return json({ ok: false, error: "code_required" }, 403, cors);
-    if (!f.totpSecret) return json({ ok: false, error: "unavailable" }, 409, cors);
-    use = await tfaCheckSecond(who.uid, f, body);
-    if (!use) return json({ ok: false, error: "wrong_code" }, 400, cors);
+    if (!tfaOn(f)) return json({ ok: false, error: "unavailable" }, 409, cors);
+    use = await tfaCheckSecond(env, who.uid, f, body);
+    if (!use || use.error) return json({ ok: false, error: (use && use.error) || "wrong_code" }, 400, cors);
   } else {
     const age = Math.floor(Date.now() / 1000) - who.authTime;
     if (who.provider !== "password" || !who.authTime || age > TFA_FRESH_SECONDS || age < -TFA_SKEW) return json({ ok: false, error: "recent_login" }, 403, cors);

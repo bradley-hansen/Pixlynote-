@@ -14,13 +14,13 @@ import difflib, hashlib, os, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 MARK = "// ---------- Two-factor sign-in (authenticator app"
 ROUTES = [
-    '/2fa/status', '/2fa/setup', '/2fa/enable', '/2fa/verify', '/2fa/disable',
+    '/2fa/status', '/2fa/setup', '/2fa/enable', '/2fa/verify', '/2fa/disable', '/2fa/sms/send', '/2fa/sms/enable',
     '/passkey/register/options', '/passkey/register/verify', '/passkey/remove', '/passkey/login/options', '/passkey/login/verify',
     '/google/login', '/google/remove',
 ]
 HANDLERS = {
     '/2fa/status': 'handleTfaStatus', '/2fa/setup': 'handleTfaSetup', '/2fa/enable': 'handleTfaEnable', '/2fa/verify': 'handleTfaVerify',
-    '/2fa/disable': 'handleTfaDisable', '/passkey/register/options': 'handlePasskeyRegisterOptions',
+    '/2fa/disable': 'handleTfaDisable', '/2fa/sms/send': 'handleTfaSmsSend', '/2fa/sms/enable': 'handleTfaSmsEnable', '/passkey/register/options': 'handlePasskeyRegisterOptions',
     '/passkey/register/verify': 'handlePasskeyRegisterVerify', '/passkey/remove': 'handlePasskeyRemove',
     '/passkey/login/options': 'handlePasskeyLoginOptions', '/passkey/login/verify': 'handlePasskeyLoginVerify',
     '/google/login': 'handleGoogleLogin', '/google/remove': 'handleGoogleRemove',

@@ -4,7 +4,7 @@
 Usage: python3 tools/twofa/patch_worker.py <deployed worker.js> <out.js>
 
 Adds tools/twofa/twofa_module.js and these POST routes (Origin-checked like every other POST route):
-  /2fa/status /2fa/setup /2fa/enable /2fa/verify /2fa/disable
+  /2fa/status /2fa/setup /2fa/enable /2fa/verify /2fa/disable /2fa/sms/send /2fa/sms/enable
   /passkey/register/options /passkey/register/verify /passkey/remove /passkey/login/options /passkey/login/verify
   /google/login /google/remove
 /promote/checkout uses the same ID token check (tfaVerifyIdToken).
@@ -43,6 +43,8 @@ def main():
         '      if (path === "/2fa/enable") return handleTfaEnable(req, env, cors, body);\n'
         '      if (path === "/2fa/verify") return handleTfaVerify(req, env, cors, body);\n'
         '      if (path === "/2fa/disable") return handleTfaDisable(req, env, cors, body);\n'
+        '      if (path === "/2fa/sms/send") return handleTfaSmsSend(req, env, cors, body);\n'
+        '      if (path === "/2fa/sms/enable") return handleTfaSmsEnable(req, env, cors, body);\n'
         '      if (path === "/passkey/register/options") return handlePasskeyRegisterOptions(req, env, cors, body);\n'
         '      if (path === "/passkey/register/verify") return handlePasskeyRegisterVerify(req, env, cors, body);\n'
         '      if (path === "/passkey/remove") return handlePasskeyRemove(req, env, cors, body);\n'
