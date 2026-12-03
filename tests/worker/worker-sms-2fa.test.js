@@ -400,6 +400,7 @@ test('Production path (fake Twilio, no real call): Verify start/check use the pr
   const un = await call('/2fa/sms/send', { idToken: pw }, { env: none });
   assert.deepEqual([un.status, un.body.error], [503, 'sms_unavailable'], 'no Twilio secrets: honest, nothing sent');
   freshGuard();
+  prod.GUARD = env.GUARD; // prod was copied before the reset; use the fresh limiter too
   twilio.calls.length = 0;
   twilio.next = (url) => url.endsWith('/Verifications') ? { status: 201, body: { status: 'pending' } } : { status: 200, body: { status: 'approved' } };
   const s = await call('/2fa/sms/send', { idToken: pw }, { env: prod });
