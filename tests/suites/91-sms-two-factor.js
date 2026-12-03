@@ -500,6 +500,7 @@ module.exports = {
             let v = await sv(page);
             a.equal(v.pill, 'Off'); a.match(v.notice, /phone number was removed/); a.equal(v.nophone, 'Text message (SMS) is only available if a phone number is added in Edit Info.');
             await shots(page, 'sms-turned-off-notice');
+            await h.closeOverlays(page);
             await logout(page);
             // SMS + app, phone changed: the prompt explains, the app code still logs in.
             Object.assign(w.st, { secret: SEC(), smsOn: true, smsPhone: '+15550100147', backups: ['wxyz2345'], claim: true, phone: '+15550100999', offReason: '' });
