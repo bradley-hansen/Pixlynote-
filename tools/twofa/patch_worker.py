@@ -16,16 +16,6 @@ import os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-def set_verify_friendly_name(src):
-    """The default Verify SMS template says 'Your (SAMPLE TEST) verification code is: ...' unless we pass a friendly name.
-    One shared helper (twilioVerifyStart) creates every SMS verification (sign-up /sms/send and 2FA /2fa/sms/send)."""
-    old = '    body: new URLSearchParams({ To: phone, Channel: "sms" }),'
-    new = '    body: new URLSearchParams({ To: phone, Channel: "sms", CustomFriendlyName: "Pixlynote" }),'
-    n = src.count(old)
-    if n != 1:
-        raise SystemExit("twilioVerifyStart body found %d times (want 1)" % n)
-    return src.replace(old, new)
-
 def main():
     if len(sys.argv) != 3:
         raise SystemExit(__doc__)
@@ -69,7 +59,6 @@ def main():
         '  let uid = "";\n  try { uid = await tfaVerifyIdToken(env, body.idToken); } catch (e) { return json({ ok: false, error: "auth_unavailable" }, 503, cors); }\n  if (!uid) return json({ ok: false, error: "sign_in_required" }, 401, cors);')
     rep('return json({ ok: true, signup_verify: true,',
         'return json({ ok: true, two_factor: tfaAdminReady(env), passkeys: tfaAdminReady(env), signup_verify: true,')
-    src = set_verify_friendly_name(src)
     open(sys.argv[2], "w", encoding="utf-8").write(src)
     print("wrote " + sys.argv[2])
 

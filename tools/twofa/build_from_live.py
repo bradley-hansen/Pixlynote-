@@ -26,16 +26,6 @@ HANDLERS = {
     '/google/login': 'handleGoogleLogin', '/google/remove': 'handleGoogleRemove',
 }
 
-def set_verify_friendly_name(src):
-    """The default Verify SMS template says 'Your (SAMPLE TEST) verification code is: ...' unless we pass a friendly name.
-    One shared helper (twilioVerifyStart) creates every SMS verification (sign-up /sms/send and 2FA /2fa/sms/send)."""
-    old = '    body: new URLSearchParams({ To: phone, Channel: "sms" }),'
-    new = '    body: new URLSearchParams({ To: phone, Channel: "sms", CustomFriendlyName: "Pixlynote" }),'
-    n = src.count(old)
-    if n != 1:
-        raise SystemExit("twilioVerifyStart body found %d times (want 1)" % n)
-    return src.replace(old, new)
-
 def main():
     if len(sys.argv) != 3:
         raise SystemExit(__doc__)
@@ -61,7 +51,6 @@ def main():
     for r in ROUTES:
         if ('path === "%s"' % r) not in out:
             raise SystemExit("route missing after build: " + r)
-    out = set_verify_friendly_name(out)
     open(sys.argv[2], "w", encoding="utf-8").write(out)
     removed = [l for l in difflib.unified_diff(live.splitlines(), out.splitlines(), lineterm="", n=0) if l[:1] == "-" and not l.startswith("---")]
     added = [l for l in difflib.unified_diff(live.splitlines(), out.splitlines(), lineterm="", n=0) if l[:1] == "+" and not l.startswith("+++")]
