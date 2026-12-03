@@ -1354,9 +1354,13 @@
           <div class="w-full max-w-sm bg-white rounded-2xl shadow-xl p-5 space-y-3 text-left">
             <div>
               <div id="login-2fa-title" class="text-sm font-bold text-neutral-900">Two-factor authentication</div>
-              <div class="text-[11px] text-neutral-500 leading-snug">Enter the 6-digit code from your authenticator app for <span id="login-2fa-username" class="font-semibold text-neutral-700"></span>. Lost your phone? Use a backup code.</div>
+              <div id="login-2fa-hint" class="text-[11px] text-neutral-500 leading-snug">Enter the 6-digit code from your authenticator app for <span id="login-2fa-username" class="font-semibold text-neutral-700"></span>. Lost your phone? Use a backup code.</div>
             </div>
             <input type="text" id="login-2fa-code" inputmode="text" autocomplete="one-time-code" maxlength="12" placeholder="123456" class="w-full px-3 py-2.5 text-base tracking-widest text-center bg-neutral-50 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-400">
+            <div id="login-2fa-sms-row" class="hidden flex items-center justify-between gap-2">
+              <button type="button" id="btn-login-2fa-sms" class="text-[11px] font-semibold text-violet-600 hover:text-violet-700 disabled:text-neutral-400 disabled:cursor-not-allowed py-1 cursor-pointer">Text me a code</button>
+              <button type="button" id="btn-login-2fa-use-app" class="hidden text-[11px] font-semibold text-neutral-600 hover:text-neutral-800 py-1 cursor-pointer">Use my authenticator app</button>
+            </div>
             <p id="login-2fa-msg" role="status" aria-live="polite" class="hidden text-[11px] font-medium rounded-lg px-3 py-2 border"></p>
             <div class="flex gap-2">
               <button type="button" id="btn-login-2fa-cancel" class="flex-1 py-2.5 text-xs font-semibold rounded-xl text-neutral-700 bg-neutral-100 hover:bg-neutral-200 cursor-pointer">Cancel</button>
@@ -5096,7 +5100,7 @@
                 </div>
                 <div class="text-left min-w-0">
                   <div class="text-xs font-bold text-neutral-900">Two-factor authentication</div>
-                  <div class="text-[10px] text-neutral-500 truncate">Authenticator app codes and passkeys</div>
+                  <div class="text-[10px] text-neutral-500 truncate">Authenticator app, text message codes and passkeys</div>
                 </div>
               </div>
               <div class="flex items-center space-x-2 flex-shrink-0 ml-2">
@@ -5151,10 +5155,17 @@
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0">
               <div class="text-xs font-bold text-neutral-900">Two-factor authentication</div>
-              <div class="text-[10px] text-neutral-500 leading-snug">After your password, enter a 6-digit code from an authenticator app every time you log in.</div>
+              <div class="text-[10px] text-neutral-500 leading-snug">After your password, enter a 6-digit code from an authenticator app or a text message every time you log in.</div>
             </div>
             <span id="ac-2fa-status-pill" class="flex-shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full border bg-neutral-100 text-neutral-600 border-neutral-200">…</span>
           </div>
+          <!-- Method: authenticator app or text message (SMS). SMS needs a US phone number on the profile (Edit Info). -->
+          <div id="ac-2fa-method" class="hidden flex p-0.5 bg-neutral-100/90 rounded-xl border border-neutral-200/60" role="tablist" aria-label="Two-factor method">
+            <button type="button" id="btn-ac-2fa-method-app" role="tab" aria-selected="true" class="flex-1 py-1.5 text-[11px] font-semibold rounded-lg transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed text-neutral-900 bg-white shadow-xs">Authenticator app <span id="ac-2fa-method-app-on" class="hidden text-emerald-600">✓</span></button>
+            <button type="button" id="btn-ac-2fa-method-sms" role="tab" aria-selected="false" class="flex-1 py-1.5 text-[11px] font-semibold rounded-lg transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed text-neutral-500">Text message (SMS) <span id="ac-2fa-method-sms-on" class="hidden text-emerald-600">✓</span></button>
+          </div>
+          <p id="ac-2fa-sms-nophone" class="hidden text-[11px] text-neutral-500 leading-snug">Text message (SMS) is only available if a phone number is added in Edit Info.</p>
+          <div id="ac-2fa-app-panel" class="space-y-3">
           <button type="button" id="btn-ac-2fa-turn-on" class="hidden w-full py-2 text-xs font-semibold rounded-xl transition cursor-pointer text-white bg-violet-600 hover:bg-violet-700">Turn on</button>
 
           <div id="ac-2fa-setup" class="hidden space-y-2.5">
@@ -5174,6 +5185,49 @@
             </div>
           </div>
 
+          <div id="ac-2fa-on" class="hidden space-y-2">
+            <p id="ac-2fa-backup-left" class="text-[11px] text-neutral-500"></p>
+            <button type="button" id="btn-ac-2fa-turn-off" class="w-full py-2 text-xs font-semibold rounded-xl transition cursor-pointer text-rose-600 bg-rose-50 hover:bg-rose-100">Turn off</button>
+            <div id="ac-2fa-off-confirm" class="hidden space-y-2 p-3 rounded-xl border border-rose-100 bg-rose-50/40">
+              <label for="ac-2fa-off-code" id="ac-2fa-off-label" class="block text-[11px] text-neutral-700">To turn it off, enter a code from your authenticator app or one of your backup codes.</label>
+              <input type="text" id="ac-2fa-off-code" autocomplete="one-time-code" maxlength="12" placeholder="123456 or abcd-efgh" class="w-full px-3 py-2 text-sm text-center bg-white border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-300">
+              <div class="flex gap-2">
+                <button type="button" id="btn-ac-2fa-off-cancel" class="flex-1 w-full py-2 text-xs font-semibold rounded-xl transition cursor-pointer text-neutral-700 bg-white border border-neutral-200 hover:bg-neutral-50">Cancel</button>
+                <button type="button" id="btn-ac-2fa-off-confirm" class="flex-1 w-full py-2 text-xs font-semibold rounded-xl transition cursor-pointer text-white bg-rose-600 hover:bg-rose-700">Turn off</button>
+              </div>
+            </div>
+          </div>
+          </div>
+          <div id="ac-2fa-sms-panel" class="hidden space-y-2.5">
+            <p id="ac-2fa-sms-notice" class="hidden text-[11px] font-medium rounded-xl px-3 py-2 bg-amber-50 text-amber-800 border border-amber-100"></p>
+            <div id="ac-2fa-sms-setup" class="hidden space-y-2.5">
+              <p class="text-[11px] text-neutral-700 leading-relaxed">We'll text a 6-digit code to <span id="ac-2fa-sms-phone" class="font-semibold"></span> each time you log in. To change the number, go to Edit Info. Message and data rates may apply.</p>
+              <button type="button" id="btn-ac-2fa-sms-send" class="flex-1 w-full py-2 text-xs font-semibold rounded-xl transition cursor-pointer text-white bg-violet-600 hover:bg-violet-700 disabled:opacity-50 disabled:cursor-not-allowed">Text me a code</button>
+              <div id="ac-2fa-sms-verify" class="hidden space-y-2">
+                <label for="ac-2fa-sms-code" class="block text-[11px] text-neutral-700">Enter the 6-digit code we texted to <span id="ac-2fa-sms-phone-2" class="font-semibold"></span></label>
+                <input type="text" id="ac-2fa-sms-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123456" class="w-full px-3 py-2 text-sm tracking-widest text-center bg-white border border-neutral-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-violet-400">
+                <div class="flex gap-2">
+                  <button type="button" id="btn-ac-2fa-sms-cancel" class="flex-1 w-full py-2 text-xs font-semibold rounded-xl transition cursor-pointer text-neutral-700 bg-neutral-100 hover:bg-neutral-200 disabled:opacity-50 disabled:cursor-not-allowed">Cancel</button>
+                  <button type="button" id="btn-ac-2fa-sms-verify-btn" class="flex-1 w-full py-2 text-xs font-semibold rounded-xl transition cursor-pointer text-white bg-violet-600 hover:bg-violet-700 disabled:opacity-50 disabled:cursor-not-allowed">Verify</button>
+                </div>
+                <button type="button" id="btn-ac-2fa-sms-resend" class="w-full text-[11px] font-semibold text-violet-600 hover:text-violet-700 disabled:text-neutral-400 disabled:cursor-not-allowed py-1 cursor-pointer">Resend code</button>
+              </div>
+            </div>
+            <div id="ac-2fa-sms-on" class="hidden space-y-2">
+              <p id="ac-2fa-sms-on-text" class="text-[11px] text-neutral-700"></p>
+              <p id="ac-2fa-sms-backup-left" class="text-[11px] text-neutral-500"></p>
+              <button type="button" id="btn-ac-2fa-sms-turn-off" class="w-full py-2 text-xs font-semibold rounded-xl transition cursor-pointer text-rose-600 bg-rose-50 hover:bg-rose-100">Turn off text message codes</button>
+              <div id="ac-2fa-sms-off-confirm" class="hidden space-y-2 p-3 rounded-xl border border-rose-100 bg-rose-50/40">
+                <label for="ac-2fa-sms-off-code" class="block text-[11px] text-neutral-700">To turn off text message codes, enter a code we text you, a code from your authenticator app, or a backup code.</label>
+                <input type="text" id="ac-2fa-sms-off-code" autocomplete="one-time-code" maxlength="12" placeholder="123456 or abcd-efgh" class="w-full px-3 py-2 text-sm text-center bg-white border border-neutral-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-violet-400">
+                <button type="button" id="btn-ac-2fa-sms-off-send" class="w-full text-[11px] font-semibold text-violet-600 hover:text-violet-700 disabled:text-neutral-400 disabled:cursor-not-allowed py-1 cursor-pointer">Text me a code</button>
+                <div class="flex gap-2">
+                  <button type="button" id="btn-ac-2fa-sms-off-cancel" class="flex-1 w-full py-2 text-xs font-semibold rounded-xl transition cursor-pointer text-neutral-700 bg-white border border-neutral-200 hover:bg-neutral-50">Cancel</button>
+                  <button type="button" id="btn-ac-2fa-sms-off-confirm" class="flex-1 w-full py-2 text-xs font-semibold rounded-xl transition cursor-pointer text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-50">Turn off</button>
+                </div>
+              </div>
+            </div>
+          </div>
           <div id="ac-2fa-backup" class="hidden space-y-2">
             <p class="text-[11px] text-neutral-700 leading-relaxed"><span class="font-bold">Save your backup codes.</span> If you lose your phone, each code logs you in once. They won't be shown again.</p>
             <div id="ac-2fa-backup-list" class="grid grid-cols-2 gap-1.5 text-[12px] font-mono text-neutral-800"></div>
@@ -5183,18 +5237,6 @@
             </div>
           </div>
 
-          <div id="ac-2fa-on" class="hidden space-y-2">
-            <p id="ac-2fa-backup-left" class="text-[11px] text-neutral-500"></p>
-            <button type="button" id="btn-ac-2fa-turn-off" class="w-full py-2 text-xs font-semibold rounded-xl transition cursor-pointer text-rose-600 bg-rose-50 hover:bg-rose-100">Turn off</button>
-            <div id="ac-2fa-off-confirm" class="hidden space-y-2 p-3 rounded-xl border border-rose-100 bg-rose-50/40">
-              <label for="ac-2fa-off-code" class="block text-[11px] text-neutral-700">To turn it off, enter a code from your authenticator app or one of your backup codes.</label>
-              <input type="text" id="ac-2fa-off-code" autocomplete="one-time-code" maxlength="12" placeholder="123456 or abcd-efgh" class="w-full px-3 py-2 text-sm text-center bg-white border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-300">
-              <div class="flex gap-2">
-                <button type="button" id="btn-ac-2fa-off-cancel" class="flex-1 w-full py-2 text-xs font-semibold rounded-xl transition cursor-pointer text-neutral-700 bg-white border border-neutral-200 hover:bg-neutral-50">Cancel</button>
-                <button type="button" id="btn-ac-2fa-off-confirm" class="flex-1 w-full py-2 text-xs font-semibold rounded-xl transition cursor-pointer text-white bg-rose-600 hover:bg-rose-700">Turn off</button>
-              </div>
-            </div>
-          </div>
           <p id="ac-2fa-msg" role="status" aria-live="polite" class="hidden text-[11px] font-medium rounded-lg px-3 py-2 border"></p>
         </div>
 
@@ -29530,7 +29572,8 @@ function syncLikedStateToPosts() {
     window.TWO_FACTOR_COMING_SOON = TWO_FACTOR_COMING_SOON;
     function get2FASettings() {
       const s = window.pixlyTwoFactor ? window.pixlyTwoFactor.state : null;
-      return { enabled: !!(s && s.totp), method: s && s.totp ? 'app' : null, verified: !!(s && s.totp), passkeys: s ? s.passkeys.length : 0, available: s ? s.available : null };
+      const on = !!(s && (s.totp || (s.sms && s.sms.enabled)));
+      return { enabled: on, method: s && s.totp ? 'app' : (on ? 'sms' : null), sms: !!(s && s.sms && s.sms.enabled), verified: on, passkeys: s ? s.passkeys.length : 0, available: s ? s.available : null };
     }
     function save2FASettings() {
       try { renderSecurityAccessSummary(); } catch(e) {}
@@ -29624,7 +29667,10 @@ function syncLikedStateToPosts() {
     window.pixlyQrMatrix = pixlyQrMatrix;
 
     window.pixlyTwoFactor = (function () {
-      const S = { loaded: false, available: null, reason: '', totp: false, backupCodesLeft: 0, passkeys: [], busy: false, setup: null };
+      // sms: the Worker's view of text message codes ({ available, enabled, phone (masked), usOnly, offReason }); the page never
+      // sends a phone number, the Worker uses the one on the profile. tab: which method the card shows.
+      const S = { loaded: false, available: null, reason: '', totp: false, twoFactorOn: false, backupCodesLeft: 0, passkeys: [], busy: false, setup: null, sms: null, tab: 'app', smsSent: false, smsOffSent: false, smsNotice: '' };
+      const SMS_RESEND_SECONDS = 30;
       const ERR = {
         wrong_code: "That code didn't work. Check that your phone's time is correct and try again.",
         setup_expired: 'Setup timed out. Tap Turn on to start again.',
@@ -29642,8 +29688,37 @@ function syncLikedStateToPosts() {
         cancelled: 'Canceled. Nothing was changed.',
         unsupported: "This browser or device can't use passkeys.",
         passkey_bad: "This passkey couldn't be saved, so nothing was changed. Please try again.",
-        not_found: 'That passkey was already removed.'
+        not_found: 'That passkey was already removed.',
+        no_phone: 'Text message (SMS) is only available if a phone number is added in Edit Info.',
+        us_only: 'Text message codes work only with a US phone number. Change it in Edit Info, or use an authenticator app.',
+        sms_off: 'Text message codes were turned off because the phone number on your account changed.',
+        code_expired: 'That code expired. Tap Text me a code to get a new one.',
+        too_many_attempts: 'Too many wrong codes. Tap Text me a code to get a new one.',
+        sms_blocked: "We couldn't text that number. Use your authenticator app or a backup code.",
+        send_failed: "Couldn't send the text. Please try again in a minute.",
+        check_failed: "Couldn't check the code. Please try again.",
+        sms_unavailable: "Text message codes aren't available right now. Use your authenticator app or a backup code.",
+        two_factor_unavailable: "This isn't available right now. Your account works as usual."
       };
+      const smsWait = (d) => { const s = Number(d && d.retryAfter) || 0; if (!s) return ERR.rate_limited; const m = Math.ceil(s / 60); return s < 60 ? 'Please wait ' + s + ' seconds before asking for another code.' : 'Too many codes sent. Please try again in ' + (m === 1 ? '1 minute' : m + ' minutes') + '.'; };
+      const smsErr = (d) => d && d.error === 'rate_limited' ? smsWait(d) : d && d.error === 'sms_off' ? smsOffText(d.reason, d.twoFactorOn) : msgOf(d && d.error);
+      function smsOffText(reason, stillOn) {
+        const what = reason === 'phone_changed' ? 'the phone number on your account changed' : 'the phone number was removed from your account';
+        return 'Text message codes were turned off because ' + what + '. ' + (stillOn ? 'Your authenticator app and backup codes still work.' : 'Two-factor authentication is off; turn it on again any time.');
+      }
+      // Resend cooldown shown on a button: disabled with a countdown, then back to its label.
+      const cooldowns = {};
+      function cooldown(id, label, seconds) {
+        const el = $(id); if (!el) return;
+        if (cooldowns[id]) clearInterval(cooldowns[id]);
+        let left = Math.max(1, Math.round(seconds || SMS_RESEND_SECONDS));
+        const tick = () => {
+          if (left <= 0) { clearInterval(cooldowns[id]); delete cooldowns[id]; el.disabled = false; el.textContent = label; return; }
+          el.disabled = true; el.textContent = label + ' in ' + left + 's'; left--;
+        };
+        tick(); cooldowns[id] = setInterval(tick, 1000);
+      }
+      function clearCooldown(id, label) { if (cooldowns[id]) { clearInterval(cooldowns[id]); delete cooldowns[id]; } const el = $(id); if (el) { el.disabled = false; el.textContent = label; } }
       const msgOf = (e) => ERR[e] || ERR.passkey_bad;
       const $ = (id) => document.getElementById(id);
       const apiBase = () => (typeof PIXLYNOTE_API_ENDPOINT === 'string' ? PIXLYNOTE_API_ENDPOINT : (window.PIXLYNOTE_API_ENDPOINT || ''));
@@ -29656,7 +29731,7 @@ function syncLikedStateToPosts() {
           let data = null; try { data = await res.json(); } catch (e) { data = null; }
           if (!data || typeof data !== 'object') data = { ok: false, error: 'network' };
           // A Worker without these routes (before the deploy) answers not_found / 404: treat as unavailable.
-          if ((res.status === 404 && (data.error === 'not_found' || !data.error) && /^\/(2fa|passkey|google)\/(status|setup|login\/options|register\/options|login)?$/.test(path)) || res.status === 503) data = { ok: false, error: 'unavailable' };
+          if ((res.status === 404 && (data.error === 'not_found' || !data.error) && /^\/(2fa|passkey|google)\/(status|setup|login\/options|register\/options|login|sms\/send|sms\/enable)?$/.test(path)) || (res.status === 503 && data.error !== 'sms_unavailable')) data = { ok: false, error: 'unavailable' };
           return { status: res.status, data };
         } catch (e) { return { status: 0, data: { ok: false, error: 'network' } }; }
       }
@@ -29698,7 +29773,8 @@ function syncLikedStateToPosts() {
       function render() {
         const unavailable = S.available === false;
         const pill = $('ac-2fa-status-pill');
-        if (pill) { pill.textContent = S.available === null ? '…' : unavailable ? 'Unavailable' : S.totp ? 'On' : 'Off'; pill.className = pillCls(S.totp, unavailable); }
+        const smsOn = !!(S.sms && S.sms.enabled), anyOn = S.totp || smsOn;
+        if (pill) { pill.textContent = S.available === null ? '…' : unavailable ? 'Unavailable' : anyOn ? 'On' : 'Off'; pill.className = pillCls(anyOn, unavailable); }
         const pkPill = $('ac-pk-status-pill');
         if (pkPill) { pkPill.textContent = S.available === null ? '…' : unavailable ? 'Unavailable' : S.passkeys.length ? 'On' : 'Off'; pkPill.className = pillCls(S.passkeys.length > 0, unavailable); }
         const note = $('ac-2fa-unavailable');
@@ -29711,12 +29787,47 @@ function syncLikedStateToPosts() {
         }
         const show = (id, on) => { const el = $(id); if (el) el.classList.toggle('hidden', !on); };
         const setupOpen = !!S.setup && !S.totp;
-        show('btn-ac-2fa-turn-on', !unavailable && S.available !== null && !S.totp && !setupOpen && !S.backupShown);
-        show('ac-2fa-setup', setupOpen);
-        show('ac-2fa-on', !unavailable && S.totp && !S.backupShown);
+        const ready = !unavailable && S.available !== null;
+        // Method tabs: Text message (SMS) is usable only when the profile has a (US) phone number, or while it is still on.
+        const smsUsable = !!(S.sms && (S.sms.available || S.sms.enabled));
+        if (!smsUsable && S.tab === 'sms') S.tab = 'app';
+        show('ac-2fa-method', ready && !S.backupShown);
+        show('ac-2fa-sms-nophone', ready && !S.backupShown && !smsUsable);
+        const np = $('ac-2fa-sms-nophone'); if (np) np.textContent = S.sms && S.sms.usOnly ? ERR.us_only : ERR.no_phone;
+        const tabs = [['app', 'btn-ac-2fa-method-app'], ['sms', 'btn-ac-2fa-method-sms']];
+        tabs.forEach(([k, id]) => {
+          const b = $(id); if (!b) return;
+          const sel = S.tab === k;
+          b.setAttribute('aria-selected', sel ? 'true' : 'false');
+          b.classList.toggle('bg-white', sel); b.classList.toggle('shadow-xs', sel);
+          b.classList.toggle('text-neutral-900', sel); b.classList.toggle('text-neutral-500', !sel);
+          if (k === 'sms') { b.disabled = !smsUsable; b.title = smsUsable ? '' : (S.sms && S.sms.usOnly ? ERR.us_only : ERR.no_phone); }
+        });
+        show('ac-2fa-method-app-on', S.totp); show('ac-2fa-method-sms-on', smsOn);
+        const appTab = S.tab === 'app' && !S.backupShown;
+        show('ac-2fa-app-panel', appTab || (setupOpen && !S.backupShown));
+        show('btn-ac-2fa-turn-on', ready && !S.totp && !setupOpen && !S.backupShown);
+        show('ac-2fa-setup', setupOpen && !S.backupShown);
+        show('ac-2fa-on', ready && S.totp && !S.backupShown);
         show('ac-2fa-backup', !!S.backupShown);
         const left = $('ac-2fa-backup-left');
-        if (left) left.textContent = S.backupCodesLeft === 1 ? '1 backup code left' : S.backupCodesLeft + ' backup codes left';
+        const leftText = S.backupCodesLeft === 1 ? '1 backup code left' : S.backupCodesLeft + ' backup codes left';
+        if (left) left.textContent = leftText;
+        const turnOff = $('btn-ac-2fa-turn-off'); if (turnOff) turnOff.textContent = smsOn ? 'Turn off authenticator app' : 'Turn off two-factor authentication';
+        const offLabel = $('ac-2fa-off-label'); if (offLabel) offLabel.textContent = smsOn ? 'To turn off the authenticator app, enter a code from it or one of your backup codes. Text message codes stay on.' : 'To turn it off, enter a code from your authenticator app or one of your backup codes.';
+        // Text message panel
+        const smsTab = S.tab === 'sms' && !S.backupShown && ready;
+        show('ac-2fa-sms-panel', smsTab || (ready && !!S.smsNotice && !S.backupShown));
+        const notice = $('ac-2fa-sms-notice'); if (notice) { notice.textContent = S.smsNotice || ''; notice.classList.toggle('hidden', !S.smsNotice); }
+        show('ac-2fa-sms-setup', smsTab && !smsOn && !!(S.sms && S.sms.available));
+        show('ac-2fa-sms-verify', smsTab && !smsOn && S.smsSent);
+        show('btn-ac-2fa-sms-send', !S.smsSent);
+        show('ac-2fa-sms-on', smsTab && smsOn);
+        const ph = (S.sms && S.sms.phone) || '';
+        ['ac-2fa-sms-phone', 'ac-2fa-sms-phone-2'].forEach((id) => { const el = $(id); if (el) el.textContent = ph; });
+        const onText = $('ac-2fa-sms-on-text'); if (onText) onText.textContent = 'Text message codes are on. We text a code to ' + ph + ' when you log in.' + (S.sms && S.sms.test ? ' (Test mode: no real text is sent.)' : '');
+        const smsLeft = $('ac-2fa-sms-backup-left'); if (smsLeft) smsLeft.textContent = leftText;
+        const smsOffBtn = $('btn-ac-2fa-sms-turn-off'); if (smsOffBtn) smsOffBtn.textContent = S.totp ? 'Turn off text message codes' : 'Turn off two-factor authentication';
         const list = $('ac-pk-list');
         if (list) {
           list.innerHTML = '';
@@ -29747,7 +29858,7 @@ function syncLikedStateToPosts() {
       function summaryText() {
         if (S.available === null) return '…';
         if (S.available === false) return 'Unavailable';
-        return S.totp ? 'On' : 'Off';
+        return (S.totp || (S.sms && S.sms.enabled)) ? 'On' : 'Off';
       }
       async function refresh() {
         const sk = sessionKind(), u = sk.user;
@@ -29757,7 +29868,13 @@ function syncLikedStateToPosts() {
         const r = await post('/2fa/status', { idToken: t });
         if (r.data.ok && typeof r.data.totp === 'boolean' && Array.isArray(r.data.passkeys)) {
           S.available = true; S.reason = ''; S.totp = !!r.data.totp; S.backupCodesLeft = Number(r.data.backupCodesLeft || 0);
+          S.twoFactorOn = r.data.twoFactorOn === undefined ? S.totp : !!r.data.twoFactorOn;
           S.passkeys = Array.isArray(r.data.passkeys) ? r.data.passkeys : [];
+          S.sms = (r.data.sms && typeof r.data.sms === 'object') ? r.data.sms : null;
+          // The Worker turned text codes off (phone removed or changed): say so, here and once as a toast.
+          const why = r.data.smsTurnedOff || (S.sms && !S.sms.enabled && S.sms.offReason && (Date.now() - Number(S.sms.offAt || 0) < 7 * 86400000) ? S.sms.offReason : '');
+          S.smsNotice = why ? smsOffText(why, S.twoFactorOn) : '';
+          if (r.data.smsTurnedOff && typeof showToast === 'function') showToast('Text message codes turned off: the phone number on your account changed');
         } else {
           S.available = false;
           S.reason = r.data.error === 'unauthorized' ? 'session' : r.data.error === 'network' ? 'offline' : 'unavailable';
@@ -29766,6 +29883,9 @@ function syncLikedStateToPosts() {
       }
       function open() {
         reset();
+        S.tab = 'app'; S.smsSent = false; S.smsOffSent = false;
+        ['btn-ac-2fa-sms-resend'].forEach((id) => clearCooldown(id, 'Resend code'));
+        ['ac-2fa-sms-off-confirm'].forEach((id) => { const el = $(id); if (el) el.classList.add('hidden'); });
         ['ac-2fa-msg', 'ac-pk-msg'].forEach((id) => setMsg(id, ''));
         ['ac-2fa-off-confirm', 'ac-pk-off-confirm'].forEach((id) => { const el = $(id); if (el) el.classList.add('hidden'); });
         if (!S.loaded) S.available = null;
@@ -29812,18 +29932,18 @@ function syncLikedStateToPosts() {
             if (r.data.error === 'setup_expired') S.setup = null;
             render(); return;
           }
-          S.totp = true; S.backupCodesLeft = r.data.backupCodes.length; S.setup = null;
+          S.totp = true; S.twoFactorOn = true; S.backupCodesLeft = r.data.keptBackupCodes ? Number(r.data.backupCodesLeft || 0) : r.data.backupCodes.length; S.setup = null;
           const swapped = await swapToVerifiedSession(r.data.customToken, u.uid);
           if (swapped && window.pixlyOwnerSessions && typeof window.pixlyOwnerSessions.remember === 'function') {
             try { window.pixlyOwnerSessions.remember(String(window.state.currentUser.username).toLowerCase()).catch(() => {}); } catch (e) {}
           }
-          S.backupShown = r.data.backupCodes.slice();
+          S.backupShown = r.data.backupCodes.length ? r.data.backupCodes.slice() : null;
           const list = $('ac-2fa-backup-list');
           if (list) { list.innerHTML = ''; S.backupShown.forEach((c) => { const d = document.createElement('div'); d.className = 'px-2 py-1 rounded-lg bg-neutral-50 border border-neutral-100 text-center'; d.textContent = c; list.appendChild(d); }); }
           render();
-          setMsg('ac-2fa-msg', swapped ? 'Two-factor authentication is on ✓' : 'Two-factor authentication is on. Log out and log in again with your code to keep using this device.', swapped ? 'ok' : 'info');
-          if (typeof recordLoginActivityEvent === 'function') { try { recordLoginActivityEvent('password', 'Two-factor authentication turned on'); } catch (e) {} }
-          if (typeof showToast === 'function') showToast('Two-factor authentication turned on ✓');
+          setMsg('ac-2fa-msg', !swapped ? 'Two-factor authentication is on. Log out and log in again with your code to keep using this device.' : r.data.keptBackupCodes ? 'Authenticator app is on ✓ Your backup codes stay the same.' : 'Two-factor authentication is on ✓', swapped ? 'ok' : 'info');
+          if (typeof recordLoginActivityEvent === 'function') { try { recordLoginActivityEvent('password', r.data.keptBackupCodes ? 'Authenticator app turned on' : 'Two-factor authentication turned on'); } catch (e) {} }
+          if (typeof showToast === 'function') showToast(r.data.keptBackupCodes ? 'Authenticator app turned on ✓' : 'Two-factor authentication turned on ✓');
         } finally { S.busy = false; if (btn) btn.disabled = false; syncPasskeyAdd(); }
       }
       function copyText(t, done) {
@@ -29843,14 +29963,125 @@ function syncLikedStateToPosts() {
         S.busy = true; setMsg('ac-2fa-msg', '');
         const btn = $('btn-ac-2fa-off-confirm'); if (btn) btn.disabled = true;
         try {
-          const r = await post('/2fa/disable', { idToken: await token(u), code: /^\d{6}$/.test(code) ? code : raw });
+          const smsStays = !!(S.sms && S.sms.enabled);
+          const r = await post('/2fa/disable', { idToken: await token(u), code: /^\d{6}$/.test(code) ? code : raw, method: smsStays ? 'app' : 'all' });
           if (!r.data.ok) { setMsg('ac-2fa-msg', msgOf(r.data.error)); if (r.data.error === 'not_on') await refresh(); return; }
-          S.totp = false; S.backupCodesLeft = 0;
+          afterDisable(r.data);
           cancelTurnOff(); render();
-          setMsg('ac-2fa-msg', 'Two-factor authentication is off.', 'info');
-          if (typeof recordLoginActivityEvent === 'function') { try { recordLoginActivityEvent('password', 'Two-factor authentication turned off'); } catch (e) {} }
-          if (typeof showToast === 'function') showToast('Two-factor authentication turned off');
+          const still = r.data.twoFactorOn === true;
+          setMsg('ac-2fa-msg', still ? 'Authenticator app is off. Text message codes are still on.' : 'Two-factor authentication is off.', 'info');
+          if (typeof recordLoginActivityEvent === 'function') { try { recordLoginActivityEvent('password', still ? 'Authenticator app turned off' : 'Two-factor authentication turned off'); } catch (e) {} }
+          if (typeof showToast === 'function') showToast(still ? 'Authenticator app turned off' : 'Two-factor authentication turned off');
         } finally { S.busy = false; if (btn) btn.disabled = false; syncPasskeyAdd(); }
+      }
+      function afterDisable(d) {
+        S.totp = !!d.totp; S.twoFactorOn = d.twoFactorOn === true; S.backupCodesLeft = Number(d.backupCodesLeft || 0);
+        if (S.sms) S.sms = Object.assign({}, S.sms, { enabled: !!d.smsOn, offReason: '' });
+        S.smsNotice = '';
+      }
+      // ---- Text message (SMS) codes: the Worker texts the number on the profile (Twilio Verify) ----
+      function showTab(k) {
+        if (S.busy) return;
+        if (k === 'sms' && !(S.sms && (S.sms.available || S.sms.enabled))) return;
+        S.tab = k === 'sms' ? 'sms' : 'app'; setMsg('ac-2fa-msg', ''); render();
+      }
+      // purpose 'enroll' (turn on) or 'off' (code to turn it off). Returns true when a text went out.
+      async function smsSend(purpose) {
+        if (S.busy) return false;
+        const u = ownUser(); if (!u) { refresh(); return false; }
+        S.busy = true; setMsg('ac-2fa-msg', '');
+        const btnId = purpose === 'off' ? 'btn-ac-2fa-sms-off-send' : (S.smsSent ? 'btn-ac-2fa-sms-resend' : 'btn-ac-2fa-sms-send');
+        const btn = $(btnId); if (btn) btn.disabled = true;
+        let sent = false;
+        try {
+          const r = await post('/2fa/sms/send', { idToken: await token(u) });
+          if (!r.data.ok || !r.data.sent) {
+            setMsg('ac-2fa-msg', smsErr(r.data));
+            if (r.data.error === 'sms_off' || r.data.error === 'no_phone' || r.data.error === 'us_only') await refresh();
+            if (r.data.error === 'rate_limited' && r.data.retryAfter && r.data.retryAfter <= 120) cooldown(btnId, purpose === 'off' ? 'Text me a code' : 'Resend code', r.data.retryAfter);
+            return false;
+          }
+          sent = true;
+          if (S.sms && r.data.phone) S.sms.phone = r.data.phone;
+          if (purpose === 'off') { S.smsOffSent = true; } else { S.smsSent = true; }
+          render();
+          cooldown(purpose === 'off' ? 'btn-ac-2fa-sms-off-send' : 'btn-ac-2fa-sms-resend', purpose === 'off' ? 'Resend code' : 'Resend code', r.data.resendAfter || SMS_RESEND_SECONDS);
+          setMsg('ac-2fa-msg', 'Code sent to ' + (r.data.phone || 'your phone') + '.' + (r.data.test ? ' (Test mode: no real text was sent.)' : ''), 'info');
+          const inp = $(purpose === 'off' ? 'ac-2fa-sms-off-code' : 'ac-2fa-sms-code'); if (inp) { inp.value = ''; try { inp.focus(); } catch (e) {} }
+          return true;
+        } finally { S.busy = false; if (btn && !sent && !cooldowns[btnId]) btn.disabled = false; syncPasskeyAdd(); }
+      }
+      function smsCancel() { S.smsSent = false; clearCooldown('btn-ac-2fa-sms-resend', 'Resend code'); setMsg('ac-2fa-msg', ''); render(); }
+      async function smsVerifyEnable() {
+        if (S.busy) return;
+        const inp = $('ac-2fa-sms-code');
+        const code = inp ? inp.value.replace(/\s+/g, '') : '';
+        if (!/^\d{6}$/.test(code)) { setMsg('ac-2fa-msg', 'Enter the 6-digit code we texted you.'); return; }
+        const u = ownUser(); if (!u) return refresh();
+        S.busy = true; setMsg('ac-2fa-msg', '');
+        const btn = $('btn-ac-2fa-sms-verify-btn'); if (btn) btn.disabled = true;
+        try {
+          const r = await post('/2fa/sms/enable', { idToken: await token(u), code });
+          if (!r.data.ok || !r.data.customToken) {
+            setMsg('ac-2fa-msg', smsErr(r.data));
+            if (inp) { inp.value = ''; try { inp.focus(); } catch (e) {} }
+            if (r.data.error === 'already_on' || r.data.error === 'no_phone' || r.data.error === 'us_only') await refresh();
+            return;
+          }
+          const first = Array.isArray(r.data.backupCodes) && r.data.backupCodes.length > 0;
+          S.sms = Object.assign({}, S.sms || {}, { enabled: true, offReason: '', phone: r.data.phone || (S.sms && S.sms.phone) || '' });
+          S.twoFactorOn = true; S.smsSent = false; S.smsNotice = '';
+          clearCooldown('btn-ac-2fa-sms-resend', 'Resend code');
+          if (first) S.backupCodesLeft = r.data.backupCodes.length;
+          const swapped = await swapToVerifiedSession(r.data.customToken, u.uid);
+          if (swapped && window.pixlyOwnerSessions && typeof window.pixlyOwnerSessions.remember === 'function') {
+            try { window.pixlyOwnerSessions.remember(String(window.state.currentUser.username).toLowerCase()).catch(() => {}); } catch (e) {}
+          }
+          if (first) {
+            S.backupShown = r.data.backupCodes.slice();
+            const list = $('ac-2fa-backup-list');
+            if (list) { list.innerHTML = ''; S.backupShown.forEach((c) => { const d = document.createElement('div'); d.className = 'px-2 py-1 rounded-lg bg-neutral-50 border border-neutral-100 text-center'; d.textContent = c; list.appendChild(d); }); }
+          }
+          render();
+          setMsg('ac-2fa-msg', !swapped ? 'Text message codes are on. Log out and log in again with a code to keep using this device.' : first ? 'Two-factor authentication is on ✓ We will text you a code when you log in.' : 'Text message codes are on ✓ Your backup codes stay the same.', swapped ? 'ok' : 'info');
+          if (typeof recordLoginActivityEvent === 'function') { try { recordLoginActivityEvent('password', first ? 'Two-factor authentication turned on (text message)' : 'Text message codes turned on'); } catch (e) {} }
+          if (typeof showToast === 'function') showToast(first ? 'Two-factor authentication turned on ✓' : 'Text message codes turned on ✓');
+        } finally { S.busy = false; if (btn) btn.disabled = false; syncPasskeyAdd(); }
+      }
+      function smsAskOff() { const el = $('ac-2fa-sms-off-confirm'); if (el) el.classList.remove('hidden'); const inp = $('ac-2fa-sms-off-code'); if (inp) { inp.value = ''; inp.focus(); } S.smsOffSent = false; setMsg('ac-2fa-msg', ''); }
+      function smsCancelOff() { const el = $('ac-2fa-sms-off-confirm'); if (el) el.classList.add('hidden'); S.smsOffSent = false; clearCooldown('btn-ac-2fa-sms-off-send', 'Text me a code'); setMsg('ac-2fa-msg', ''); }
+      async function smsConfirmOff() {
+        if (S.busy) return;
+        const inp = $('ac-2fa-sms-off-code');
+        const raw = inp ? inp.value.trim() : '';
+        const code = raw.replace(/\s+/g, '');
+        const six = /^\d{6}$/.test(code);
+        if (!six && raw.toLowerCase().replace(/[^a-z0-9]/g, '').length !== 8) { setMsg('ac-2fa-msg', 'Enter the 6-digit code we texted you, a code from your authenticator app, or a backup code.'); return; }
+        const u = ownUser(); if (!u) return refresh();
+        S.busy = true; setMsg('ac-2fa-msg', '');
+        const btn = $('btn-ac-2fa-sms-off-confirm'); if (btn) btn.disabled = true;
+        try {
+          // A 6-digit code is the texted one after "Text me a code" (or when there is no authenticator app), else the app's.
+          const body = { idToken: await token(u), method: 'sms' };
+          if (six && (S.smsOffSent || !S.totp)) body.smsCode = code; else body.code = six ? code : raw;
+          const r = await post('/2fa/disable', body);
+          if (!r.data.ok) {
+            setMsg('ac-2fa-msg', smsErr(r.data));
+            if (r.data.error === 'not_on' || r.data.error === 'sms_off') await refresh();
+            return;
+          }
+          afterDisable(r.data);
+          smsCancelOff(); render();
+          const still = r.data.twoFactorOn === true;
+          setMsg('ac-2fa-msg', still ? 'Text message codes are off. Your authenticator app still works.' : 'Two-factor authentication is off.', 'info');
+          if (typeof recordLoginActivityEvent === 'function') { try { recordLoginActivityEvent('password', still ? 'Text message codes turned off' : 'Two-factor authentication turned off'); } catch (e) {} }
+          if (typeof showToast === 'function') showToast(still ? 'Text message codes turned off' : 'Two-factor authentication turned off');
+        } finally { S.busy = false; if (btn) btn.disabled = false; syncPasskeyAdd(); }
+      }
+      // Edit Info saved a new or removed phone number: the Worker turns text codes off when it no longer matches.
+      async function afterPhoneChange() {
+        if (sessionKind().kind !== 'own') return;
+        await refresh();
       }
       function deviceName() {
         try { const info = typeof detectCurrentSessionInfo === 'function' ? detectCurrentSessionInfo() : null; if (info && info.device) return String(info.device).slice(0, 40); } catch (e) {}
@@ -29927,31 +30158,102 @@ function syncLikedStateToPosts() {
         const deviceToken = (opts && DEVICE_TOKEN_RE.test(opts.deviceToken)) ? opts.deviceToken : '';
         return new Promise((resolve) => {
           const modal = $('login-2fa-modal'), inp = $('login-2fa-code'), sub = $('btn-login-2fa-submit'), cancel = $('btn-login-2fa-cancel'), who = $('login-2fa-username');
+          const smsRow = $('login-2fa-sms-row'), smsBtn = $('btn-login-2fa-sms'), useApp = $('btn-login-2fa-use-app'), hint = $('login-2fa-hint');
           if (!modal || !inp || !sub || !cancel) { resolve({ ok: false, code: '2fa-unavailable' }); return; }
+          const hintApp = hint ? hint.innerHTML : '';
           if (who) who.textContent = '@' + username;
           inp.value = ''; setMsg('login-2fa-msg', '');
+          // Text message codes: 'app' mode sends the typed 6 digits as an authenticator code, 'sms' as the texted code.
+          let mode = 'app', hasApp = true, smsPhone = '';
+          if (smsRow) smsRow.classList.add('hidden');
+          if (useApp) useApp.classList.add('hidden');
+          if (smsBtn) clearCooldown('btn-login-2fa-sms', 'Text me a code');
+          const setHint = (html) => { if (!hint) return; hint.innerHTML = html; const w = hint.querySelector('#login-2fa-username'); if (w) w.textContent = '@' + username; };
+          const esc = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+          const smsHint = (sent) => setHint((sent ? 'Enter the 6-digit code we texted to ' : 'Tap Text me a code to get a 6-digit code at ') + '<span class="font-semibold text-neutral-700">' + esc(smsPhone || 'your phone') + '</span> for <span id="login-2fa-username" class="font-semibold text-neutral-700"></span>. Lost your phone? Use a backup code.');
           // The prompt lives in the login card's markup. A sign-in that starts elsewhere (Sign in with Google on the
           // signed-out home, where that card is hidden) would show nothing and wait forever, so it is shown from <body>.
           if (modal.parentNode !== document.body) { try { document.body.appendChild(modal); } catch (e) {} }
           modal.classList.remove('hidden'); modal.classList.add('flex');
           setTimeout(() => { try { inp.focus(); } catch (e) {} }, 30);
-          let busy = false;
-          const finish = (r) => { modal.classList.add('hidden'); modal.classList.remove('flex'); sub.onclick = null; cancel.onclick = null; inp.onkeydown = null; resolve(r); };
+          let busy = false, done = false;
+          const finish = (r) => {
+            done = true; modal.classList.add('hidden'); modal.classList.remove('flex'); sub.onclick = null; cancel.onclick = null; inp.onkeydown = null;
+            if (smsBtn) { smsBtn.onclick = null; clearCooldown('btn-login-2fa-sms', 'Text me a code'); }
+            if (useApp) useApp.onclick = null;
+            if (hint) hint.innerHTML = hintApp;
+            resolve(r);
+          };
           // Never wait on a prompt nobody can see: if it did not render, stop with an honest error.
           const box = modal.getBoundingClientRect ? modal.getBoundingClientRect() : { width: 1, height: 1 };
           if (!(box.width > 0 && box.height > 0)) { finish({ ok: false, code: '2fa-unavailable' }); return; }
+          // The Worker says whether this account has text codes (and turns them off if the phone number changed).
+          (async () => {
+            let t = ''; try { t = await user.getIdToken(); } catch (e) { t = ''; }
+            if (!t || done) return;
+            const st = await post('/2fa/status', { idToken: t });
+            if (done || !st.data || !st.data.ok) return;
+            if (st.data.twoFactorOn === false) {
+              // Nothing left to ask for (text codes were the only method and the phone number was removed): carry on.
+              try { await user.getIdToken(true); } catch (e) {}
+              if (done) return;
+              if (st.data.smsTurnedOff && typeof showToast === 'function') setTimeout(() => showToast(smsOffText(st.data.smsTurnedOff, false)), 600);
+              finish({ ok: true, smsTurnedOff: st.data.smsTurnedOff || '' });
+              return;
+            }
+            hasApp = st.data.totp !== false;
+            const sms = st.data.sms;
+            if (st.data.smsTurnedOff) setMsg('login-2fa-msg', smsOffText(st.data.smsTurnedOff, true), 'info');
+            if (sms && sms.enabled && sms.available) {
+              smsPhone = sms.phone || '';
+              if (smsRow) smsRow.classList.remove('hidden');
+              if (!hasApp) { mode = 'sms'; smsHint(false); }
+              else setHint('Enter the 6-digit code from your authenticator app for <span id="login-2fa-username" class="font-semibold text-neutral-700"></span>, or tap Text me a code. Lost your phone? Use a backup code.');
+            }
+          })();
+          const sendSms = async () => {
+            if (busy || !smsBtn || smsBtn.disabled) return;
+            busy = true; smsBtn.disabled = true; setMsg('login-2fa-msg', 'Sending…', 'info');
+            let ok = false;
+            try {
+              let t = ''; try { t = await user.getIdToken(); } catch (e) { t = ''; }
+              const r = await post('/2fa/sms/send', { idToken: t });
+              if (done) return;
+              if (!r.data.ok || !r.data.sent) {
+                if (r.data.error === 'sms_off') {
+                  if (smsRow) smsRow.classList.add('hidden');
+                  mode = 'app'; if (hint) setHint(hintApp);
+                  if (r.data.twoFactorOn === false) { try { await user.getIdToken(true); } catch (e) {} finish({ ok: true, smsTurnedOff: r.data.reason || '' }); if (typeof showToast === 'function') setTimeout(() => showToast(smsOffText(r.data.reason, false)), 600); return; }
+                }
+                setMsg('login-2fa-msg', smsErr(r.data));
+                if (r.data.error === 'rate_limited' && r.data.retryAfter && r.data.retryAfter <= 120) { ok = true; cooldown('btn-login-2fa-sms', 'Resend code', r.data.retryAfter); }
+                return;
+              }
+              ok = true; mode = 'sms'; smsPhone = r.data.phone || smsPhone;
+              smsHint(true);
+              if (useApp) useApp.classList.toggle('hidden', !hasApp);
+              cooldown('btn-login-2fa-sms', 'Resend code', r.data.resendAfter || SMS_RESEND_SECONDS);
+              setMsg('login-2fa-msg', 'Code sent to ' + (r.data.phone || 'your phone') + '.' + (r.data.test ? ' (Test mode: no real text was sent.)' : ''), 'info');
+              inp.value = ''; try { inp.focus(); } catch (e) {}
+            } finally { busy = false; if (!ok && smsBtn && !cooldowns['btn-login-2fa-sms']) smsBtn.disabled = false; }
+          };
+          if (smsBtn) smsBtn.onclick = (e) => { e.preventDefault(); sendSms(); };
+          if (useApp) useApp.onclick = (e) => { e.preventDefault(); mode = 'app'; useApp.classList.add('hidden'); setHint(hintApp); setMsg('login-2fa-msg', ''); try { inp.focus(); } catch (er) {} };
           const submit = async () => {
             if (busy) return;
             const raw = inp.value.trim(), code = raw.replace(/\s+/g, '');
-            if (!/^\d{6}$/.test(code) && raw.toLowerCase().replace(/[^a-z0-9]/g, '').length !== 8) { setMsg('login-2fa-msg', 'Enter the 6-digit code from your authenticator app, or a backup code.'); return; }
+            if (!/^\d{6}$/.test(code) && raw.toLowerCase().replace(/[^a-z0-9]/g, '').length !== 8) { setMsg('login-2fa-msg', mode === 'sms' ? 'Enter the 6-digit code we texted you, or a backup code.' : 'Enter the 6-digit code from your authenticator app, or a backup code.'); return; }
             busy = true; sub.disabled = true; setMsg('login-2fa-msg', 'Checking…', 'info');
             try {
               let t = ''; try { t = await user.getIdToken(); } catch (e) { t = ''; }
-              const body = { idToken: t, code: /^\d{6}$/.test(code) ? code : raw };
+              const six = /^\d{6}$/.test(code);
+              const body = { idToken: t };
+              if (six && mode === 'sms') body.smsCode = code; else body.code = six ? code : raw;
               if (deviceToken) body.deviceToken = deviceToken;
               const r = await post('/2fa/verify', body);
               if (!r.data.ok || !r.data.customToken) {
-                setMsg('login-2fa-msg', r.data.error === 'wrong_code' ? "That code didn't work. Try again, or use a backup code." : msgOf(r.data.error));
+                if (r.data.error === 'sms_off') { if (smsRow) smsRow.classList.add('hidden'); mode = 'app'; setHint(hintApp); }
+                setMsg('login-2fa-msg', r.data.error === 'wrong_code' ? (mode === 'sms' ? "That code didn't work. Check the text and try again, or use a backup code." : "That code didn't work. Try again, or use a backup code.") : smsErr(r.data));
                 inp.value = ''; inp.focus(); return;
               }
               const swapped = await swapToVerifiedSession(r.data.customToken, user.uid);
@@ -30048,6 +30350,20 @@ function syncLikedStateToPosts() {
         on('btn-ac-2fa-turn-off', askTurnOff);
         on('btn-ac-2fa-off-cancel', cancelTurnOff);
         on('btn-ac-2fa-off-confirm', confirmTurnOff);
+        on('btn-ac-2fa-method-app', () => showTab('app'));
+        on('btn-ac-2fa-method-sms', () => showTab('sms'));
+        on('btn-ac-2fa-sms-send', () => smsSend('enroll'));
+        on('btn-ac-2fa-sms-resend', () => smsSend('enroll'));
+        on('btn-ac-2fa-sms-cancel', smsCancel);
+        on('btn-ac-2fa-sms-verify-btn', smsVerifyEnable);
+        on('btn-ac-2fa-sms-turn-off', smsAskOff);
+        on('btn-ac-2fa-sms-off-send', () => smsSend('off'));
+        on('btn-ac-2fa-sms-off-cancel', smsCancelOff);
+        on('btn-ac-2fa-sms-off-confirm', smsConfirmOff);
+        const smsCode = $('ac-2fa-sms-code');
+        if (smsCode && !smsCode.dataset.tfaBound) { smsCode.dataset.tfaBound = '1'; smsCode.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); smsVerifyEnable(); } }); }
+        const smsOff = $('ac-2fa-sms-off-code');
+        if (smsOff && !smsOff.dataset.tfaBound) { smsOff.dataset.tfaBound = '1'; smsOff.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); smsConfirmOff(); } }); }
         on('btn-ac-pk-add', addPasskey);
         on('btn-ac-pk-turn-off', askPasskeysOff);
         on('btn-ac-pk-off-cancel', cancelPasskeysOff);
@@ -30059,8 +30375,8 @@ function syncLikedStateToPosts() {
       }
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind); else bind();
       // Signing out or switching accounts forgets the loaded status.
-      function reset() { S.loaded = false; S.available = null; S.reason = ''; S.totp = false; S.backupCodesLeft = 0; S.passkeys = []; S.setup = null; S.backupShown = null; }
-      return { state: S, open, refresh, render, reset, summaryText, afterPassword, afterGoogle, passkeyLogin, drawQr, _post: post, _swap: swapToVerifiedSession };
+      function reset() { S.loaded = false; S.available = null; S.reason = ''; S.totp = false; S.twoFactorOn = false; S.backupCodesLeft = 0; S.passkeys = []; S.setup = null; S.backupShown = null; S.sms = null; S.smsSent = false; S.smsOffSent = false; S.smsNotice = ''; }
+      return { state: S, open, refresh, render, reset, summaryText, afterPassword, afterGoogle, afterPhoneChange, passkeyLogin, drawQr, _post: post, _swap: swapToVerifiedSession };
     })();
 
     // ---- Google sign-in: change or remove the Google address linked to this account (Account Info) ----
@@ -38881,6 +39197,7 @@ function syncLikedStateToPosts() {
             if (name) state.currentUser.fullName = name;
             if (username) state.currentUser.username = username;
             state.currentUser.email = email;
+            const _phoneChanged2fa = String(state.currentUser.phone || '').replace(/\D/g, '') !== String(phone || '').replace(/\D/g, '');
             state.currentUser.phone = phone;
             if (window._editingAccountType) state.currentUser.accountType = window._editingAccountType;
             const pendingCancel = window._pendingSubscriptionCancelOnSave;
@@ -39047,6 +39364,10 @@ function syncLikedStateToPosts() {
               try { if (_profileHistChanges.length) recordProfileHistory(_profileHistOwner, _profileHistChanges); } catch (eH) {}
               if (_bizChanges.length && _profileWriteTargeted && typeof recordBusinessHistory === 'function') recordBusinessHistory(_bizOwner, _bizChanges);
               if (!(offerPlan === 'business' || offerPlan === 'plus')) showToast(_savedMsg);
+              // Text message 2FA follows the profile number: the Worker turns it off (and we say so) if it no longer matches.
+              if (_phoneChanged2fa && window.pixlyTwoFactor && typeof window.pixlyTwoFactor.afterPhoneChange === 'function') {
+                setTimeout(() => { try { window.pixlyTwoFactor.afterPhoneChange(); } catch (e2) {} }, 1200);
+              }
             };
             if (_profileWrite) {
               _profileWrite.then(_onSaved, (err) => {
