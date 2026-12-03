@@ -151,6 +151,11 @@ service cloud.firestore {
               'promotedAt', 'promotionTier', 'promotionAmount', 'promotionDurationHours', 'promoteSessionId',
               'promotionEndedAt'];
     }
+    // AI-generated photo label (COS-86): decided by the Worker (metadata check + vision scan) and written with the service
+    // account (or by @pixlynote). No account, not even the post's owner or a delegate, can add, change or remove these.
+    function aiLabelFields() {
+      return ['aiLabel', 'aiLabelSource', 'aiScanScore', 'aiScannedAt', 'aiScanTries'];
+    }
     // Notes, stories, highlights and the following list live in users/{u}/content/profile, not on the public doc.
     function contentFields() {
       return ['notes', 'story', 'userStories', 'highlights', 'following'];
@@ -485,9 +490,11 @@ service cloud.firestore {
         && (canWriteAs(request.resource.data.author)
             || (delegateMay(request.resource.data.author, 'post') && stampedByMe(request.resource.data)))
         && (isPublicAccount(request.resource.data.author) || request.resource.data.get('authorPrivate', false) == true)
-        && !request.resource.data.keys().hasAny(promoteFields());
+        && !request.resource.data.keys().hasAny(promoteFields())
+        && !request.resource.data.keys().hasAny(aiLabelFields());
       allow update: if (canWriteAs(resource.data.author)
                         && !changed().hasAny(promoteFields())
+                        && !changed().hasAny(aiLabelFields())
                         && (request.resource.data.author == resource.data.author || canWriteAs(request.resource.data.author))
                         && (isPublicAccount(resource.data.author) || request.resource.data.get('authorPrivate', false) == true))
                     || (realUser() && changed().hasOnly(['comments']) && readablePost(resource.data) && commentGrowthOk())

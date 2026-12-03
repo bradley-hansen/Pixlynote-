@@ -10909,8 +10909,142 @@ function syncLikedStateToPosts() {
       return { ok: true, dataUrl: dataUrl };
     }
 
+    // ---- AI-generated photo label (COS-86) ----
+    // The label is decided by the Worker (file metadata check + vision scan) and stored on posts/{id} in fields that Firestore
+    // rules only let the Worker / @pixlynote write. This code only DISPLAYS it. It never reads an aiLabel from a post object in
+    // state.posts or from users/{u}.customPosts (the poster controls those); only from posts-collection documents or the Worker's reply.
+    window._pixlyAiLabels = window._pixlyAiLabels || new Map(); // post id (string) -> 'ai' | 'likely'
+    var PIXLY_AI_HEAD_BYTES = 262144;
+    function pixlyRecordAiLabels(docs) {
+      var changed = false;
+      (Array.isArray(docs) ? docs : []).forEach(function (d) {
+        if (!d || d.id === undefined || d.id === null) return;
+        var id = String(d.id);
+        var v = (d.aiLabel === 'ai' || d.aiLabel === 'likely') ? d.aiLabel : '';
+        var cur = window._pixlyAiLabels.get(id) || '';
+        if (v === cur) return;
+        if (v) window._pixlyAiLabels.set(id, v); else window._pixlyAiLabels.delete(id);
+        changed = true;
+      });
+      if (changed) pixlySchedulePaintAiLabels();
+      return changed;
+    }
+    function pixlyAiLabelOf(post) {
+      return post && post.id !== undefined && post.id !== null ? (window._pixlyAiLabels.get(String(post.id)) || '') : '';
+    }
+    function pixlyAiLabelText(v) { return v === 'ai' ? 'AI-generated' : (v === 'likely' ? 'Likely AI-generated' : ''); }
+    function pixlyAiLabelPillHtml(v, variant) {
+      var text = pixlyAiLabelText(v);
+      if (!text) return '';
+      var tile = variant !== 'full';
+      var pos = variant === 'above-bar' ? 'left:5px;bottom:34px' : (tile ? 'left:4px;top:4px' : 'left:8px;top:8px');
+      var title = v === 'ai'
+        ? 'Applied automatically by Pixlynote: this photo\u2019s file data says it was made or edited with AI.'
+        : 'Applied automatically by Pixlynote: an automatic check thinks this photo is likely AI-generated. It can be wrong.';
+      return '<span class="pixly-ai-label" data-ai-label="' + v + '" role="note" aria-label="' + text + '" title="' + title + '" style="position:absolute;' + pos + ';z-index:15;pointer-events:none;display:inline-flex;align-items:center;white-space:nowrap;padding:' + (tile ? '1px 6px' : '3px 9px') + ';border-radius:9999px;background:rgba(17,17,17,.74);color:#fff;font:600 ' + (tile ? '9px' : '11px') + '/1.35 system-ui,-apple-system,sans-serif;letter-spacing:.01em;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)">' + text + '</span>';
+    }
+    // Every place a post photo is drawn: [selector, variant]. The pill is painted onto whatever is on screen, so feed, profile grid,
+    // visitor profile grid, Explore, Saved, Liked and the post pop-up all stay in step without touching each template.
+    var PIXLY_AI_PAINT_TARGETS = [
+      ['.post-image-wrapper[data-post-id]', 'full'], ['.profile-post-tile[data-post-id]', 'tile'], ['.user-grid-item[data-post-id]', 'tile'],
+      ['.explore-grid-item[data-post-id]', 'above-bar'], ['.profile-saved-tile[data-post-id]', 'tile'], ['#likes-grid > [data-post-id]', 'above-bar']
+    ];
+    function pixlyPaintAiLabels() {
+      try {
+        PIXLY_AI_PAINT_TARGETS.forEach(function (t) {
+          document.querySelectorAll(t[0]).forEach(function (el) {
+            var v = window._pixlyAiLabels.get(String(el.getAttribute('data-post-id'))) || '';
+            var ex = el.querySelector(':scope > .pixly-ai-label');
+            if (ex && ex.getAttribute('data-ai-label') === v) return;
+            if (ex) ex.remove();
+            if (v) el.insertAdjacentHTML('beforeend', pixlyAiLabelPillHtml(v, t[1]));
+          });
+        });
+        var modal = document.getElementById('modal-post-detail');
+        var img = document.getElementById('modal-post-img');
+        var host = img && img.parentElement;
+        if (host) {
+          var mv = (modal && !modal.classList.contains('hidden')) ? (window._pixlyAiLabels.get(String(modal.getAttribute('data-post-id'))) || '') : '';
+          var mex = host.querySelector(':scope > .pixly-ai-label');
+          if (!(mex && mex.getAttribute('data-ai-label') === mv)) {
+            if (mex) mex.remove();
+            if (mv) host.insertAdjacentHTML('beforeend', pixlyAiLabelPillHtml(mv, 'full'));
+          }
+        }
+      } catch (e) {}
+    }
+    var _pixlyAiPaintTimer = 0;
+    function pixlySchedulePaintAiLabels() {
+      if (_pixlyAiPaintTimer) return;
+      _pixlyAiPaintTimer = setTimeout(function () { _pixlyAiPaintTimer = 0; pixlyPaintAiLabels(); }, 30);
+    }
+    window.pixlyRecordAiLabels = pixlyRecordAiLabels;
+    window.pixlyAiLabelOf = pixlyAiLabelOf;
+    window.pixlyPaintAiLabels = pixlyPaintAiLabels;
+    (function wireAiLabelPainting() {
+      function bind() {
+        try {
+          new MutationObserver(function (muts) {
+            for (var i = 0; i < muts.length; i++) {
+              var m = muts[i];
+              if (m.type === 'attributes') { pixlySchedulePaintAiLabels(); return; }
+              for (var j = 0; j < m.addedNodes.length; j++) {
+                var n = m.addedNodes[j];
+                if (n.nodeType === 1 && !(n.classList && n.classList.contains('pixly-ai-label'))) { pixlySchedulePaintAiLabels(); return; }
+              }
+            }
+          }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-post-id'] });
+        } catch (e) {}
+        pixlySchedulePaintAiLabels();
+      }
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind); else bind();
+    })();
+    // The first 256 KB of the original file the person picked (before the app re-encodes it to a small JPEG, which drops its metadata).
+    // Sent to the Worker for the metadata check only. Tied to the final photo so a different photo can never inherit it.
+    window._pixlyAiHead = null;
+    function pixlyCaptureAiHead(file, finalDataUrl) {
+      window._pixlyAiHead = null;
+      try {
+        if (!file || typeof file.slice !== 'function' || typeof file.arrayBuffer !== 'function') return;
+        file.slice(0, PIXLY_AI_HEAD_BYTES).arrayBuffer().then(function (buf) {
+          var bytes = new Uint8Array(buf), bin = '';
+          for (var i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+          window._pixlyAiHead = { dataUrl: finalDataUrl, b64: btoa(bin) };
+        }).catch(function () {});
+      } catch (e) {}
+    }
+    function pixlyTakeAiHeadFor(imageUrl) {
+      var h = window._pixlyAiHead; window._pixlyAiHead = null;
+      return (h && imageUrl && h.dataUrl === imageUrl) ? h.b64 : '';
+    }
+    // After the post is saved: ask the Worker to check the photo. Fire and forget. A failure here never blocks, delays or undoes the
+    // post and never shows a label; the Worker's own catch-up scan covers posts this call never reached.
+    async function pixlyRequestAiScan(post, persisted, headB64) {
+      try {
+        if (!post || typeof post.image !== 'string' || !/^data:image\/(jpeg|png|webp);base64,/.test(post.image)) return; // preset pictures are SVG, not uploads
+        if ((await persisted) !== true) return;
+        var idToken = '';
+        try {
+          var fb = window.firebase, cu = fb && fb.auth && fb.auth.currentUser;
+          if (cu && typeof cu.getIdToken === 'function') idToken = await cu.getIdToken();
+        } catch (e) { idToken = ''; }
+        if (!idToken && window.__PIXLY_REGRESSION === true && typeof window.__pixlyPromoteIdToken === 'function') {
+          try { idToken = await window.__pixlyPromoteIdToken(); } catch (e) { idToken = ''; }
+        }
+        if (!idToken) return;
+        var body = { postId: String(post.id), idToken: idToken };
+        if (headB64) body.head = headB64;
+        var res = await fetch(PIXLYNOTE_API_ENDPOINT + '/ai/scan-post', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        var data = await res.json().catch(function () { return null; });
+        if (data && data.ok === true && (data.label === 'ai' || data.label === 'likely')) pixlyRecordAiLabels([{ id: post.id, aiLabel: data.label }]);
+      } catch (e) {}
+    }
+    window.pixlyRequestAiScan = pixlyRequestAiScan;
+
     // Helper: Save post directly to Cloud Firestore (100% Free Spark Plan - No Storage required)
+    // Resolves true when the post document was written, false otherwise (used to decide whether the AI photo check can run).
     async function persistPostToFirebase(post) {
+      let saved = false;
       if (window.firebase && window.firebase.db) {
         try {
           const { db, doc, setDoc, serverTimestamp } = window.firebase;
@@ -10938,6 +11072,7 @@ function syncLikedStateToPosts() {
           if (post.delegatedBy) postPayload.delegatedBy = post.delegatedBy;
           // merge so we never overwrite posts/{id}.views; increments own that field
           await setDoc(postDocRef, postPayload, { merge: true });
+          saved = true;
           const curU = (typeof getActiveFirestoreUsername === 'function' && getActiveFirestoreUsername())
             || (typeof normalizeUsername === 'function' ? normalizeUsername(state.currentUser && state.currentUser.username) : '')
             || (state.currentUser && state.currentUser.username) || '';
@@ -10953,10 +11088,13 @@ function syncLikedStateToPosts() {
 
       // Sync user document customPosts array
       syncAllLikesToFirestore();
+      return saved;
     }
 
     window.applyCustomPostsFromRemote = function(customPostsArr, opts) {
       if (!Array.isArray(customPostsArr) || customPostsArr.length === 0) return;
+      // Only documents read from the posts collection may carry the AI label (users/{u}.customPosts is written by the poster).
+      if (opts && opts.fromPostDocs === true) pixlyRecordAiLabels(customPostsArr);
       let changed = false;
       const delRepSet = state.deletedReplyIds || new Set();
       const isRepDel = (id) => delRepSet.has(String(id)) || (!isNaN(Number(id)) && delRepSet.has(Number(id)));
@@ -19147,6 +19285,7 @@ function syncLikedStateToPosts() {
 
     // Called by the posts-collection listener with the full current set of cloud posts.
     window.recordExploreCloudPosts = function(cloudPosts) {
+      pixlyRecordAiLabels(cloudPosts);
       const m = new Map();
       (cloudPosts || []).forEach(p => { if (p && p.id !== undefined && p.id !== null) m.set(String(p.id), p); });
       window._exploreCloudPosts = m;
@@ -19303,6 +19442,7 @@ function syncLikedStateToPosts() {
           snap = await fb.getDocs(buildQuery(true));
         }
         snap.forEach(ds => { const d = ds.data(); if (d && d.id !== undefined && d.id !== null) pg.posts.push(d); });
+        pixlyRecordAiLabels(pg.posts);
         if (snap.docs.length) pg.cursor = snap.docs[snap.docs.length - 1];
         pg.hasMore = snap.docs.length === EXPLORE_PAGE_SIZE;
       } catch (e) {
@@ -22016,8 +22156,10 @@ function syncLikedStateToPosts() {
         // 2. Persist to storage (localStorage + IndexedDB)
         persistState();
 
-        // 3. Persist to Firestore posts collection
-        persistPostToFirebase(newPost);
+        // 3. Persist to Firestore posts collection, then have the Worker check the photo for AI (label is applied by the system, never chosen by the poster)
+        const aiHead = (typeof pixlyTakeAiHeadFor === 'function') ? pixlyTakeAiHeadFor(imgPath) : '';
+        const postSaved = persistPostToFirebase(newPost);
+        if (typeof pixlyRequestAiScan === 'function') pixlyRequestAiScan(newPost, postSaved, aiHead);
         if (typeof consumeActiveDraft === 'function') consumeActiveDraft('post');
         if (typeof notifyMentionsInText === 'function' && newPost.caption) {
           notifyMentionsInText(newPost.caption, { kind: 'post', postId: newPost.id, postImage: newPost.image });
@@ -27250,6 +27392,7 @@ function syncLikedStateToPosts() {
                 const data = ds && ds.data ? ds.data() : null;
                 if (data) collectionPosts.push(data);
               });
+              pixlyRecordAiLabels(collectionPosts);
             }
           }
         } catch (e) {}
@@ -38951,6 +39094,7 @@ function syncLikedStateToPosts() {
 
         function applyPostImageToWizard(dataUrl, file) {
           state.selectedCreateImage = dataUrl;
+          if (typeof pixlyCaptureAiHead === 'function') pixlyCaptureAiHead(file, dataUrl);
           if (createPreviewImg) {
             createPreviewImg.src = dataUrl;
           }
