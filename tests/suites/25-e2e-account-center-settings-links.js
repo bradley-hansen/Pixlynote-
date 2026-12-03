@@ -180,7 +180,7 @@ module.exports = {
         'el:#btn-menu-mute',
         'href:mailto:privacy@pixlynote.com',
         'href:mailto:dmca@pixlynote.com',
-        'href:mailto:bradley.g.hansen@hotmail.com'
+        'href:mailto:support@pixlynote.com'
       ],
       async run(ctx) {
         const { page, h, a, account } = ctx;

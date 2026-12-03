@@ -3,7 +3,8 @@
 const fs = require('fs');
 const path = require('path');
 
-const SHOT = '/workspace/pixlynote/tos-update/shots/tos-content-conduct-ai-footer.png';
+const SHOT_DIR = '/workspace/pixlynote/terms-ai-notes/shots';
+const SHOT = SHOT_DIR + '/terms-section-3-phone.png';
 
 const HEADINGS = [
   '1. ACCEPTANCE OF TERMS',
@@ -22,8 +23,13 @@ const HEADINGS = [
 const SECTION_3_P1 = 'You may not post, upload, generate, or share non-consensual intimate or sexualized images of real people, whether the images are real photographs or AI-generated or AI-edited. Sexual content involving minors is strictly prohibited, including any real, fictional, or AI-generated depiction.';
 const SECTION_3_P2 = 'The Community Guidelines are incorporated into these Terms and are binding on you.';
 const SECTION_3_P3 = 'Fan accounts must be clearly labeled as fan accounts and must not imply any official affiliation, endorsement, partnership, or other tie to any brand, person, or organization.';
+const SECTION_3_P4 = 'If an AI image depicts a real, identifiable person, you must have that person\'s consent.';
+const SECTION_3_P5 = 'Images of real public figures may not suggest that they endorse or are connected to Pixlynote or any account on it.';
+const SECTION_3_COMPANY = 'These rules apply equally to Pixlynote\'s own and company accounts.';
 const DISCLAIMER = 'Pixlynote is not affiliated with, sponsored by, or endorsed by SpaceXSI, xAI, or X.';
 const SECTION_8_AI = 'AI-generated or AI-edited images are subject to the same content rules as all other content, including Section 3 (Content & Conduct) and the Community Guidelines. You may not remove or obscure watermarks, including watermarks such as Grok\'s. You may not present AI-generated or AI-edited images as real photographs.';
+const SECTION_8_LABEL = 'Images generated or edited with AI must carry Pixlynote\'s "AI" label. You may not remove, hide, or alter the label, and you may not present an AI-generated image as a real photograph.';
+const TAKEDOWN = 'If you appear in an image on Pixlynote, or you represent someone who does, and you want it removed, email support@pixlynote.com with a link to the image. We\'ll review it and remove it promptly where appropriate.';
 const SECTION_10_TEXT = 'Pixlynote reserves the right, at its sole discretion, to modify, suspend, or permanently discontinue the platform, or any feature or subscription tier thereof, at any time, for any reason (including operational, financial, or legal reasons), with or without prior notice. Digital AssetPro LLC (doing business as Pixlynote) shall not be liable to you or any third party for any modification, suspension, or discontinuation of the Service. In the event of a permanent shutdown, active recurring subscriptions will be canceled to prevent future charges, and any unearned subscription fees or data export windows will be handled in accordance with applicable law.';
 const S1_P2 = 'If you created an account before November 28, 2026, you must affirmatively accept these Terms within 30 days of notice to continue using Pixlynote. If you do not accept within 30 days, your account will be disabled and hidden from public view. You may sign back in within 30 days after your account is disabled to accept these Terms and restore your account; if you do not, your account and its content will be permanently deleted after that 30-day disabled period. You may decline these Terms and permanently delete your account at any time without accepting.';
 
@@ -80,11 +86,14 @@ module.exports = {
         });
 
         const s3 = headingParas(tos, '3\\.\\s*CONTENT');
-        a.equal(s3.length, 3, 'Section 3 has three paragraphs: ' + JSON.stringify(s3));
+        a.equal(s3.length, 6, 'Section 3 has six paragraphs: ' + JSON.stringify(s3));
         a.equal(s3[0], SECTION_3_P1, 'Section 3 paragraph 1 (banned content) is exact');
         a.ok(/Community Guidelines/.test(s3[1]), 'Section 3 links Community Guidelines');
         a.equal(s3[1].replace(/\s+/g, ' ').trim(), SECTION_3_P2, 'Section 3 paragraph 2 (binding guidelines) is exact');
         a.equal(s3[2], SECTION_3_P3, 'Section 3 paragraph 3 (fan accounts) is exact');
+        a.equal(s3[3], SECTION_3_P4, 'Section 3 paragraph 4 (AI image consent) is exact');
+        a.equal(s3[4], SECTION_3_P5, 'Section 3 paragraph 5 (public figures) is exact');
+        a.equal(s3[5], SECTION_3_COMPANY, 'Section 3 paragraph 6 (company accounts) is exact');
         a.ok(/class="[^"]*tos-link-community-guidelines[^"]*"/.test(tos)
           && /onclick="openTermsPoliciesModal\('guidelines'\)"/.test(tos),
           'Community Guidelines is a button that opens the existing guidelines tab');
@@ -96,11 +105,28 @@ module.exports = {
           'Disclaimer spells SpaceXSI exactly');
 
         const s8 = headingParas(tos, '8\\.\\s*INTELLECTUAL PROPERTY OWNERSHIP');
-        a.ok(s8.length >= 2, 'Section 8 has the ownership paragraph plus the AI rules');
-        a.equal(s8[s8.length - 1], SECTION_8_AI, 'Section 8 AI-image rules are exact');
-        a.ok(/watermarks such as Grok's/.test(s8[s8.length - 1])
-          && /not present AI-generated or AI-edited images as real photographs/.test(s8[s8.length - 1]),
+        a.equal(s8.length, 4, 'Section 8 has ownership, existing AI rules, the AI label, and company-account rules: ' + JSON.stringify(s8));
+        a.equal(s8[1], SECTION_8_AI, 'Section 8 existing AI-image rules are exact');
+        a.ok(/watermarks such as Grok's/.test(s8[1])
+          && /not present AI-generated or AI-edited images as real photographs/.test(s8[1]),
           'Section 8 bans removing watermarks such as Grok\'s and passing AI images off as real photos');
+        a.equal(s8[2], SECTION_8_LABEL, 'Section 8 AI label paragraph is exact');
+        a.equal(s8[3], SECTION_3_COMPANY, 'Section 8 company-account paragraph is exact');
+
+        const dmcaStart = html.indexOf('id="policy-section-dmca"');
+        const dmcaEnd = html.indexOf('Modal Footer');
+        const dmca = dmcaStart >= 0 && dmcaEnd > dmcaStart ? html.slice(dmcaStart, dmcaEnd) : '';
+        a.ok(dmca, 'DMCA section is present in index.html');
+        a.ok(dmca.includes(TAKEDOWN.split('support@pixlynote.com')[0]), 'DMCA section has the image takedown paragraph');
+        a.ok(/If you appear in an image on Pixlynote, or you represent someone who does, and you want it removed, email[\s\S]*support@pixlynote\.com[\s\S]*with a link to the image\. We&apos;ll review it and remove it promptly where appropriate\./.test(dmca)
+          || /If you appear in an image on Pixlynote, or you represent someone who does, and you want it removed, email support@pixlynote\.com with a link to the image\. We'll review it and remove it promptly where appropriate\./.test(decode(dmca).replace(/<[^>]+>/g, '').replace(/\s+/g, ' ')),
+          'Image takedown paragraph is exact in the DMCA section');
+        const takedownText = decode(dmca).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        a.ok(takedownText.includes(TAKEDOWN), 'Decoded DMCA section contains the exact takedown paragraph: got excerpt ' + JSON.stringify(takedownText.slice(takedownText.indexOf('If you appear'), takedownText.indexOf('If you appear') + TAKEDOWN.length + 10)));
+        a.ok(/mailto:support@pixlynote\.com/.test(dmca), 'DMCA / takedown uses support@pixlynote.com');
+        a.ok(/<strong>Direct Contact:<\/strong>\s*<a href="mailto:support@pixlynote\.com"/.test(dmca), 'DMCA Direct Contact is support@pixlynote.com');
+        a.ok(!/mailto:bradley\.g\.hansen@hotmail\.com/.test(dmca), 'DMCA section no longer uses the personal email as a contact');
+        a.ok(/mailto:dmca@pixlynote\.com/.test(dmca), 'Designated DMCA Agent email remains dmca@pixlynote.com');
 
         const pRe = /<h4[^>]*>\s*10\.\s*SERVICE AVAILABILITY[\s\S]*?<\/h4>\s*<p>([\s\S]*?)<\/p>/;
         const pMatch = tos.match(pRe);
@@ -160,14 +186,21 @@ module.exports = {
         HEADINGS.forEach((want, i) => {
           a.equal(got.headings[i], want, 'Rendered heading ' + (i + 1) + ' is ' + want);
         });
+        a.equal(got.s3.length, 6, 'Rendered Section 3 has six paragraphs: ' + JSON.stringify(got.s3));
         a.equal(got.s3[0], SECTION_3_P1, 'Rendered Section 3 paragraph 1 is exact');
         a.equal((got.s3[1] || '').replace(/\s+/g, ' ').trim(), SECTION_3_P2, 'Rendered Section 3 paragraph 2 is exact');
         a.equal(got.s3[2], SECTION_3_P3, 'Rendered Section 3 paragraph 3 is exact');
+        a.equal(got.s3[3], SECTION_3_P4, 'Rendered Section 3 paragraph 4 (AI image consent) is exact');
+        a.equal(got.s3[4], SECTION_3_P5, 'Rendered Section 3 paragraph 5 (public figures) is exact');
+        a.equal(got.s3[5], SECTION_3_COMPANY, 'Rendered Section 3 paragraph 6 (company accounts) is exact');
         a.ok(got.hasGuidelinesLink, 'Rendered Section 3 has the Community Guidelines link');
         a.equal(got.s1[1], S1_P2, 'Rendered Section 1 legacy paragraph is unchanged');
         a.equal(got.s1[2], DISCLAIMER, 'Rendered Section 1 disclaimer is exact');
         a.ok(/SpaceXSI/.test(got.modalText) && !/SpaceX SI/.test(got.modalText), 'Modal spells SpaceXSI exactly');
-        a.equal(got.s8[got.s8.length - 1], SECTION_8_AI, 'Rendered Section 8 AI rules are exact');
+        a.equal(got.s8.length, 4, 'Rendered Section 8 has four paragraphs: ' + JSON.stringify(got.s8));
+        a.equal(got.s8[1], SECTION_8_AI, 'Rendered Section 8 existing AI rules are exact');
+        a.equal(got.s8[2], SECTION_8_LABEL, 'Rendered Section 8 AI label paragraph is exact');
+        a.equal(got.s8[3], SECTION_3_COMPANY, 'Rendered Section 8 company-account paragraph is exact');
         a.equal(got.s10, SECTION_10_TEXT, 'Rendered section 10 text is exact');
         a.ok(/Last updated: December 1, 2026/.test(got.modalText) || /Last updated: December 1, 2026/.test(got.footer), 'Modal shows Last updated December 1, 2026');
         a.ok(/Effective January 5, 2027/.test(got.modalText), 'Modal shows Effective January 5, 2027');
@@ -209,9 +242,41 @@ module.exports = {
         });
         await page.waitForTimeout(400);
         const card = page.locator('#modal-terms-policies > div').first();
-        fs.mkdirSync(path.dirname(SHOT), { recursive: true });
+        fs.mkdirSync(SHOT_DIR, { recursive: true });
         await card.screenshot({ path: SHOT });
         a.ok(fs.existsSync(SHOT) && fs.statSync(SHOT).size > 1000, 'Mobile screenshot of Content & Conduct and the modal was saved');
+
+        await page.evaluate(() => {
+          const heads = Array.from(document.querySelectorAll('#policy-section-tos h4'));
+          const eighth = heads[7];
+          if (eighth) eighth.scrollIntoView({ block: 'start', inline: 'nearest' });
+        });
+        await page.waitForTimeout(400);
+        const shot8 = SHOT_DIR + '/terms-section-8-phone.png';
+        await card.screenshot({ path: shot8 });
+        a.ok(fs.existsSync(shot8) && fs.statSync(shot8).size > 1000, 'Mobile screenshot of Section 8 was saved');
+
+        await page.evaluate(() => {
+          if (typeof switchPolicyTab === 'function') switchPolicyTab('dmca');
+        });
+        await page.waitForTimeout(400);
+        const dmcaGot = await page.evaluate(() => {
+          const sec = document.getElementById('policy-section-dmca');
+          const modal = document.getElementById('modal-terms-policies');
+          return {
+            open: !!(modal && !modal.classList.contains('hidden')),
+            text: ((sec && sec.innerText) || '').replace(/\s+/g, ' ').trim(),
+            mailtos: Array.from((sec && sec.querySelectorAll('a[href^="mailto:"]')) || []).map((a) => a.getAttribute('href'))
+          };
+        });
+        a.ok(dmcaGot.open, 'Modal stays open on the DMCA tab');
+        a.ok(dmcaGot.text.includes(TAKEDOWN), 'Rendered DMCA section has the exact image takedown paragraph');
+        a.ok(dmcaGot.mailtos.includes('mailto:support@pixlynote.com'), 'Rendered DMCA section links support@pixlynote.com');
+        a.ok(!dmcaGot.mailtos.includes('mailto:bradley.g.hansen@hotmail.com'), 'Rendered DMCA section does not use the personal email');
+        a.ok(dmcaGot.mailtos.includes('mailto:dmca@pixlynote.com'), 'Rendered DMCA agent email remains dmca@pixlynote.com');
+        const shotDmca = SHOT_DIR + '/terms-dmca-phone.png';
+        await card.screenshot({ path: shotDmca });
+        a.ok(fs.existsSync(shotDmca) && fs.statSync(shotDmca).size > 1000, 'Mobile screenshot of the DMCA / takedown section was saved');
 
         await page.evaluate(() => { if (typeof closeTermsPoliciesModal === 'function') closeTermsPoliciesModal(); });
       }
