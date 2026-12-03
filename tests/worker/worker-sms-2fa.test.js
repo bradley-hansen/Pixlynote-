@@ -407,10 +407,17 @@ test('Production path (fake Twilio, no real call): Verify start/check use the pr
   assert.equal(s.status, 200, JSON.stringify(s.body));
   assert.equal(s.body.debug_code, undefined, 'no debug code outside test mode');
   assert.ok(twilio.calls[0].url.endsWith('/v2/Services/VAtest/Verifications'));
-  assert.deepEqual(Object.fromEntries(new URLSearchParams(twilio.calls[0].body)), { To: '+12025550177', Channel: 'sms' });
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(twilio.calls[0].body)), { To: '+12025550177', Channel: 'sms', CustomFriendlyName: 'Pixlynote' });
   const on = await call('/2fa/sms/enable', { idToken: pw, code: '424242' }, { env: prod });
   assert.equal(on.status, 200, JSON.stringify(on.body));
-  assert.deepEqual(Object.fromEntries(new URLSearchParams(twilio.calls[1].body)), { To: '+12025550177', Code: '424242' });
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(twilio.calls[1].body)), { To: '+12025550177', Code: '424242' }, 'check is unchanged (no friendly name)');
+  // Sign-up SMS uses the same twilioVerifyStart helper.
+  twilio.calls.length = 0;
+  const signup = await call('/sms/send', { phone: '+1 (202) 555-0188' }, { env: prod, ip: '203.0.113.88' });
+  assert.equal(signup.status, 200, 'signup send ' + JSON.stringify(signup.body));
+  assert.equal(signup.body.debug_code, undefined, 'signup: no debug code outside test mode');
+  assert.ok(twilio.calls[0].url.endsWith('/v2/Services/VAtest/Verifications'));
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(twilio.calls[0].body)), { To: '+12025550188', Channel: 'sms', CustomFriendlyName: 'Pixlynote' });
   twilio.next = () => ({ status: 403, body: { code: 60410 } });
   skip(31);
   const pw2 = await passwordToken(u);
