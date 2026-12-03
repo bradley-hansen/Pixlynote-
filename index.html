@@ -50338,27 +50338,67 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
     if (!U) return;
     var cap = U.cap, isNative = U.isNative, plugin = U.plugin, errText = U.errText, authError = U.authError, toast = U.toast;
     // ---------------------------------------------------------------- Camera
+    // Camera messages always go away on their own: the page's own 2.6 s timer can be paused while the camera app is in
+    // front, so this one is re-checked when the page comes back.
+    var toastAt = 0, toastKill = 0;
+    function hideToastNow() {
+      try {
+        var t = document.getElementById('toast');
+        if (t) { t.classList.remove('opacity-100'); t.classList.add('opacity-0', 'pointer-events-none'); }
+        var ta = document.getElementById('toast-action'); if (ta) ta.classList.add('hidden');
+      } catch (e) {}
+      toastAt = 0;
+    }
+    function notify(msg) {
+      toast(msg);
+      toastAt = Date.now();
+      clearTimeout(toastKill);
+      toastKill = setTimeout(hideToastNow, 3600);
+    }
+    document.addEventListener('visibilitychange', function () { if (!document.hidden && toastAt && Date.now() - toastAt > 3600) hideToastNow(); });
     function cameraActive() { return !!plugin('Camera'); }
+    // The real cause of a native camera failure, kept for diagnosis (window.pixlyNative.camera.lastError() and the console).
+    var camLast = null;
+    function camLog(where, e) {
+      try {
+        camLast = { where: where, code: String((e && e.code) || ''), message: String((e && (e.message || e.errorMessage)) || e || ''), at: Date.now() };
+        console.error('[pixlyNative.camera]', where, camLast.code, camLast.message);
+      } catch (x) {}
+    }
+    // Maps by the plugin's structured error code first (OS-PLUG-CAMR-xxxx), never by a loose word match on the whole
+    // message. 'permission' is only a suspicion: capture() asks Android itself before telling anyone access is off.
     function cameraErrorKind(e) {
-      var t = errText(e);
-      if (/cancel/i.test(t)) return 'canceled';
-      if (/permission|denied|access wasn't provided/i.test(t)) return 'denied';
-      if (/No camera available/i.test(t)) return 'no_camera';
+      var code = String((e && e.code) || '');
+      var msg = String((e && (e.message || e.errorMessage)) || e || '');
+      if (/^OS-PLUG-CAMR-00(06|13|17|20)$/.test(code)) return 'canceled';
+      if (/^OS-PLUG-CAMR-0003$/.test(code)) return 'permission';
+      if (/^OS-PLUG-CAMR-0005$/.test(code)) return 'photos';
+      if (/^OS-PLUG-CAMR-0007$/.test(code)) return 'no_camera';
+      if (code) return 'failed';
+      if (/cancel/i.test(msg)) return 'canceled';
+      if (/No camera available/i.test(msg)) return 'no_camera';
+      if (/permission|not granted|access wasn't provided/i.test(msg)) return 'permission';
       return 'failed';
     }
     var CAMERA_MSG = {
       denied: 'Camera access is off for Pixlynote. Turn it on in Settings > Apps > Pixlynote > Permissions, or choose a photo from your library.',
+      photos: "Pixlynote can't open your photos. Turn on photo access in Settings > Apps > Pixlynote > Permissions, or try again.",
       no_camera: "This phone doesn't have a camera Pixlynote can use. Choose a photo from your library instead.",
       failed: "Couldn't use the camera. Please try again, or choose a photo from your library.",
+      library_failed: "Couldn't open your photos. Please try again.",
       read: "Couldn't read that photo. Please try again."
     };
-    async function ensureCameraPermission(p) {
-      var st = null;
-      try { st = await p.checkPermissions(); } catch (e) { st = null; }
-      if (st && st.camera === 'granted') return true;
-      var rq = null;
-      try { rq = await p.requestPermissions({ permissions: ['camera'] }); } catch (e) { return false; }
-      return !!(rq && (rq.camera === 'granted' || rq.camera === 'limited'));
+    // What Android itself says about the camera permission right now ('granted' | 'denied' | 'prompt' | ... | '' if unknown).
+    async function osCameraState(p) {
+      try { var st = await p.checkPermissions(); return (st && st.camera) || ''; } catch (e) { return ''; }
+    }
+    // Only the camera is needed (nothing else is checked or requested). The plugin asks Android for it itself when it is
+    // not granted yet and continues straight into the camera; when it reports a permission problem we confirm with Android.
+    async function cameraFailureMessage(p, kind) {
+      if (kind !== 'permission') return CAMERA_MSG[kind] || CAMERA_MSG.failed;
+      var st = await osCameraState(p);
+      if (st === 'granted' || st === 'limited') return CAMERA_MSG.failed; // allowed in Android: the cause is something else (logged)
+      return CAMERA_MSG.denied;
     }
     async function resultToFile(res) {
       var c = cap();
@@ -50390,10 +50430,16 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       inp.dispatchEvent(new Event('change', { bubbles: true }));
       return true;
     }
-    // source: 'camera' | 'library'. Resolves 'ok' | 'canceled' | 'denied' | 'no_camera' | 'failed' | 'read' | 'unavailable'.
+    // source: 'camera' | 'library'. Resolves 'ok' | 'canceled' | 'denied' | 'no_camera' | 'failed' | 'read' | 'busy' | 'unavailable'.
+    // One native call at a time; the flag is always cleared (success, cancel, error) and expires after 3 minutes so
+    // nothing can stay stuck. A marker survives an Android restart of the app while the camera is open (see appRestoredResult).
+    var camBusyAt = 0;
+    var PENDING_KEY = 'pixly_cam_pending';
     async function capture(inputId, source) {
       var p = plugin('Camera');
       if (!p) return 'unavailable';
+      if (camBusyAt && Date.now() - camBusyAt < 180000) return 'busy';
+      camBusyAt = Date.now();
       var res;
       try {
         if (source === 'library') {
@@ -50401,21 +50447,29 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
           res = all && Array.isArray(all.results) ? all.results[0] : null;
           if (!res) return 'canceled';
         } else {
-          if (!(await ensureCameraPermission(p))) { toast(CAMERA_MSG.denied); return 'denied'; }
+          U.writeJson(PENDING_KEY, { inputId: inputId, at: Date.now() });
           res = await p.takePhoto({ quality: 90, correctOrientation: true, saveToGallery: false, editable: 'no' });
         }
       } catch (e) {
+        camLog(source + '.native', e);
         var kind = cameraErrorKind(e);
-        if (kind !== 'canceled') toast(CAMERA_MSG[kind] || CAMERA_MSG.failed);
-        return kind;
+        if (kind === 'canceled') return 'canceled';
+        if (source === 'library') { notify(kind === 'photos' || kind === 'permission' ? CAMERA_MSG.photos : CAMERA_MSG.library_failed); return 'failed'; }
+        if (kind === 'photos') kind = 'failed';
+        var msg = await cameraFailureMessage(p, kind);
+        notify(msg);
+        return msg === CAMERA_MSG.denied ? 'denied' : (kind === 'no_camera' ? 'no_camera' : 'failed');
+      } finally {
+        camBusyAt = 0;
+        if (source !== 'library') U.writeJson(PENDING_KEY, null);
       }
       var file;
-      try { file = await resultToFile(res); } catch (e) { toast(CAMERA_MSG.read); return 'read'; }
-      if (!deliverToInput(inputId, file)) { toast(CAMERA_MSG.read); return 'read'; }
+      try { file = await resultToFile(res); } catch (e) { notify(CAMERA_MSG.read); return 'read'; }
+      if (!deliverToInput(inputId, file)) { notify(CAMERA_MSG.read); return 'read'; }
       return 'ok';
     }
-    // Profile and sign-up photos: the web input only opens the library on Android, so offer Take photo / Choose from library.
-    var PHOTO_CHOICE_INPUTS = ['profile-avatar-direct-upload', 'edit-profile-avatar-file', 'signup-avatar-file-input'];
+    // Profile, sign-up and new-post photos: the web input only opens the library on Android, so offer Take photo / Choose from library.
+    var PHOTO_CHOICE_INPUTS = ['profile-avatar-direct-upload', 'edit-profile-avatar-file', 'signup-avatar-file-input', 'create-file-upload'];
     var sheetBypass = false;
     function closePhotoSheet() {
       var s = document.getElementById('pixly-native-photo-sheet');
@@ -50426,7 +50480,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       var wrap = document.createElement('div');
       wrap.id = 'pixly-native-photo-sheet';
       wrap.setAttribute('role', 'dialog');
-      wrap.setAttribute('aria-label', 'Profile photo');
+      wrap.setAttribute('aria-label', 'Add a photo');
       wrap.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:rgba(0,0,0,.35);display:flex;align-items:flex-end;justify-content:center;';
       var card = document.createElement('div');
       card.style.cssText = 'width:100%;max-width:480px;background:#fff;border-radius:18px 18px 0 0;padding:14px 14px calc(14px + env(safe-area-inset-bottom));font-family:inherit;';
@@ -50449,12 +50503,16 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       take.addEventListener('click', function () { closePhotoSheet(); capture(inputId, 'camera'); });
       lib.addEventListener('click', function () {
         closePhotoSheet();
-        // The page's own file input (Android photo picker); if that fails, the plugin's gallery picker.
-        var inp = document.getElementById(inputId);
-        if (!inp) return;
-        sheetBypass = true;
-        try { inp.click(); } catch (e) { capture(inputId, 'library'); }
-        setTimeout(function () { sheetBypass = false; }, 0);
+        // The plugin's own picker: it always answers (photo, cancel or error), unlike a WebView file chooser whose
+        // answer can get lost and then silently blocks every later tap on the input. The page's input is only the fallback.
+        capture(inputId, 'library').then(function (r) {
+          if (r !== 'unavailable') return;
+          var inp = document.getElementById(inputId);
+          if (!inp) return;
+          sheetBypass = true;
+          try { inp.click(); } catch (e) { camLog('library.input', e); }
+          setTimeout(function () { sheetBypass = false; }, 0);
+        });
       });
       return true;
     }
@@ -50465,20 +50523,80 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       if (!id && target.tagName === 'INPUT') id = target.id || '';
       return PHOTO_CHOICE_INPUTS.indexOf(id) >= 0 ? id : '';
     }
+    // One picker per tap. A label that also clicks its input by script (the post upload did) asked Android for two
+    // pickers at once; the WebView then waited forever for the first answer and every later tap did nothing.
+    var lastFileClickAt = 0;
     function installPhotoChoice() {
       document.addEventListener('click', function (ev) {
-        if (sheetBypass || !cameraActive()) return;
-        var id = photoInputForClick(ev.target);
-        if (!id) return;
-        ev.preventDefault();
-        ev.stopPropagation();
-        openPhotoSheet(id);
+        if (!cameraActive()) return;
+        var t = ev.target;
+        var isFileInput = !!(t && t.tagName === 'INPUT' && t.type === 'file');
+        if (!sheetBypass) {
+          var id = photoInputForClick(t);
+          if (id) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            try {
+              if (!document.getElementById('pixly-native-photo-sheet')) openPhotoSheet(id);
+            } catch (e) {
+              camLog('sheet', e);
+              notify(CAMERA_MSG.failed);
+            }
+            return;
+          }
+        }
+        if (isFileInput) {
+          var now = Date.now();
+          if (now - lastFileClickAt < 1200) { ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation(); return; }
+          lastFileClickAt = now;
+        }
       }, true);
     }
 
-    window.pixlyNative.camera = { active: cameraActive, capture: capture, openPhotoSheet: openPhotoSheet, closePhotoSheet: closePhotoSheet };
+    // App only: every toast hides itself even if the page's own timer is lost (an activity in front pauses the page's timers).
+    function installToastSafety() {
+      function wrap(name, ms) {
+        var orig = window[name];
+        if (typeof orig !== 'function' || orig.__pixlySafe) return;
+        var w = function () {
+          try { var t = document.getElementById('toast'); if (t) t.style.opacity = ''; } catch (e) {}
+          var r = orig.apply(this, arguments);
+          try {
+            var life = (name === 'showToastWithAction' ? (Number(arguments[3]) || 5000) : 2600) + 900;
+            toastAt = Date.now();
+            clearTimeout(toastKill);
+            toastKill = setTimeout(function () { hideToastNow(); try { var t2 = document.getElementById('toast'); if (t2) t2.style.opacity = '0'; } catch (e) {} }, life);
+          } catch (e) {}
+          return r;
+        };
+        w.__pixlySafe = true;
+        window[name] = w;
+      }
+      wrap('showToast'); wrap('showToastWithAction');
+      document.addEventListener('visibilitychange', function () { if (!document.hidden && toastAt && Date.now() - toastAt > 3600) hideToastNow(); });
+    }
+    // If Android restarted the app while the camera was open, the photo comes back here (Capacitor appRestoredResult) and
+    // goes into the same place it was asked for. Registered at start so the restored result is never lost.
+    function onRestored(ev) {
+      try {
+        if (!ev || ev.pluginId !== 'Camera' || ev.methodName !== 'takePhoto') return;
+        var pend = U.readJson(PENDING_KEY); U.writeJson(PENDING_KEY, null);
+        var inputId = (pend && pend.inputId && Date.now() - (pend.at || 0) < 600000) ? pend.inputId : 'create-camera-upload';
+        if (!ev.success || !ev.data) { camLog('restored', ev.error || { message: 'no photo' }); return; }
+        if (/^create-/.test(inputId) && typeof window.openCreatePostModal === 'function') { try { window.openCreatePostModal(); } catch (e) {} }
+        resultToFile(ev.data).then(function (file) { if (!deliverToInput(inputId, file)) notify(CAMERA_MSG.read); }, function (e) { camLog('restored.read', e); notify(CAMERA_MSG.read); });
+      } catch (e) { camLog('restored', e); }
+    }
+    function listenForRestore() {
+      var a = plugin('App');
+      if (!a || typeof a.addListener !== 'function') return;
+      try { var r = a.addListener('appRestoredResult', onRestored); if (r && typeof r.catch === 'function') r.catch(function () {}); } catch (e) {}
+    }
+    window.pixlyNative.camera = { active: cameraActive, capture: capture, openPhotoSheet: openPhotoSheet, closePhotoSheet: closePhotoSheet, lastError: function () { return camLast; }, _onRestored: onRestored };
     if (!isNative()) return;
     installPhotoChoice();
+    listenForRestore();
+    installToastSafety();
   })();
   </script>
 

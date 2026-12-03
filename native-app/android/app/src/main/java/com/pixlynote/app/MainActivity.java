@@ -1,12 +1,26 @@
 package com.pixlynote.app;
 
+import android.graphics.drawable.Animatable;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.animation.AccelerateDecelerateInterpolator;
 import android.webkit.WebView;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import androidx.core.content.ContextCompat;
+import androidx.core.splashscreen.SplashScreen;
 import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
 import androidx.webkit.WebSettingsCompat;
 import androidx.webkit.WebViewFeature;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.WebViewListener;
 
 public class MainActivity extends BridgeActivity {
 
@@ -41,9 +55,119 @@ public class MainActivity extends BridgeActivity {
         "var a=[].slice.call(document.querySelectorAll('[aria-label=Back]')).filter(vis);if(a.length){a[0].click();return 'closed';}" +
         "return 'none';}catch(err){return 'none';}})()";
 
+    // ---- Boot screen -------------------------------------------------------------------------------------------
+    // The system splash is only the brand color (no logo, no black) and goes away with the first frame. That frame already
+    // contains this overlay: the violet-pink-cyan Pixlynote gradient with the shutter logo opening (about 0.7 s) and then
+    // breathing gently. It covers the WebView until the page has really started (window.pixlyNative exists, or the page
+    // finished loading and had 1.5 s to show it), never shorter than 0.8 s so the animation can finish, never longer than 6 s
+    // (a slow or failing connection must not trap you behind it), then fades out in 0.24 s. It never delays loading:
+    // the WebView loads underneath from the first moment.
+    private static final long BOOT_MIN_MS = 800;
+    private static final long BOOT_PAGE_GRACE_MS = 1500;
+    private static final long BOOT_MAX_MS = 6000;
+    private static final long BOOT_FADE_MS = 240;
+    private static final long BOOT_POLL_MS = 120;
+    private static final String PAGE_READY_JS = "(function(){try{return !!(window.pixlyNative&&document.readyState!=='loading');}catch(e){return false;}})()";
+    private final Handler bootHandler = new Handler(Looper.getMainLooper());
+    private FrameLayout bootOverlay;
+    private ImageView bootLogo;
+    private long bootStartedAt;
+    private long pageLoadedAt;
+    private boolean bootDone;
+    private android.animation.ObjectAnimator bootBreath;
+
+    private final Runnable bootPoll = new Runnable() {
+        @Override
+        public void run() {
+            if (bootDone) return;
+            final long now = SystemClock.uptimeMillis();
+            final long age = now - bootStartedAt;
+            if (age >= BOOT_MAX_MS) { hideBoot(); return; }
+            if (age >= BOOT_MIN_MS) {
+                if (pageLoadedAt > 0 && now - pageLoadedAt >= BOOT_PAGE_GRACE_MS) { hideBoot(); return; }
+                try {
+                    final WebView wv = getBridge() != null ? getBridge().getWebView() : null;
+                    if (wv != null) {
+                        wv.evaluateJavascript(PAGE_READY_JS, result -> { if ("true".equals(result)) hideBoot(); });
+                    }
+                } catch (Exception ignored) { }
+            }
+            bootHandler.postDelayed(this, BOOT_POLL_MS);
+        }
+    };
+
+    private void showBoot() {
+        bootStartedAt = SystemClock.uptimeMillis();
+        bootOverlay = new FrameLayout(this);
+        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[] {
+            ContextCompat.getColor(this, R.color.pixly_boot_start),
+            ContextCompat.getColor(this, R.color.pixly_boot_mid),
+            ContextCompat.getColor(this, R.color.pixly_boot_end)
+        });
+        bootOverlay.setBackground(bg);
+        bootOverlay.setClickable(true); // eat touches while it is up
+        bootOverlay.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        bootLogo = new ImageView(this);
+        bootLogo.setImageResource(R.drawable.pixly_boot_logo_avd);
+        final int size = Math.round(190 * getResources().getDisplayMetrics().density);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(size, size, Gravity.CENTER);
+        bootOverlay.addView(bootLogo, lp);
+        addContentView(bootOverlay, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        bootOverlay.post(() -> {
+            if (bootDone || bootLogo == null) return;
+            Object d = bootLogo.getDrawable();
+            if (d instanceof Animatable) ((Animatable) d).start();
+            // After the opening, a very small breathing motion while we wait.
+            bootBreath = android.animation.ObjectAnimator.ofPropertyValuesHolder(bootLogo,
+                android.animation.PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.045f),
+                android.animation.PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.045f));
+            bootBreath.setStartDelay(800);
+            bootBreath.setDuration(900);
+            bootBreath.setRepeatCount(android.animation.ObjectAnimator.INFINITE);
+            bootBreath.setRepeatMode(android.animation.ObjectAnimator.REVERSE);
+            bootBreath.setInterpolator(new AccelerateDecelerateInterpolator());
+            bootBreath.start();
+        });
+        try {
+            getBridge().addWebViewListener(new WebViewListener() {
+                @Override
+                public void onPageLoaded(WebView webView) { if (pageLoadedAt == 0) pageLoadedAt = SystemClock.uptimeMillis(); }
+                @Override
+                public void onReceivedError(WebView webView) { if (pageLoadedAt == 0) pageLoadedAt = SystemClock.uptimeMillis(); }
+            });
+        } catch (Exception ignored) { }
+        bootHandler.postDelayed(bootPoll, BOOT_POLL_MS);
+    }
+
+    private void hideBoot() {
+        if (bootDone) return;
+        bootDone = true;
+        bootHandler.removeCallbacks(bootPoll);
+        final FrameLayout overlay = bootOverlay;
+        if (overlay == null) return;
+        overlay.animate().alpha(0f).setDuration(BOOT_FADE_MS).withEndAction(() -> {
+            if (bootBreath != null) bootBreath.cancel();
+            if (bootLogo != null && bootLogo.getDrawable() instanceof Animatable) ((Animatable) bootLogo.getDrawable()).stop();
+            ViewGroup parent = (ViewGroup) overlay.getParent();
+            if (parent != null) parent.removeView(overlay);
+            bootOverlay = null; bootLogo = null;
+        }).start();
+    }
+
+    @Override
+    public void onDestroy() {
+        bootDone = true;
+        bootHandler.removeCallbacks(bootPoll);
+        super.onDestroy();
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Must run before super.onCreate: swaps the launch theme for the app theme and fades the system splash into the overlay.
+        SplashScreen splash = SplashScreen.installSplashScreen(this);
+        splash.setOnExitAnimationListener(view -> view.getView().animate().alpha(0f).setDuration(160).withEndAction(view::remove).start());
         super.onCreate(savedInstanceState);
+        showBoot();
         EdgeToEdge.enable(this);
 
         WebView webView = getBridge().getWebView();
