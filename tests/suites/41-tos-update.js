@@ -31,6 +31,8 @@ const DISCLAIMER = 'Pixlynote is not affiliated with, sponsored by, or endorsed 
 const SECTION_8_AI = 'AI-generated or AI-edited images are subject to the same content rules as all other content, including Section 3 (Content & Conduct) and the Community Guidelines. You may not remove or obscure watermarks, including watermarks such as Grok\'s. You may not present AI-generated or AI-edited images as real photographs.';
 const SECTION_8_LABEL = 'Images generated or edited with AI must carry Pixlynote\'s "AI" label. You may not remove, hide, or alter the label, and you may not present an AI-generated image as a real photograph.';
 const SECTION_8_METADATA = 'Pixlynote checks photos for AI-generation labels saved inside the photo file. Photos are not sent to a third-party AI-detection service for this. You keep ownership of everything you post.';
+const SECTION_8_GEMINI = 'Suggest with Gemini and Pixlynote AI are optional, powered by Google Gemini, and available only to users 18 or older. Content you submit to them is sent to Google and handled under Google\'s terms. Please don\'t submit sensitive or personal information. AI suggestions may be inaccurate, and you are responsible for what you post.';
+const PRIVACY_AI_ASSISTANT = 'AI Assistant Data: Two optional features use Google Gemini: Suggest with Gemini (caption suggestions) and Pixlynote AI (the assistant). When you use them, what you enter is sent to Google, which means your text and, for caption suggestions, the photo you are posting. These features run on Google\'s free tier, so Google may use this data to improve its products, and human reviewers may read it. Both features are available only to users who are 18 or older, based on the birthday saved in your profile. Please don\'t enter sensitive or personal information. Pixlynote\'s check for AI-generation labels in photos does not use Gemini and does not send photos to Google.';
 const TAKEDOWN = 'If you appear in an image on Pixlynote, or you represent someone who does, and you want it removed, email support@pixlynote.com with a link to the image. We\'ll review it and remove it promptly where appropriate.';
 const SECTION_10_TEXT = 'Pixlynote reserves the right, at its sole discretion, to modify, suspend, or permanently discontinue the platform, or any feature or subscription tier thereof, at any time, for any reason (including operational, financial, or legal reasons), with or without prior notice. Digital AssetPro LLC (doing business as Pixlynote) shall not be liable to you or any third party for any modification, suspension, or discontinuation of the Service. In the event of a permanent shutdown, active recurring subscriptions will be canceled to prevent future charges, and any unearned subscription fees or data export windows will be handled in accordance with applicable law.';
 const S1_P2 = 'If you created an account before November 28, 2026, you must affirmatively accept these Terms within 30 days of notice to continue using Pixlynote. If you do not accept within 30 days, your account will be disabled and hidden from public view. You may sign back in within 30 days after your account is disabled to accept these Terms and restore your account; if you do not, your account and its content will be permanently deleted after that 30-day disabled period. You may decline these Terms and permanently delete your account at any time without accepting.';
@@ -72,7 +74,7 @@ module.exports = {
     {
       name: 'ToS update: Unit: source has headings 1-11 in order, new Content & Conduct and AI rules, disclaimer, footer, Last updated December 3, 2026, and Effective January 5, 2027',
       accounts: ['personal'],
-      covers: ['el:#policy-section-tos', 'el:#modal-terms-policies'],
+      covers: ['el:#policy-section-tos', 'el:#policy-section-privacy', 'el:#modal-terms-policies'],
       async run(ctx) {
         const { a } = ctx;
         const html = fs.readFileSync(path.join(__dirname, '../../index.html'), 'utf8');
@@ -111,14 +113,26 @@ module.exports = {
         a.equal(s2[0], SECTION_2_AGE, 'Section 2 opens with the exact 13+ age line');
 
         const s8 = headingParas(tos, '8\\.\\s*INTELLECTUAL PROPERTY OWNERSHIP');
-        a.equal(s8.length, 5, 'Section 8 has ownership, existing AI rules, the AI label, company-account rules, and the file-metadata AI-check notice: ' + JSON.stringify(s8));
+        a.equal(s8.length, 6, 'Section 8 has ownership, existing AI rules, the AI label, the Gemini features notice, company-account rules, and the file-metadata AI-check notice: ' + JSON.stringify(s8));
         a.equal(s8[1], SECTION_8_AI, 'Section 8 existing AI-image rules are exact');
         a.ok(/watermarks such as Grok's/.test(s8[1])
           && /not present AI-generated or AI-edited images as real photographs/.test(s8[1]),
           'Section 8 bans removing watermarks such as Grok\'s and passing AI images off as real photos');
-        a.equal(s8[2], SECTION_8_LABEL, 'Section 8 AI label paragraph is exact');
-        a.equal(s8[3], SECTION_3_COMPANY, 'Section 8 company-account paragraph is exact');
-        a.equal(s8[4], SECTION_8_METADATA, 'Section 8 file-metadata AI-check notice is exact');
+        a.equal(s8[2], SECTION_8_LABEL, 'Section 8 AI label paragraph is exact and unchanged');
+        a.equal(s8[3], SECTION_8_GEMINI, 'Section 8 Gemini / Pixlynote AI paragraph is exact and sits right after the AI label paragraph');
+        a.equal(s8[4], SECTION_3_COMPANY, 'Section 8 company-account paragraph is exact');
+        a.equal(s8[5], SECTION_8_METADATA, 'Section 8 file-metadata AI-check notice is exact');
+
+        const privacyStart = html.indexOf('id="policy-section-privacy"');
+        const privacyEnd = html.indexOf('id="policy-section-tos"');
+        const privacy = privacyStart >= 0 && privacyEnd > privacyStart ? html.slice(privacyStart, privacyEnd) : '';
+        a.ok(privacy, 'Privacy section is present in index.html');
+        const aiLi = privacy.match(/<li><strong>AI Assistant Data:<\/strong>\s*([\s\S]*?)<\/li>/);
+        a.ok(aiLi, 'Privacy has an AI Assistant Data list item');
+        const aiText = ('AI Assistant Data: ' + decode(aiLi[1]).replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim());
+        a.equal(aiText, PRIVACY_AI_ASSISTANT, 'Privacy AI Assistant Data paragraph is exact');
+        a.ok(!/Last updated:\s*November 19, 2026/.test(tos) && /Last updated: November 19, 2026/.test(privacy),
+          'Privacy last-updated date is still November 19, 2026 (unchanged)');
 
         const dmcaStart = html.indexOf('id="policy-section-dmca"');
         const dmcaEnd = html.indexOf('Modal Footer');
@@ -161,7 +175,7 @@ module.exports = {
     {
       name: 'ToS update: E2E: modal shows headings 1-11, new sections, disclaimer, footer, Last updated December 3, 2026, and Effective January 5, 2027; guidelines link opens the guidelines tab',
       accounts: ['personal'],
-      covers: ['el:#modal-terms-policies', 'el:#policy-section-tos', 'el:#btn-policy-tab-tos', 'el:#policy-section-guidelines', 'el:#btn-policy-tab-guidelines', 'handler:openTermsPoliciesModal', 'handler:switchPolicyTab', 'handler:closeTermsPoliciesModal'],
+      covers: ['el:#modal-terms-policies', 'el:#policy-section-tos', 'el:#btn-policy-tab-tos', 'el:#policy-section-privacy', 'el:#btn-policy-tab-privacy', 'el:#policy-section-guidelines', 'el:#btn-policy-tab-guidelines', 'handler:openTermsPoliciesModal', 'handler:switchPolicyTab', 'handler:closeTermsPoliciesModal'],
       async run(ctx) {
         const { page, a } = ctx;
         const got = await page.evaluate(() => {
@@ -186,7 +200,12 @@ module.exports = {
             s1: parasAfter(/1\.\s*ACCEPTANCE OF TERMS/),
             footer: footer.replace(/\s+/g, ' ').trim(),
             modalText: ((modal && modal.innerText) || '').replace(/\s+/g, ' '),
-            hasGuidelinesLink: !!(link && /Community Guidelines/.test(link.textContent || ''))
+            hasGuidelinesLink: !!(link && /Community Guidelines/.test(link.textContent || '')),
+            privacyAi: (function () {
+              const privacy = document.getElementById('policy-section-privacy');
+              const aiLi = privacy && Array.from(privacy.querySelectorAll('li')).find((li) => /AI Assistant Data/.test(li.textContent || ''));
+              return aiLi ? (aiLi.textContent || '').replace(/\s+/g, ' ').trim() : '';
+            })()
           };
         });
         a.ok(got.open, 'Terms & Policies modal opens on the ToS tab');
@@ -206,11 +225,13 @@ module.exports = {
         a.equal(got.s1[2], DISCLAIMER, 'Rendered Section 1 disclaimer is exact');
         a.ok(/SpaceXSI/.test(got.modalText) && !/SpaceX SI/.test(got.modalText), 'Modal spells SpaceXSI exactly');
         a.equal(got.s2[0], SECTION_2_AGE, 'Rendered Section 2 opens with the exact 13+ age line');
-        a.equal(got.s8.length, 5, 'Rendered Section 8 has five paragraphs: ' + JSON.stringify(got.s8));
+        a.equal(got.s8.length, 6, 'Rendered Section 8 has six paragraphs: ' + JSON.stringify(got.s8));
         a.equal(got.s8[1], SECTION_8_AI, 'Rendered Section 8 existing AI rules are exact');
-        a.equal(got.s8[2], SECTION_8_LABEL, 'Rendered Section 8 AI label paragraph is exact');
-        a.equal(got.s8[3], SECTION_3_COMPANY, 'Rendered Section 8 company-account paragraph is exact');
-        a.equal(got.s8[4], SECTION_8_METADATA, 'Rendered Section 8 file-metadata AI-check notice is exact');
+        a.equal(got.s8[2], SECTION_8_LABEL, 'Rendered Section 8 AI label paragraph is exact and unchanged');
+        a.equal(got.s8[3], SECTION_8_GEMINI, 'Rendered Section 8 Gemini / Pixlynote AI paragraph is exact and sits right after the AI label paragraph');
+        a.equal(got.s8[4], SECTION_3_COMPANY, 'Rendered Section 8 company-account paragraph is exact');
+        a.equal(got.s8[5], SECTION_8_METADATA, 'Rendered Section 8 file-metadata AI-check notice is exact');
+        a.equal(got.privacyAi, PRIVACY_AI_ASSISTANT, 'Rendered Privacy AI Assistant Data paragraph is exact');
         a.equal(got.s10, SECTION_10_TEXT, 'Rendered section 10 text is exact');
         a.ok(/Last updated: December 3, 2026/.test(got.modalText) || /Last updated: December 3, 2026/.test(got.footer), 'Modal shows Last updated December 3, 2026');
         a.ok(/Effective January 5, 2027/.test(got.modalText), 'Modal shows Effective January 5, 2027');
