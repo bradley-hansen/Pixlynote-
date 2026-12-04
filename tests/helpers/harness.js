@@ -559,7 +559,7 @@ async function openSignupForm(page) {
   });
 }
 
-// Scroll the sign-up Terms of Service panel to its end and tick the agree box (the real user flow).
+// Scroll the sign-up Terms of Service panel to its end, tick the agree box, and confirm 13 or older (the real user flow).
 async function acceptSignupTos(page) {
   await page.evaluate(() => {
     const p = document.getElementById('signup-tos-panel');
@@ -568,6 +568,8 @@ async function acceptSignupTos(page) {
   await page.waitForTimeout(60);
   const cb = await page.$('#signup-tos-checkbox');
   if (cb && !(await cb.isDisabled())) await cb.check({ force: true });
+  const age = await page.$('#signup-age-checkbox');
+  if (age) await age.check({ force: true });
 }
 
 async function isVisible(page, sel) {

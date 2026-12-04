@@ -1547,6 +1547,10 @@
                 <input type="checkbox" id="signup-tos-checkbox" disabled class="mt-0.5 w-4 h-4 rounded border-neutral-300 accent-violet-600 disabled:opacity-40">
                 <span>I agree to the Terms of Service</span>
               </label>
+              <label id="signup-age-block" for="signup-age-checkbox" class="flex items-start space-x-2 text-xs text-neutral-700 pt-0.5">
+                <input type="checkbox" id="signup-age-checkbox" class="mt-0.5 w-4 h-4 rounded border-neutral-300 accent-violet-600">
+                <span>I confirm I'm 13 or older and agree to <span class="whitespace-nowrap">the <button type="button" id="signup-age-terms-link" class="font-semibold text-violet-600 hover:text-violet-700 underline underline-offset-2 cursor-pointer">Terms</button></span></span>
+              </label>
             </div>
 
             <button type="button" id="btn-signup-to-step2" class="w-full mt-2 py-2.5 px-4 text-white font-bold text-xs rounded-xl story-gradient hover:opacity-95 active:scale-98 transition shadow-md shadow-pink-500/25 flex items-center justify-center space-x-1.5 cursor-pointer">
@@ -39021,6 +39025,12 @@ function syncLikedStateToPosts() {
               return;
             }
 
+            if (!(window.pixlySignupAge && window.pixlySignupAge.isAccepted())) {
+              showToast("Please confirm you're 13 or older to create an account");
+              if (window.pixlySignupAge) window.pixlySignupAge.focus();
+              return;
+            }
+
             if (isBiz) {
               const industry = typeof normalizeBusinessIndustry === 'function'
                 ? normalizeBusinessIndustry((document.getElementById('signup-business-industry') || {}).value)
@@ -39132,7 +39142,14 @@ function syncLikedStateToPosts() {
             if (window.pixlySignupTos) window.pixlySignupTos.focus();
             return;
           }
+          if (!(window.pixlySignupAge && window.pixlySignupAge.isAccepted())) {
+            showToast("Please confirm you're 13 or older to create an account");
+            goToSignUpStep(1);
+            if (window.pixlySignupAge) window.pixlySignupAge.focus();
+            return;
+          }
           const tosAcceptedAt = Date.now();
+          const ageConfirmedAt = tosAcceptedAt;
           const tosVersion = String(window.PIXLY_TOS_VERSION || '');
 
           let signupIndustry = '';
@@ -39282,6 +39299,16 @@ function syncLikedStateToPosts() {
               return;
             }
             if (authInfo && window.pixlyGuard) window.pixlyGuard.linkUidIndex(u.toLowerCase());
+            // Private 13+ confirmation. Existing users/{u}/private/{docId} rules already allow the owner to write
+            // this doc, so no rules change is needed. A failed write does not undo the account (the checkbox was required).
+            try {
+              if (typeof setDoc === 'function' && typeof doc === 'function' && db) {
+                await setDoc(doc(db, 'users', u.toLowerCase(), 'private', 'ageConfirmation'), {
+                  confirmedAt: Number(ageConfirmedAt) || Date.now(),
+                  kind: '13+'
+                }, { merge: true });
+              }
+            } catch (eAge) {}
             if (em && typeof window.sendPixlynoteEmail === 'function') {
               window.sendPixlynoteEmail('welcome', { to: em, username: u.toLowerCase() }).catch(() => {});
             }
@@ -39352,6 +39379,7 @@ function syncLikedStateToPosts() {
           state.signupVerify = { email: '', emailVerified: false, phone: '', phoneVerified: false };
           if (window.pixlyTos) window.pixlyTos.rememberLocal(u.toLowerCase(), tosAcceptedAt, tosVersion);
           if (window.pixlySignupTos) window.pixlySignupTos.reset();
+          if (window.pixlySignupAge) window.pixlySignupAge.reset();
           window._lastLocalProfileWriteTs = Date.now();
           if (window.pixlyGuard && typeof window.pixlyGuard.pendingGoogleSignup === 'function') window.pixlyGuard.pendingGoogleSignup(null);
           showToast(`🎉 Account created! Welcome, @${u}`);
@@ -48523,6 +48551,29 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
         reset: function () { suGate.reset(); },
         focus: function () { try { suPanel.scrollIntoView({ block: 'center' }); suPanel.focus({ preventScroll: true }); } catch (e) {} }
       };
+    }
+    var ageCb = $('signup-age-checkbox');
+    var ageLink = $('signup-age-terms-link');
+    if (ageCb) {
+      window.pixlySignupAge = {
+        isAccepted: function () { return !!ageCb.checked; },
+        reset: function () { ageCb.checked = false; },
+        focus: function () {
+          try {
+            var block = $('signup-age-block') || ageCb;
+            block.scrollIntoView({ block: 'center' });
+            ageCb.focus({ preventScroll: true });
+          } catch (e) {}
+        }
+      };
+    }
+    if (ageLink) {
+      function openSignupAgeTerms(ev) {
+        if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+        if (typeof openTermsPoliciesModal === 'function') openTermsPoliciesModal('tos');
+      }
+      ageLink.addEventListener('click', openSignupAgeTerms);
+      ageLink.addEventListener('mousedown', function (ev) { ev.preventDefault(); ev.stopPropagation(); });
     }
 
     // ---- Local proof (only used when the cloud doc can't be read) ----
