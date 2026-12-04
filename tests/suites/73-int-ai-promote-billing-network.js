@@ -22,8 +22,12 @@ async function tinyJpeg(page) {
 async function openCreateWithImage(page) {
   const src = await tinyJpeg(page);
   await page.evaluate((src) => {
+    // Caption Gemini is 18+ only; these failure/success paths need an eligible birthday.
+    if (state.currentUser) state.currentUser.birthday = '1990-01-15';
     if (typeof openCreateModal === 'function') { try { openCreateModal(); } catch (e) {} }
+    if (typeof openCreatePostModal === 'function') { try { openCreatePostModal(); } catch (e) {} }
     state.selectedCreateImage = src;
+    if (typeof updateGeminiCaptionButtonVisibility === 'function') updateGeminiCaptionButtonVisibility();
     try { localStorage.removeItem(aiCaptionUsageKey()); } catch (e) {}
     try { localStorage.removeItem('pixai_gemini_key'); } catch (e) {}
     const inp = document.getElementById('create-caption-input'); if (inp) inp.value = '';

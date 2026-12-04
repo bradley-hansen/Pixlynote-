@@ -3071,7 +3071,7 @@
         <div id="create-caption-group">
           <div class="flex items-center justify-between mb-1">
             <label for="create-caption-input" class="block text-xs font-semibold text-neutral-700">Caption</label>
-            <button type="button" id="btn-caption-gemini" onclick="suggestCaptionsWithGemini()" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-violet-200 bg-violet-50 text-[10px] font-bold text-violet-700 hover:bg-violet-100 active:scale-95 transition cursor-pointer disabled:opacity-60 disabled:cursor-wait">✨ Suggest with Gemini</button>
+            <button type="button" id="btn-caption-gemini" onclick="suggestCaptionsWithGemini()" class="hidden inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-violet-200 bg-violet-50 text-[10px] font-bold text-violet-700 hover:bg-violet-100 active:scale-95 transition cursor-pointer disabled:opacity-60 disabled:cursor-wait">✨ Suggest with Gemini</button>
           </div>
           <textarea id="create-caption-input" rows="3" placeholder="Write a caption... add hashtags #photography #sunset" class="w-full p-2.5 text-xs bg-neutral-50 border border-neutral-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-neutral-400"></textarea>
           <div id="create-caption-ai" class="hidden mt-1.5 rounded-lg border border-violet-100 bg-violet-50/50 p-2">
@@ -23055,6 +23055,63 @@ function syncLikedStateToPosts() {
       return '';
     }
     window.callPersonalGemini = callPersonalGemini;
+    // "Suggest with Gemini" may send the photo to Gemini (/ai/caption, or a personal
+    // key fallback). Only signed-in users whose saved birthday (users/{u}/birthday/profile)
+    // says they are 18 or older today may see the button or start that request.
+    function ageInFullYears(iso, now) {
+      const p = typeof parseBirthdayIso === 'function' ? parseBirthdayIso(iso) : null;
+      if (!p) return null;
+      const t = now ? new Date(now) : new Date();
+      if (isNaN(t.getTime())) return null;
+      let age = t.getFullYear() - p.year;
+      if ((t.getMonth() + 1) < p.month || ((t.getMonth() + 1) === p.month && t.getDate() < p.day)) age--;
+      return age;
+    }
+    function canUseGeminiCaption() {
+      if (!(state.isLoggedIn && state.currentUser)) return false;
+      const age = ageInFullYears(state.currentUser.birthday);
+      return age != null && age >= 18;
+    }
+    function updateGeminiCaptionButtonVisibility() {
+      const btn = document.getElementById('btn-caption-gemini');
+      const ok = canUseGeminiCaption();
+      if (btn) {
+        if (ok) btn.classList.remove('hidden');
+        else btn.classList.add('hidden');
+      }
+      return ok;
+    }
+    async function refreshGeminiCaptionAccess() {
+      const u = (state.isLoggedIn && state.currentUser && state.currentUser.username)
+        ? (typeof normalizeUsername === 'function' ? normalizeUsername(state.currentUser.username) : String(state.currentUser.username).toLowerCase())
+        : '';
+      if (u && window.firebaseReady && window.firebase && typeof window.firebase.getDoc === 'function' && typeof birthdayDocRef === 'function') {
+        const ref = birthdayDocRef(u);
+        if (ref) {
+          try {
+            const snap = await window.firebase.getDoc(ref);
+            const cur = (state.isLoggedIn && state.currentUser && state.currentUser.username)
+              ? (typeof normalizeUsername === 'function' ? normalizeUsername(state.currentUser.username) : String(state.currentUser.username).toLowerCase())
+              : '';
+            if (cur !== u) {
+              updateGeminiCaptionButtonVisibility();
+              return;
+            }
+            const data = (snap && snap.exists && snap.exists()) ? (snap.data() || {}) : {};
+            const iso = (typeof parseBirthdayIso === 'function' && parseBirthdayIso(data.birthday)) ? data.birthday : '';
+            if (state.currentUser) {
+              if (iso) state.currentUser.birthday = iso;
+              else delete state.currentUser.birthday;
+            }
+          } catch (e) {}
+        }
+      }
+      updateGeminiCaptionButtonVisibility();
+    }
+    window.ageInFullYears = ageInFullYears;
+    window.canUseGeminiCaption = canUseGeminiCaption;
+    window.updateGeminiCaptionButtonVisibility = updateGeminiCaptionButtonVisibility;
+    window.refreshGeminiCaptionAccess = refreshGeminiCaptionAccess;
     function aiCaptionUsageKey() {
       const u = (state.isLoggedIn && state.currentUser && state.currentUser.username) ? normalizeUsername(state.currentUser.username) : 'guest';
       return 'pixly_ai_caption_usage_' + u;
@@ -23071,6 +23128,7 @@ function syncLikedStateToPosts() {
       const st = document.getElementById('create-caption-ai-status'); if (st) st.textContent = '';
       const btn = document.getElementById('btn-caption-gemini'); if (btn) { btn.disabled = false; btn.textContent = '✨ Suggest with Gemini'; }
       window._aiCaptionReq = (window._aiCaptionReq || 0) + 1;
+      updateGeminiCaptionButtonVisibility();
     }
     window.resetAiCaptionUi = resetAiCaptionUi;
     function currentCreateImageSrc() {
@@ -23111,6 +23169,8 @@ function syncLikedStateToPosts() {
         .filter(x => x.length > 0 && x.length <= 220).filter((x, i, a) => a.indexOf(x) === i).slice(0, 3);
     }
     async function suggestCaptionsWithGemini() {
+      updateGeminiCaptionButtonVisibility();
+      if (!canUseGeminiCaption()) return;
       const btn = document.getElementById('btn-caption-gemini');
       const box = document.getElementById('create-caption-ai');
       const st = document.getElementById('create-caption-ai-status');
@@ -25179,6 +25239,7 @@ function syncLikedStateToPosts() {
       setCreateWizardMode(mode);
       renderCaptionSuggestions(true);
       resetAiCaptionUi();
+      refreshGeminiCaptionAccess();
     }
 
     function closeCreatePostModal() {
@@ -29254,6 +29315,7 @@ function syncLikedStateToPosts() {
       if (loginPwInp) loginPwInp.value = '';
 
       state.isLoggedIn = false;
+      try { if (typeof updateGeminiCaptionButtonVisibility === 'function') updateGeminiCaptionButtonVisibility(); } catch (eCap) {}
       try { if (typeof updatePixlySeo === 'function') updatePixlySeo(); } catch (eSeo) {}
       const authView = document.getElementById('auth-view');
       const mainView = document.getElementById('main-view');
@@ -30097,6 +30159,7 @@ function syncLikedStateToPosts() {
           if (iso) state.currentUser.birthday = iso;
           else delete state.currentUser.birthday;
         }
+        if (typeof updateGeminiCaptionButtonVisibility === 'function') updateGeminiCaptionButtonVisibility();
         renderAccountInfoBirthday(iso);
         setBirthdaySelects(iso);
         setBirthdayError('');
@@ -30128,6 +30191,7 @@ function syncLikedStateToPosts() {
       try {
         await fb.setDoc(ref, { birthday: parsed.iso, updatedAt: Date.now() }, { merge: true });
         if (state.currentUser) state.currentUser.birthday = parsed.iso;
+        if (typeof updateGeminiCaptionButtonVisibility === 'function') updateGeminiCaptionButtonVisibility();
         renderAccountInfoBirthday(parsed.iso);
         setBirthdaySelects(parsed.iso);
         setBirthdayError('');
@@ -30155,6 +30219,7 @@ function syncLikedStateToPosts() {
       try {
         await fb.deleteDoc(ref);
         if (state.currentUser && Object.prototype.hasOwnProperty.call(state.currentUser, 'birthday')) delete state.currentUser.birthday;
+        if (typeof updateGeminiCaptionButtonVisibility === 'function') updateGeminiCaptionButtonVisibility();
         renderAccountInfoBirthday('');
         setBirthdaySelects('');
         setBirthdayError('');
@@ -36240,6 +36305,7 @@ function syncLikedStateToPosts() {
       }
       // Terms of Service: an account that has never agreed gets the blocking consent modal once.
       try { if (window.pixlyTos) window.pixlyTos.checkAfterLogin(cleanUsername, loginOpts); } catch (eTos) {}
+      try { if (typeof refreshGeminiCaptionAccess === 'function') refreshGeminiCaptionAccess(); } catch (eCap) {}
     }
 
     // Writes users/{u}/private/account.lastLoginAt (merge). Waits for Firebase, retries once (Auth can lag a
@@ -36363,6 +36429,7 @@ function syncLikedStateToPosts() {
         } catch(e) {}
       }
       state.isLoggedIn = false;
+      try { if (typeof updateGeminiCaptionButtonVisibility === 'function') updateGeminiCaptionButtonVisibility(); } catch (eCap) {}
       try { if (typeof updatePixlySeo === 'function') updatePixlySeo(); } catch (eSeo) {}
       try {
         localStorage.removeItem('pixly_is_logged_in');
