@@ -30,7 +30,7 @@ const SECTION_3_COMPANY = 'These rules apply equally to Pixlynote\'s own and com
 const DISCLAIMER = 'Pixlynote is not affiliated with, sponsored by, or endorsed by SpaceXSI, xAI, or X.';
 const SECTION_8_AI = 'AI-generated or AI-edited images are subject to the same content rules as all other content, including Section 3 (Content & Conduct) and the Community Guidelines. You may not remove or obscure watermarks, including watermarks such as Grok\'s. You may not present AI-generated or AI-edited images as real photographs.';
 const SECTION_8_LABEL = 'Images generated or edited with AI must carry Pixlynote\'s "AI" label. You may not remove, hide, or alter the label, and you may not present an AI-generated image as a real photograph.';
-const SECTION_8_BETA = 'During beta, photos you post may be checked by an automated AI-detection service provided by Google (a free service). Google may process and use those images under that service\'s terms. We plan to move to a paid service that avoids this once Pixlynote leaves beta. You keep ownership of everything you post.';
+const SECTION_8_METADATA = 'Pixlynote checks photos for AI-generation labels saved inside the photo file. Photos are not sent to a third-party AI-detection service for this. You keep ownership of everything you post.';
 const TAKEDOWN = 'If you appear in an image on Pixlynote, or you represent someone who does, and you want it removed, email support@pixlynote.com with a link to the image. We\'ll review it and remove it promptly where appropriate.';
 const SECTION_10_TEXT = 'Pixlynote reserves the right, at its sole discretion, to modify, suspend, or permanently discontinue the platform, or any feature or subscription tier thereof, at any time, for any reason (including operational, financial, or legal reasons), with or without prior notice. Digital AssetPro LLC (doing business as Pixlynote) shall not be liable to you or any third party for any modification, suspension, or discontinuation of the Service. In the event of a permanent shutdown, active recurring subscriptions will be canceled to prevent future charges, and any unearned subscription fees or data export windows will be handled in accordance with applicable law.';
 const S1_P2 = 'If you created an account before November 28, 2026, you must affirmatively accept these Terms within 30 days of notice to continue using Pixlynote. If you do not accept within 30 days, your account will be disabled and hidden from public view. You may sign back in within 30 days after your account is disabled to accept these Terms and restore your account; if you do not, your account and its content will be permanently deleted after that 30-day disabled period. You may decline these Terms and permanently delete your account at any time without accepting.';
@@ -111,14 +111,14 @@ module.exports = {
         a.equal(s2[0], SECTION_2_AGE, 'Section 2 opens with the exact 13+ age line');
 
         const s8 = headingParas(tos, '8\\.\\s*INTELLECTUAL PROPERTY OWNERSHIP');
-        a.equal(s8.length, 5, 'Section 8 has ownership, existing AI rules, the AI label, company-account rules, and the beta Google-scan notice: ' + JSON.stringify(s8));
+        a.equal(s8.length, 5, 'Section 8 has ownership, existing AI rules, the AI label, company-account rules, and the file-metadata AI-check notice: ' + JSON.stringify(s8));
         a.equal(s8[1], SECTION_8_AI, 'Section 8 existing AI-image rules are exact');
         a.ok(/watermarks such as Grok's/.test(s8[1])
           && /not present AI-generated or AI-edited images as real photographs/.test(s8[1]),
           'Section 8 bans removing watermarks such as Grok\'s and passing AI images off as real photos');
         a.equal(s8[2], SECTION_8_LABEL, 'Section 8 AI label paragraph is exact');
         a.equal(s8[3], SECTION_3_COMPANY, 'Section 8 company-account paragraph is exact');
-        a.equal(s8[4], SECTION_8_BETA, 'Section 8 beta Google-scan notice is exact');
+        a.equal(s8[4], SECTION_8_METADATA, 'Section 8 file-metadata AI-check notice is exact');
 
         const dmcaStart = html.indexOf('id="policy-section-dmca"');
         const dmcaEnd = html.indexOf('Modal Footer');
@@ -210,7 +210,7 @@ module.exports = {
         a.equal(got.s8[1], SECTION_8_AI, 'Rendered Section 8 existing AI rules are exact');
         a.equal(got.s8[2], SECTION_8_LABEL, 'Rendered Section 8 AI label paragraph is exact');
         a.equal(got.s8[3], SECTION_3_COMPANY, 'Rendered Section 8 company-account paragraph is exact');
-        a.equal(got.s8[4], SECTION_8_BETA, 'Rendered Section 8 beta Google-scan notice is exact');
+        a.equal(got.s8[4], SECTION_8_METADATA, 'Rendered Section 8 file-metadata AI-check notice is exact');
         a.equal(got.s10, SECTION_10_TEXT, 'Rendered section 10 text is exact');
         a.ok(/Last updated: December 3, 2026/.test(got.modalText) || /Last updated: December 3, 2026/.test(got.footer), 'Modal shows Last updated December 3, 2026');
         a.ok(/Effective January 5, 2027/.test(got.modalText), 'Modal shows Effective January 5, 2027');
