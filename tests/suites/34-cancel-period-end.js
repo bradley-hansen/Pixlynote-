@@ -14,6 +14,7 @@ const PERIOD_END = Math.floor(Date.parse('2026-12-23T17:00:00-05:00') / 1000); /
 const SESSION_ID = 'cs_test_PERIODEND1234567890';
 const SUB_ID = 'sub_test_periodend1';
 const SHOT = '/workspace/pixlynote/cancel-period-end/shots/confirm-period-end.png';
+const RENEWS_SHOT = '/workspace/pixlynote/subscription-renews-notes/shots/renews-on-active-390.png';
 
 function indexSource() {
   return fs.readFileSync(path.join(__dirname, '../../index.html'), 'utf8');
@@ -326,6 +327,124 @@ module.exports = {
         a.ok(verifies > afterThrottled, 'Portal visit + modal reopen bypasses the 6h throttle (verifies=' + verifies + ', after first open=' + afterThrottled + ', key=' + names + ')');
         const scheduled = await page.evaluate(() => !!(state.currentUser && state.currentUser.stripeCancelAtPeriodEnd));
         a.equal(scheduled, true, 'Recheck recorded cancel_at_period_end from the worker');
+      }
+    },
+    {
+      name: 'Cancel period end: Active subscription shows Renews on date; scheduled cancel shows ends-on only',
+      accounts: ['personal'],
+      covers: ['el:#sub-renews-on', 'el:#sub-cancel-ends-on', 'el:#sub-cancel-section', 'handler:updateSubscriptionModalUI', 'handler:formatStripePeriodEnd', 'handler:openSubscriptionModal'],
+      async run(ctx) {
+        const { page, a, h, account } = ctx;
+        const port = Number(new URL(page.url()).port);
+        await page.setViewportSize({ width: 390, height: 844 });
+        await h.loadApp(page, { port });
+        await h.loginAs(page, account);
+
+        const readLines = () => page.evaluate(() => {
+          const vis = (id) => {
+            const el = document.getElementById(id);
+            if (!el) return false;
+            return !el.classList.contains('hidden') && getComputedStyle(el).display !== 'none';
+          };
+          return {
+            section: vis('sub-cancel-section'),
+            renewsOn: (document.getElementById('sub-renews-on') || {}).textContent || '',
+            renewsVis: vis('sub-renews-on'),
+            endsOn: (document.getElementById('sub-cancel-ends-on') || {}).textContent || '',
+            endsVis: vis('sub-cancel-ends-on'),
+            expectedDate: (typeof formatStripePeriodEnd === 'function') ? formatStripePeriodEnd(state.currentUser && state.currentUser.stripeCurrentPeriodEnd) : ''
+          };
+        });
+
+        // Render only — don't go through openSubscriptionModal, which may recheck
+        // Stripe and pick up a leftover mock (Business Plus uses a different throttle key).
+        const showSubUI = async () => {
+          await page.evaluate(() => {
+            if (typeof updateSubscriptionModalUI === 'function') updateSubscriptionModalUI();
+            const modal = document.getElementById('modal-subscription');
+            if (modal) {
+              modal.classList.remove('hidden');
+              modal.style.display = 'flex';
+            }
+          });
+        };
+
+        // Active Plus with a known period end: Renews on <date>, no ends-on line.
+        await grantPlus(page, { sessionId: SESSION_ID, subscriptionId: SUB_ID, periodEnd: PERIOD_END, scheduled: false });
+        await showSubUI();
+        const active = await readLines();
+        a.ok(active.section, 'Manage Membership is shown for an active Plus subscriber');
+        a.ok(active.renewsVis && active.renewsOn === 'Renews on December 23, 2026', 'Active Plus shows Renews on the formatted date: ' + JSON.stringify(active));
+        a.ok(!active.endsVis && !active.endsOn, 'Active Plus does not show the ends-on line: ' + JSON.stringify(active));
+        a.equal(active.expectedDate, 'December 23, 2026', 'Formatter agrees with the date on the Renews on line');
+
+        try {
+          fs.mkdirSync(path.dirname(RENEWS_SHOT), { recursive: true });
+          const modal = page.locator('#modal-subscription > div').first();
+          if (await modal.count()) await modal.screenshot({ path: RENEWS_SHOT });
+          else await page.screenshot({ path: RENEWS_SHOT, fullPage: false });
+        } catch (e) {}
+
+        await page.evaluate(() => { if (typeof closeSubscriptionModal === 'function') closeSubscriptionModal(); });
+
+        // Scheduled cancel: ends-on only, never also Renews on.
+        await grantPlus(page, { sessionId: SESSION_ID, subscriptionId: SUB_ID, periodEnd: PERIOD_END, scheduled: true });
+        await showSubUI();
+        const canceled = await readLines();
+        a.ok(canceled.section, 'Manage Membership stays visible when cancel is scheduled');
+        a.ok(canceled.endsVis && /Plus ends on December 23, 2026/.test(canceled.endsOn), 'Scheduled cancel shows Plus ends on date: ' + JSON.stringify(canceled));
+        a.ok(!canceled.renewsVis && !canceled.renewsOn, 'Scheduled cancel must not also show Renews on: ' + JSON.stringify(canceled));
+        await page.evaluate(() => { if (typeof closeSubscriptionModal === 'function') closeSubscriptionModal(); });
+
+        // Active Plus with no known period end: show nothing (never guess).
+        await grantPlus(page, { sessionId: SESSION_ID, subscriptionId: SUB_ID, periodEnd: 0, scheduled: false });
+        await showSubUI();
+        const noDate = await readLines();
+        a.ok(noDate.section, 'Manage Membership is shown even when the period end is unknown');
+        a.ok(!noDate.renewsVis && !noDate.renewsOn, 'Active Plus with no date does not show Renews on: ' + JSON.stringify(noDate));
+        a.ok(!noDate.endsVis && !noDate.endsOn, 'Active Plus with no date does not show ends-on: ' + JSON.stringify(noDate));
+        await page.evaluate(() => { if (typeof closeSubscriptionModal === 'function') closeSubscriptionModal(); });
+
+        // Non-subscriber: cancel section and both date lines stay hidden.
+        await page.evaluate(() => {
+          const cur = state.currentUser;
+          cur.isVerified = false;
+          cur.isPlus = false;
+          cur.isBusinessPlus = false;
+          cur.subscriptionStatus = '';
+          cur.stripeSessionId = '';
+          cur.stripeSubscriptionId = '';
+          cur.stripeCurrentPeriodEnd = 0;
+          cur.stripeCancelAtPeriodEnd = false;
+          if (typeof updateSubscriptionModalUI === 'function') updateSubscriptionModalUI();
+        });
+        await showSubUI();
+        const none = await readLines();
+        a.ok(!none.section, 'Non-subscriber does not see Manage Membership: ' + JSON.stringify(none));
+        a.ok(!none.renewsVis && !none.renewsOn, 'Non-subscriber does not see Renews on: ' + JSON.stringify(none));
+        a.ok(!none.endsVis && !none.endsOn, 'Non-subscriber does not see ends-on: ' + JSON.stringify(none));
+        await page.evaluate(() => { if (typeof closeSubscriptionModal === 'function') closeSubscriptionModal(); });
+
+        // Active Business Plus with a date also gets Renews on, not ends-on.
+        await page.evaluate((opts) => {
+          const cur = state.currentUser;
+          cur.isVerified = false;
+          cur.isPlus = false;
+          cur.isBusinessPlus = true;
+          cur.subscriptionStatus = 'active';
+          cur.stripeSessionId = opts.sessionId;
+          cur.stripeSubscriptionId = opts.subscriptionId;
+          cur.stripeBusinessSessionId = opts.sessionId;
+          cur.stripeBusinessSubscriptionId = opts.subscriptionId;
+          cur.stripeCurrentPeriodEnd = opts.periodEnd;
+          cur.stripeCancelAtPeriodEnd = false;
+        }, { sessionId: SESSION_ID, subscriptionId: SUB_ID, periodEnd: PERIOD_END });
+        await showSubUI();
+        const biz = await readLines();
+        a.ok(biz.section, 'Manage Membership is shown for an active Business Plus subscriber');
+        a.ok(biz.renewsVis && biz.renewsOn === 'Renews on December 23, 2026', 'Active Business Plus shows Renews on the formatted date: ' + JSON.stringify(biz));
+        a.ok(!biz.endsVis && !biz.endsOn, 'Active Business Plus does not show the ends-on line: ' + JSON.stringify(biz));
+        await page.evaluate(() => { if (typeof closeSubscriptionModal === 'function') closeSubscriptionModal(); });
       }
     }
   ]

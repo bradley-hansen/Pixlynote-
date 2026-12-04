@@ -46061,6 +46061,17 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
           endsOn.classList.add('hidden');
         }
       }
+      const renewsOn = document.getElementById('sub-renews-on');
+      if (renewsOn) {
+        const showRenews = (isActive || isBizPlus) && !scheduled && !!dateStr;
+        if (showRenews) {
+          renewsOn.textContent = 'Renews on ' + dateStr;
+          renewsOn.classList.remove('hidden');
+        } else {
+          renewsOn.textContent = '';
+          renewsOn.classList.add('hidden');
+        }
+      }
       if (cancelBtn) {
         const hideCancel = !hasRef || scheduled;
         cancelBtn.classList.toggle('hidden', hideCancel);
@@ -47883,6 +47894,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
           <div class="space-y-1">
             <h4 class="text-xs font-extrabold text-neutral-900">Manage Membership</h4>
             <p id="sub-cancel-copy" class="text-[11px] text-neutral-500 leading-relaxed">Your Pixlynote Plus subscription is currently active. Cancel anytime. You'll keep Plus until the end of the period you already paid for; this is not a refund.</p>
+            <p id="sub-renews-on" class="hidden text-xs font-bold text-neutral-800 leading-relaxed"></p>
             <p id="sub-cancel-ends-on" class="hidden text-xs font-bold text-rose-700 leading-relaxed"></p>
           </div>
           <button
