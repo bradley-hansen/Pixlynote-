@@ -2871,6 +2871,9 @@
           </div>
         </div>
 
+        <!-- System AI label: in normal document flow, never over Promote/Edit/Delete or other controls. Hidden when there is no label. -->
+        <div id="modal-ai-label-slot" hidden class="px-3.5 py-2 flex items-center flex-shrink-0 w-full"></div>
+
         <!-- Scrollable Caption & Comments -->
         <div class="flex-1 overflow-y-auto p-3.5 space-y-3.5 text-xs" id="modal-comments-list">
           <!-- Injected dynamically -->
@@ -10936,12 +10939,19 @@ function syncLikedStateToPosts() {
     function pixlyAiLabelPillHtml(v, variant) {
       var text = pixlyAiLabelText(v);
       if (!text) return '';
-      var tile = variant !== 'full';
-      var pos = variant === 'above-bar' ? 'left:5px;bottom:34px' : (tile ? 'left:4px;top:4px' : 'left:8px;top:8px');
       var title = v === 'ai'
         ? 'Applied automatically by Pixlynote: this photo\u2019s file data says it was made or edited with AI.'
         : 'Applied automatically by Pixlynote: an automatic check thinks this photo is likely AI-generated. It can be wrong.';
-      return '<span class="pixly-ai-label" data-ai-label="' + v + '" role="note" aria-label="' + text + '" title="' + title + '" style="position:absolute;' + pos + ';z-index:15;pointer-events:none;display:inline-flex;align-items:center;white-space:nowrap;padding:' + (tile ? '1px 6px' : '3px 9px') + ';border-radius:9999px;background:rgba(17,17,17,.74);color:#fff;font:600 ' + (tile ? '9px' : '11px') + '/1.35 system-ui,-apple-system,sans-serif;letter-spacing:.01em;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)">' + text + '</span>';
+      var base = 'display:inline-flex;align-items:center;white-space:nowrap;border-radius:9999px;background:rgba(17,17,17,.74);color:#fff;letter-spacing:.01em;font-family:system-ui,-apple-system,sans-serif;font-weight:600;';
+      // 'flow' sits in normal document flow (post pop-up slot). Everything else is a photo badge:
+      // top-left on feed/profile/visitor/saved (no controls there); above-bar on Explore/Liked so the
+      // pill stays above the bottom author bar and clear of Explore's top-left Save button.
+      if (variant === 'flow') {
+        return '<span class="pixly-ai-label" data-ai-label="' + v + '" role="note" aria-label="' + text + '" title="' + title + '" style="position:static;' + base + 'padding:3px 9px;font-size:11px;line-height:1.35">' + text + '</span>';
+      }
+      var tile = variant !== 'full';
+      var pos = variant === 'above-bar' ? 'left:5px;bottom:34px' : (tile ? 'left:4px;top:4px' : 'left:8px;top:8px');
+      return '<span class="pixly-ai-label" data-ai-label="' + v + '" role="note" aria-label="' + text + '" title="' + title + '" style="position:absolute;' + pos + ';z-index:15;pointer-events:none;' + base + 'padding:' + (tile ? '1px 6px' : '3px 9px') + ';font-size:' + (tile ? '9px' : '11px') + ';line-height:1.35;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)">' + text + '</span>';
     }
     // Every place a post photo is drawn: [selector, variant]. The pill is painted onto whatever is on screen, so feed, profile grid,
     // visitor profile grid, Explore, Saved, Liked and the post pop-up all stay in step without touching each template.
@@ -10961,14 +10971,32 @@ function syncLikedStateToPosts() {
           });
         });
         var modal = document.getElementById('modal-post-detail');
-        var img = document.getElementById('modal-post-img');
-        var host = img && img.parentElement;
-        if (host) {
-          var mv = (modal && !modal.classList.contains('hidden')) ? (window._pixlyAiLabels.get(String(modal.getAttribute('data-post-id'))) || '') : '';
-          var mex = host.querySelector(':scope > .pixly-ai-label');
+        var slot = document.getElementById('modal-ai-label-slot');
+        var imgHost = document.getElementById('modal-post-img');
+        imgHost = imgHost && imgHost.parentElement;
+        if (imgHost) {
+          var leftover = imgHost.querySelector(':scope > .pixly-ai-label');
+          if (leftover) leftover.remove();
+        }
+        if (slot) {
+          var mv = (modal && !modal.classList.contains('hidden') && modal.style.display !== 'none')
+            ? (window._pixlyAiLabels.get(String(modal.getAttribute('data-post-id'))) || '') : '';
+          var mex = slot.querySelector(':scope > .pixly-ai-label');
           if (!(mex && mex.getAttribute('data-ai-label') === mv)) {
             if (mex) mex.remove();
-            if (mv) host.insertAdjacentHTML('beforeend', pixlyAiLabelPillHtml(mv, 'full'));
+            if (mv) slot.insertAdjacentHTML('beforeend', pixlyAiLabelPillHtml(mv, 'flow'));
+          }
+          if (mv) {
+            slot.classList.remove('hidden');
+            slot.removeAttribute('hidden');
+            slot.hidden = false;
+            slot.style.display = 'flex';
+          } else {
+            slot.classList.add('hidden');
+            slot.setAttribute('hidden', '');
+            slot.hidden = true;
+            slot.style.display = 'none';
+            slot.innerHTML = '';
           }
         }
       } catch (e) {}
@@ -20218,7 +20246,8 @@ function syncLikedStateToPosts() {
 
       const modal = document.getElementById('modal-post-detail');
       const authorAvatarSrc = getPostAuthorAvatar(post);
-      document.getElementById('modal-post-img').src = post.image;
+      const postImg = document.getElementById('modal-post-img');
+      if (postImg) { postImg.src = post.image; postImg.classList.remove('hidden'); postImg.style.display = ''; }
       document.getElementById('modal-post-author').textContent = post.author;
       if (typeof paintAuthorBadgeMount === 'function') paintAuthorBadgeMount('modal-post-author-badges', post.author);
       { const lEl = document.getElementById('modal-post-author-label'); if (lEl) lEl.innerHTML = (typeof profileLabelPillHtml === 'function') ? profileLabelPillHtml(post.author) : ''; }
@@ -20427,6 +20456,7 @@ function syncLikedStateToPosts() {
       `;
 
       modal.classList.remove('hidden'); modal.style.display = 'flex'; modal.style.display = 'flex';
+      if (typeof pixlyPaintAiLabels === 'function') { try { pixlyPaintAiLabels(); } catch (e) {} }
       if (typeof observePostViewTargets === 'function') observePostViewTargets();
     }
 
@@ -20436,6 +20466,7 @@ function syncLikedStateToPosts() {
         postModalEl.classList.add('hidden');
         postModalEl.style.display = 'none';
         postModalEl.removeAttribute('data-post-id');
+        if (typeof pixlyPaintAiLabels === 'function') { try { pixlyPaintAiLabels(); } catch (e) {} }
       }
       state.currentModalPostId = null;
       renderFeed();

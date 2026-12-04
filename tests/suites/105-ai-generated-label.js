@@ -90,16 +90,90 @@ async function labelsOnScreen(page, id) {
     const txt = (el) => (el ? el.textContent.trim() : null);
     const q = (sel) => txt(document.querySelector(sel + ' .pixly-ai-label'));
     const modal = document.getElementById('modal-post-detail');
-    const mimg = document.getElementById('modal-post-img');
-    const mEl = mimg && mimg.parentElement ? mimg.parentElement.querySelector(':scope > .pixly-ai-label') : null;
+    const mEl = document.querySelector('#modal-ai-label-slot .pixly-ai-label');
+    const open = modal && !modal.classList.contains('hidden') && modal.style.display !== 'none';
     return {
       feed: q('.post-image-wrapper[data-post-id="' + pid + '"]'),
       grid: q('.profile-post-tile[data-post-id="' + pid + '"]'),
-      modal: modal && !modal.classList.contains('hidden') ? txt(mEl) : undefined,
+      modal: open ? txt(mEl) : undefined,
       total: document.querySelectorAll('.pixly-ai-label').length
     };
   }, id);
 }
+// The pop-up pill is in normal flow (its own row under the author/Promote/Edit/Delete header).
+// Its box must not intersect any visible control in the modal, at the current viewport.
+async function assertPillClearsModalButtons(page, a, label) {
+  const info = await page.evaluate(() => {
+    const modal = document.getElementById('modal-post-detail');
+    const slot = document.getElementById('modal-ai-label-slot');
+    const pill = slot && slot.querySelector('.pixly-ai-label');
+    if (!modal || !pill) return { ok: false, reason: 'no pill in the pop-up slot' };
+    const pr = pill.getBoundingClientRect();
+    if (pr.width < 4 || pr.height < 4) return { ok: false, reason: 'pill not visible', pill: { x: pr.x, y: pr.y, w: pr.width, h: pr.height } };
+    const controls = [...modal.querySelectorAll('button, a, [role="button"], input, textarea, select')].filter((el) => {
+      if (pill === el || pill.contains(el)) return false;
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0 || el.hidden) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    });
+    const hits = controls.map((el) => {
+      const r = el.getBoundingClientRect();
+      const overlap = !(pr.right <= r.left || pr.left >= r.right || pr.bottom <= r.top || pr.top >= r.bottom);
+      return overlap ? { id: el.id || '', cls: String(el.className || '').slice(0, 80), text: (el.textContent || '').trim().slice(0, 40), box: { x: r.x, y: r.y, w: r.width, h: r.height } } : null;
+    }).filter(Boolean);
+    const onImage = !!document.getElementById('modal-post-img')?.parentElement?.querySelector(':scope > .pixly-ai-label');
+    const ownBtns = ['btn-modal-promote-post', 'btn-modal-edit-post', 'btn-modal-delete-post'].map((id) => {
+      const el = document.getElementById(id);
+      const r = el ? el.getBoundingClientRect() : { width: 0, height: 0 };
+      const cs = el ? getComputedStyle(el) : null;
+      const visible = !!(el && cs && cs.display !== 'none' && !el.classList.contains('hidden') && r.width > 0 && r.height > 0);
+      return { id, visible, box: { x: r.x, y: r.y, w: r.width, h: r.height } };
+    });
+    return {
+      ok: hits.length === 0 && !onImage,
+      reason: onImage ? 'pill is still painted on the photo (would overlay controls)' : (hits.length ? 'pill overlaps a control' : ''),
+      hits,
+      ownBtns,
+      pill: { x: pr.x, y: pr.y, w: pr.width, h: pr.height, text: pill.textContent.trim() },
+      slotInFlow: !!(slot && getComputedStyle(slot).position === 'static' && getComputedStyle(pill).position === 'static')
+    };
+  });
+  a.ok(info.ok, (label || 'pop-up pill must not overlap any button') + ': ' + JSON.stringify(info));
+  a.ok(info.slotInFlow, 'pop-up pill is in normal document flow, not absolutely positioned');
+  const missing = (info.ownBtns || []).filter((b) => !b.visible).map((b) => b.id);
+  a.ok(missing.length === 0, 'own-post Promote/Edit/Delete are visible so the overlap check is real: ' + JSON.stringify(info.ownBtns));
+  return info;
+}
+async function openLabeledPopup(page, id) {
+  // tests/run.js calls closeOverlays() before each test, which adds .hidden + display:none
+  // to every [id^="modal-"] node — including #modal-post-img and #modal-ai-label-slot.
+  // The app's CSS `.hidden { display: none !important }` would keep those invisible after
+  // openPostDetailModal only unhides the root. Restore inner parts, then open (which
+  // re-applies intentional hides such as an empty location).
+  await page.evaluate((pid) => {
+    if (typeof closePostDetailModal === 'function') { try { closePostDetailModal(); } catch (e) {} }
+    const modal = document.getElementById('modal-post-detail');
+    if (modal) {
+      modal.querySelectorAll('[id^="modal-"]').forEach((el) => {
+        el.classList.remove('hidden');
+        if (el.style && el.style.display === 'none') el.style.display = '';
+      });
+    }
+    openPostDetailModal(pid);
+    if (typeof pixlyPaintAiLabels === 'function') pixlyPaintAiLabels();
+  }, id);
+  await page.waitForFunction(() => {
+    const modal = document.getElementById('modal-post-detail');
+    const slot = document.getElementById('modal-ai-label-slot');
+    const pill = slot && slot.querySelector('.pixly-ai-label');
+    if (!modal || !pill || modal.classList.contains('hidden') || modal.style.display === 'none' || slot.hidden || slot.classList.contains('hidden')) return false;
+    const r = pill.getBoundingClientRect();
+    return r.width >= 4 && r.height >= 4;
+  }, null, { timeout: 6000 });
+  await settle(page, 250);
+}
+
 async function settle(page, ms) { await page.waitForTimeout(ms || 250); }
 async function showEverywhere(page, id) {
   await page.evaluate(() => { switchMainTab('feed'); renderFeed(); renderProfile(); });
@@ -168,9 +242,9 @@ module.exports = {
         a.equal(where.feed, 'AI-generated', 'label on the feed card');
         a.equal(where.grid, 'AI-generated', 'label on the profile grid tile');
         a.equal(where.modal, 'AI-generated', 'label on the post pop-up');
-        // screenshot of the labeled post at phone width
         require('fs').mkdirSync(SHOTS, { recursive: true });
         await h.hideToasts(page);
+        await page.setViewportSize({ width: 390, height: 844 });
         await page.evaluate(() => { try { closePostDetailModal(); } catch (e) {} switchMainTab('feed'); renderFeed(); });
         await settle(page, 300);
         const card = page.locator('.post-card[data-post-id="' + id + '"]');
@@ -179,6 +253,15 @@ module.exports = {
         await page.evaluate(() => { switchMainTab('profile'); renderProfile(); });
         await settle(page, 300);
         await page.screenshot({ path: path.join(SHOTS, 'labeled-post-profile-grid-phone-390.png') });
+        await openLabeledPopup(page, id);
+        await h.hideToasts(page);
+        await assertPillClearsModalButtons(page, a, 'AI-generated pop-up at 390px');
+        await page.screenshot({ path: path.join(SHOTS, 'labeled-post-popup-phone-390.png') });
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await openLabeledPopup(page, id);
+        await assertPillClearsModalButtons(page, a, 'AI-generated pop-up at 1280px');
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.evaluate(() => { try { closePostDetailModal(); } catch (e) {} });
       }
     },
     {
@@ -221,16 +304,25 @@ module.exports = {
         const where = await showEverywhere(page, id);
         a.equal(where.feed, 'Likely AI-generated'); a.equal(where.grid, 'Likely AI-generated'); a.equal(where.modal, 'Likely AI-generated');
         await h.hideToasts(page);
-        await page.evaluate(() => { switchMainTab('feed'); renderFeed(); });
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.evaluate(() => { try { closePostDetailModal(); } catch (e) {} switchMainTab('feed'); renderFeed(); });
         await settle(page, 300);
         require('fs').mkdirSync(SHOTS, { recursive: true });
         await page.screenshot({ path: path.join(SHOTS, 'likely-ai-label-feed-phone-390.png') });
-        await page.evaluate((pid) => openPostDetailModal(pid), id);
+        await page.evaluate(() => { switchMainTab('profile'); renderProfile(); });
         await settle(page, 300);
+        await page.screenshot({ path: path.join(SHOTS, 'likely-ai-label-profile-grid-phone-390.png') });
+        await openLabeledPopup(page, id);
+        await h.hideToasts(page);
+        await assertPillClearsModalButtons(page, a, 'Likely AI-generated pop-up at 390px');
         await page.screenshot({ path: path.join(SHOTS, 'likely-ai-label-popup-phone-390.png') });
-        await page.evaluate(() => closePostDetailModal());
-        const title = await page.evaluate(() => { const el = document.querySelector('.pixly-ai-label'); return el ? el.getAttribute('title') : ''; });
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await openLabeledPopup(page, id);
+        await assertPillClearsModalButtons(page, a, 'Likely AI-generated pop-up at 1280px');
+        await page.setViewportSize({ width: 390, height: 844 });
+        const title = await page.evaluate(() => { const el = document.querySelector('#modal-ai-label-slot .pixly-ai-label'); return el ? el.getAttribute('title') : ''; });
         a.ok(/can be wrong/i.test(title), 'the tooltip says the check can be wrong: ' + title);
+        await page.evaluate(() => { try { closePostDetailModal(); } catch (e) {} });
       }
     },
     {
