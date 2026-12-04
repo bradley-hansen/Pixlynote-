@@ -1,9 +1,9 @@
 'use strict';
 
 /**
- * COS-86 follow-up: the AI check result shows in the Create post wizard BEFORE posting.
+ * COS-86 follow-up: the AI check result shows in the Create post wizard BEFORE posting. FILE LABELS ONLY: no image model, no Google call.
  *  - after a photo is chosen (upload and camera inputs, and a draft photo) the wizard shows "Checking..." and then one of:
- *    "No AI detected" / "This photo will be labeled AI-generated (metadata)" / "Likely AI-generated: this photo will be labeled"
+ *    "No AI label found in this photo's file info" / "This photo will be labeled AI-generated (metadata)"
  *    or, when the check cannot run, "Couldn't check, it will be checked after posting" (never blocks posting)
  *  - the answer comes from the REAL pre-check decision code (tools/ai-scan/ai_check_module.js) run on what the app really sent,
  *    and it equals what the after-posting scan then decides for the same photo; the label then shows in the post viewer
@@ -19,7 +19,7 @@ const M = new Function('GEMINI_MODELS', 'DAY', 'HOUR', 'fsVal', 'fsGetDocAdmin',
 const FIX = path.join(__dirname, '..', 'fixtures', 'ai-scan');
 const clean = fs.readFileSync(path.join(FIX, 'clean.jpg'));
 const marked = fs.readFileSync(path.join(FIX, 'ai-marked.jpg'));
-const SHOTS = path.join(__dirname, '..', '..', 'shots', 'ai-precheck');
+const SHOTS = process.env.AI_PRECHECK_SHOTS || path.join(__dirname, '..', '..', 'shots', 'ai-precheck');
 const file = (name, buf, mime) => ({ name, mimeType: mime || 'image/jpeg', buffer: buf });
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const settle = (page, ms) => page.waitForTimeout(ms || 250);
@@ -51,7 +51,7 @@ async function installRoutes(page, server) {
     if (server.mode === 'html') return route.fulfill({ status: 200, headers: CORS, contentType: 'text/html', body: '<html>oops</html>' });
     if (body.idToken !== 'test-id-token') return route.fulfill({ status: 401, headers: CORS, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'sign_in_required' }) });
     const head = body.head ? new Uint8Array(Buffer.from(body.head, 'base64')) : null;
-    const r = await M.aiCheckCore({ vision: visionFor(), log() {} }, { image: body.image, head });
+    const r = await M.aiCheckCore({ log() {} }, { image: body.image, head });
     return route.fulfill({ status: r.status, headers: CORS, contentType: 'application/json', body: JSON.stringify(r.body) });
   });
   await page.route('**/ai/scan-post', async (route) => {
@@ -135,8 +135,8 @@ async function setup(page, h, vp) {
 }
 
 const T = {
-  checking: 'Checking this photo for AI\u2026', clear: 'No AI detected', ai: 'This photo will be labeled AI-generated (metadata)',
-  likely: 'Likely AI-generated: this photo will be labeled', unavailable: 'Couldn\u2019t check, it will be checked after posting'
+  checking: 'Checking this photo for AI\u2026', clear: 'No AI label found in this photo\u2019s file info', ai: 'This photo will be labeled AI-generated (metadata)',
+  unavailable: 'Couldn\u2019t check, it will be checked after posting'
 };
 
 module.exports = {
@@ -158,7 +158,7 @@ module.exports = {
       }
     },
     {
-      name: 'AI pre-check: an ordinary photo shows "Checking..." and then "No AI detected" (upload path), request carries the photo + original header + token only',
+      name: 'AI pre-check: an ordinary photo shows "Checking..." and then "No AI label found in this photo file info" (upload path), request carries the photo + original header + token only',
       accounts: ['personal'],
       covers: [],
       async run({ page, h, a }) {
@@ -186,7 +186,7 @@ module.exports = {
       }
     },
     {
-      name: 'AI pre-check: a photo whose file data says AI shows "will be labeled AI-generated (metadata)" with no vision call; the same label then shows in the post viewer',
+      name: 'AI pre-check: a photo whose file data says AI shows "will be labeled AI-generated (metadata)" from the file labels alone; the same label then shows in the post viewer',
       accounts: ['personal'],
       covers: [],
       async run({ page, h, a }) {
@@ -195,7 +195,7 @@ module.exports = {
         await pickUpload(page, file('from-an-ai-tool.jpg', marked));
         await waitState(page, 'ai');
         a.equal((await pre(page)).head, T.ai);
-        a.equal(server.visionCalls, 0, 'metadata decides, no vision call');
+        a.equal(server.visionCalls, 0, 'file labels decide, no image model');
         await shot(h, page, 'wizard-ai-metadata-phone-390.png');
         await page.setViewportSize({ width: 1366, height: 800 }); await settle(page, 200);
         await shot(h, page, 'wizard-ai-metadata-laptop-1366.png');
@@ -214,25 +214,20 @@ module.exports = {
       }
     },
     {
-      name: 'AI pre-check: a clean photo the vision check scores high shows "Likely AI-generated: this photo will be labeled"; after posting the scan agrees and the viewer shows "Likely AI-generated"',
+      name: 'AI pre-check: a photo with no file labels is NEVER called AI by the wizard, even when an image model would flag it (no model is used, nothing but the photo, header and token is sent)',
       accounts: ['personal'],
       covers: [],
       async run({ page, h, a }) {
         const server = await setup(page, h); server.vision = 'ai';
         await openWizard(page);
         await pickUpload(page, file('looks-generated.jpg', clean));
-        await waitState(page, 'likely');
-        a.equal((await pre(page)).head, T.likely);
-        await shot(h, page, 'wizard-likely-ai-phone-390.png');
-        await page.setViewportSize({ width: 1366, height: 800 }); await settle(page, 200); await shot(h, page, 'wizard-likely-ai-laptop-1366.png');
-        await page.setViewportSize({ width: 390, height: 844 });
-        const id = await postIt(page);
-        await page.waitForFunction((pid) => window._pixlyAiLabels && window._pixlyAiLabels.get(pid) === 'likely', id, { timeout: 8000 });
-        await page.evaluate(({ pid, f }) => window.applyCustomPostsFromRemote([Object.assign({}, window.__fakeDocs[pid], f)], { fromPostDocs: true }), { pid: id, f: server.fields[id] });
-        a.equal(await viewerPill(page, id), 'Likely AI-generated');
-        await h.hideToasts(page); await settle(page, 250);
-        await page.screenshot({ path: path.join(SHOTS, 'viewer-likely-ai-phone-390.png') });
-        await page.evaluate(() => { try { closePostDetailModal(); } catch (e) {} });
+        await waitState(page, 'clear');
+        const p = await pre(page);
+        a.equal(p.head, T.clear); a.ok(!/likely|ai-generated/i.test(p.head), 'never claims "likely" or "AI-generated"');
+        a.ok(/can still be AI-made/.test(p.text), 'says honestly what this check cannot see: ' + p.text);
+        a.equal(server.visionCalls, 0, 'no image model was asked');
+        a.equal(Object.keys(server.check[0]).sort().join(','), 'head,idToken,image');
+        await page.evaluate(() => closeCreatePostModal());
       }
     },
     {
@@ -249,15 +244,15 @@ module.exports = {
       }
     },
     {
-      name: 'AI pre-check FAILURE: unreachable / error / non-JSON / vision down / not signed in => "Couldn\'t check, it will be checked after posting", the post still goes through and the after-posting scan still runs',
+      name: 'AI pre-check FAILURE: unreachable / error / non-JSON / not signed in => "Couldn\'t check, it will be checked after posting", the post still goes through and the after-posting scan still runs',
       accounts: ['personal'],
       covers: [],
       async run({ page, h, a }) {
         const server = await setup(page, h);
         let idx = 0;
-        for (const mode of ['abort', 'down', 'html', 'visionfail', 'notoken']) {
-          server.mode = mode === 'visionfail' ? 'ok' : (mode === 'notoken' ? 'ok' : mode);
-          server.vision = mode === 'visionfail' ? 'fail' : 'clean';
+        for (const mode of ['abort', 'down', 'html', 'notoken']) {
+          server.mode = mode === 'notoken' ? 'ok' : mode;
+          server.vision = 'clean';
           if (mode === 'notoken') await page.evaluate(() => { window.firebase.auth.currentUser.getIdToken = async () => { throw new Error('offline'); }; });
           else await page.evaluate(() => { window.firebase.auth.currentUser.getIdToken = async () => 'test-id-token'; });
           await openWizard(page);

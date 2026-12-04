@@ -11174,18 +11174,17 @@ function syncLikedStateToPosts() {
       return idToken || '';
     }
     // ---- AI check BEFORE posting (Create post wizard, Post tab) ----
-    // Asks the Worker (/ai/check-image) the same question the after-posting scan asks: file metadata first, then one vision check, same
-    // threshold. Nothing is stored. The result is shown under the photo so the person can double check; it never blocks or delays posting,
-    // and the label that counts is still decided by the Worker after the post is saved. Stories and highlights are not labeled, so the
-    // result is only shown on the Post tab.
+    // Asks the Worker (/ai/check-image) the same question the after-posting scan asks: do the photo's own file labels (C2PA / IPTC / XMP)
+    // say it was made or edited with AI? File labels ONLY: no image model, nothing is sent to Google, nothing is stored. The result is shown
+    // under the photo so the person can double check; it never blocks or delays posting, and the label that counts is still decided by the
+    // Worker after the post is saved. Stories and highlights are not labeled, so the result is only shown on the Post tab.
     var PIXLY_AI_PRE_MAX_URL = 1230000;
-    window._pixlyAiPre = null;            // { url, state: 'checking'|'clear'|'ai'|'likely'|'unavailable' }
+    window._pixlyAiPre = null;            // { url, state: 'checking'|'clear'|'ai'|'unavailable' }
     var _pixlyAiPreSeq = 0, _pixlyAiPreCache = window._pixlyAiPreCache = []; // newest 4 decided answers, keyed by photo + header (so re-picking the same photo does not ask again)
     function pixlyAiPreTexts(st) {
       if (st === 'checking') return { head: 'Checking this photo for AI\u2026', sub: '' };
-      if (st === 'clear') return { head: 'No AI detected', sub: 'Checked automatically. It is checked again after you post.' };
-      if (st === 'ai') return { head: 'This photo will be labeled AI-generated (metadata)', sub: 'Its file data says it was made or edited with AI. The label is applied automatically when you post.' };
-      if (st === 'likely') return { head: 'Likely AI-generated: this photo will be labeled', sub: 'An automatic check thinks it may be AI-made. It can be wrong. The label is applied automatically when you post.' };
+      if (st === 'clear') return { head: 'No AI label found in this photo\u2019s file info', sub: 'Only the labels saved inside the photo file are checked, so a photo with no label can still be AI-made. It is checked again after you post.' };
+      if (st === 'ai') return { head: 'This photo will be labeled AI-generated (metadata)', sub: 'Its file labels say it was made or edited with AI. The label is applied automatically when you post.' };
       return { head: 'Couldn\u2019t check, it will be checked after posting', sub: 'You can still post.' };
     }
     function pixlyRenderAiPrecheck() {
@@ -11202,12 +11201,12 @@ function syncLikedStateToPosts() {
       }
       if (el.getAttribute('data-state') === p.state && !el.hidden) return;
       var t = pixlyAiPreTexts(p.state);
-      var tone = p.state === 'ai' || p.state === 'likely' ? 'border-neutral-300 bg-neutral-100 text-neutral-900'
+      var tone = p.state === 'ai' ? 'border-neutral-300 bg-neutral-100 text-neutral-900'
         : p.state === 'clear' ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
         : p.state === 'checking' ? 'border-neutral-200 bg-neutral-50 text-neutral-600' : 'border-amber-200 bg-amber-50 text-amber-800';
       var icon = p.state === 'checking' ? '<span class="inline-block w-3.5 h-3.5 rounded-full border-2 border-neutral-300 border-t-neutral-600 flex-shrink-0 mt-0.5 animate-spin"></span>'
         : p.state === 'clear' ? '<span class="flex-shrink-0 font-bold">\u2713</span>'
-        : (p.state === 'ai' || p.state === 'likely') ? '<span class="flex-shrink-0" aria-hidden="true">\u2728</span>' : '<span class="flex-shrink-0 font-bold">!</span>';
+        : p.state === 'ai' ? '<span class="flex-shrink-0" aria-hidden="true">\u2728</span>' : '<span class="flex-shrink-0 font-bold">!</span>';
       el.className = 'rounded-lg border px-3 py-2 text-xs ' + tone;
       el.setAttribute('data-state', p.state);
       el.innerHTML = '<div class="flex items-start gap-2">' + icon + '<div class="min-w-0"><div class="font-semibold" data-ai-pre-head></div>'
@@ -11239,7 +11238,7 @@ function syncLikedStateToPosts() {
         } catch (e) { data = null; } finally { if (timer) clearTimeout(timer); }
         if (seq !== _pixlyAiPreSeq) return;
         var st = 'unavailable';
-        if (data && data.ok === true && data.checked === true) st = data.label === 'ai' ? 'ai' : (data.label === 'likely' ? 'likely' : 'clear');
+        if (data && data.ok === true && data.checked === true) st = data.label === 'ai' ? 'ai' : 'clear'; // only a file label counts here; any other answer (an older Worker may still say 'likely') is shown as no label found
         if (st !== 'unavailable') { _pixlyAiPreCache.push({ url: dataUrl, head: headB64 || '', state: st }); if (_pixlyAiPreCache.length > 4) _pixlyAiPreCache.shift(); }
         pixlyAiPreSet(dataUrl, st);
       } catch (e) {
