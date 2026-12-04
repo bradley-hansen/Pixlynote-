@@ -3048,9 +3048,10 @@
           <!-- Image preview container -->
           <div id="create-preview-box" class="w-full h-64 rounded-xl bg-neutral-100 border-2 border-dashed border-neutral-300 flex items-center justify-center overflow-hidden relative cursor-pointer group">
             <img id="create-preview-img" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0MDAgNDAwIiB3aWR0aD0iMTAwJSIgaGVpZ2h0PSIxMDAlIj48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9ImdyYWRfbW9yYWluZSIgeDE9IjAlIiB5MT0iMCUiIHgyPSIwJSIgeTI9IjEwMCUiPjxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiMwZWE1ZTkiLz48c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiMwMzY5YTEiLz48L2xpbmVhckdyYWRpZW50PjwvZGVmcz48cmVjdCB3aWR0aD0iNDAwIiBoZWlnaHQ9IjQwMCIgZmlsbD0idXJsKCNncmFkX21vcmFpbmUpIi8+PGNpcmNsZSBjeD0iMjgwIiBjeT0iMTQwIiByPSI0NSIgZmlsbD0iI2ZlZjA4YSIgb3BhY2l0eT0iMC44NSIvPjxjaXJjbGUgY3g9IjI4MCIgY3k9IjE0MCIgcj0iNjUiIGZpbGw9IiNmZWYwOGEiIG9wYWNpdHk9IjAuMjUiLz48cG9seWdvbiBwb2ludHM9IjAsMjYwIDExMCwxNzAgMjMwLDIyMCAzNDAsMTYwIDQwMCwyMTAgNDAwLDQwMCAwLDQwMCIgZmlsbD0iIzAyODRjNyIgb3BhY2l0eT0iMC42Ii8+PHBvbHlnb24gcG9pbnRzPSIwLDMxMCAxNTAsMjMwIDI4MCwyODAgNDAwLDI0MCA0MDAsNDAwIDAsNDAwIiBmaWxsPSIjMDM2OWExIiBvcGFjaXR5PSIwLjk1Ii8+PC9zdmc+" alt="Preview" class="max-w-full max-h-full w-auto h-auto object-contain">
-            <div class="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition flex items-center justify-center">
+            <div class="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition flex items-center justify-center pointer-events-none">
               <span class="px-3 py-1.5 bg-white/90 text-neutral-900 font-semibold text-xs rounded-lg shadow-sm">Tap to change</span>
             </div>
+            <button type="button" id="btn-create-preview-remove" hidden aria-label="Remove photo" title="Remove photo" class="absolute bottom-2 right-2 z-20 w-8 h-8 rounded-full bg-black/65 hover:bg-black/80 text-white text-lg leading-none font-semibold flex items-center justify-center cursor-pointer shadow-sm" onclick="event.preventDefault(); event.stopPropagation(); if (typeof removeCreateWizardPhoto === 'function') removeCreateWizardPhoto(event);">&times;</button>
           </div>
           <!-- AI check result for the chosen photo (post tab only). Informational: it never blocks posting. -->
           <div id="create-ai-precheck" hidden role="status" aria-live="polite" data-state="" class="rounded-lg border px-3 py-2 text-xs"></div>
@@ -10775,6 +10776,76 @@ function syncLikedStateToPosts() {
       }
       return 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxIiBoZWlnaHQ9IjEiPjwvc3ZnPg==';
     }
+    function createPreviewIsPlaceholderSrc(src) {
+      if (!src || typeof src !== 'string') return true;
+      const ph = getCreatePreviewPlaceholderSrc();
+      return !!(ph && src === ph);
+    }
+    function createWizardPreviewShowsPhoto() {
+      const prevImg = document.getElementById('create-preview-img');
+      const src = prevImg ? (prevImg.getAttribute('src') || '') : '';
+      return !createPreviewIsPlaceholderSrc(src);
+    }
+    function createWizardPublishBlocked() {
+      return !!(state && state.createWizardPhotoCleared) && !((state && state.selectedCreateImage) || '');
+    }
+    function syncCreatePreviewRemoveBtn() {
+      const btn = document.getElementById('btn-create-preview-remove');
+      if (btn) {
+        if (createWizardPreviewShowsPhoto()) btn.removeAttribute('hidden');
+        else btn.setAttribute('hidden', '');
+      }
+      const blocked = createWizardPublishBlocked();
+      const busy = (typeof isCreatingPost !== 'undefined' && isCreatingPost);
+      ['btn-submit-post', 'btn-submit-story', 'btn-submit-highlight'].forEach(function (id) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        if (blocked) el.disabled = true;
+        else if (!busy) el.disabled = false;
+      });
+    }
+    function clearCreateWizardPhotoArtifacts() {
+      try { window._pixlyAiHead = null; } catch (e) {}
+      try { window._pixlyAiPre = null; } catch (e) {}
+      try { _pixlyAiPreSeq++; } catch (e) {}
+      try { _pixlyAiCapSeq++; } catch (e) {}
+      if (typeof pixlyRenderAiPrecheck === 'function') {
+        try { pixlyRenderAiPrecheck(); } catch (e) {}
+      }
+      try {
+        if (typeof pixlyPhotoEdit === 'object' && pixlyPhotoEdit) {
+          pixlyPhotoEdit.onNext = null;
+          pixlyPhotoEdit.original = '';
+          pixlyPhotoEdit.current = '';
+          pixlyPhotoEdit.cropWork = null;
+          pixlyPhotoEdit.cropDrag = null;
+          if (typeof pixlyPhotoEdit.renderToken === 'number') pixlyPhotoEdit.renderToken++;
+        }
+      } catch (e) {}
+      try { if (typeof closePhotoReview === 'function') closePhotoReview(); } catch (e) {}
+      if (typeof resetAiCaptionUi === 'function') {
+        try { resetAiCaptionUi(); } catch (e) {}
+      }
+    }
+    function markCreateWizardPhotoChosen() {
+      if (state) state.createWizardPhotoCleared = false;
+      syncCreatePreviewRemoveBtn();
+    }
+    function resolveCreateWizardPublishImage() {
+      let imgPath = (state && state.selectedCreateImage) || '';
+      if (!imgPath) {
+        const prevImg = document.getElementById('create-preview-img');
+        if (prevImg && prevImg.src && !prevImg.src.startsWith('data:image/svg+xml;base64,PHN2Zy')) {
+          imgPath = prevImg.src;
+        }
+      }
+      if (!imgPath && !(state && state.createWizardPhotoCleared)) {
+        imgPath = (typeof PRESET_IMAGES !== 'undefined' && PRESET_IMAGES[0])
+          ? PRESET_IMAGES[0].path
+          : ((state.currentUser && state.currentUser.avatar) || '');
+      }
+      return imgPath || '';
+    }
     function clearCreateWizardImage() {
       state.selectedCreateImage = '';
       const prevImg = document.getElementById('create-preview-img');
@@ -10799,6 +10870,25 @@ function syncLikedStateToPosts() {
       if (fileInp) { try { fileInp.value = ''; } catch (e) {} }
       const camInp = document.getElementById('create-camera-upload');
       if (camInp) { try { camInp.value = ''; } catch (e) {} }
+      clearCreateWizardPhotoArtifacts();
+      syncCreatePreviewRemoveBtn();
+    }
+    function removeCreateWizardPhoto(ev) {
+      if (ev) {
+        try { ev.preventDefault(); ev.stopPropagation(); } catch (e) {}
+      }
+      const captionInp = document.getElementById('create-caption-input');
+      const savedCaption = captionInp ? captionInp.value : '';
+      const modal = document.getElementById('modal-create-post');
+      if (state) state.createWizardPhotoCleared = true;
+      clearCreateWizardImage();
+      if (captionInp) captionInp.value = savedCaption;
+      syncCreatePreviewRemoveBtn();
+      // Leave the create modal open; only the chosen photo is removed.
+      if (modal && modal.classList.contains('hidden')) {
+        modal.classList.remove('hidden');
+        modal.style.display = 'flex';
+      }
     }
     function applyDraftImageToWizard(img) {
       clearCreateWizardImage();
@@ -10818,6 +10908,7 @@ function syncLikedStateToPosts() {
       }
       // A draft photo has no original file header; the post will not send one either, so the check matches.
       if (typeof pixlyAiPrecheckStart === 'function') pixlyAiPrecheckStart(img, '');
+      markCreateWizardPhotoChosen();
       return true;
     }
     async function openDraftById(id) {
@@ -10887,6 +10978,9 @@ function syncLikedStateToPosts() {
     window.closeDraftsPage = closeDraftsPage;
     window.openDraftById = openDraftById;
     window.clearCreateWizardImage = clearCreateWizardImage;
+    window.removeCreateWizardPhoto = removeCreateWizardPhoto;
+    window.syncCreatePreviewRemoveBtn = syncCreatePreviewRemoveBtn;
+    window.resolveCreateWizardPublishImage = resolveCreateWizardPublishImage;
     window.applyDraftImageToWizard = applyDraftImageToWizard;
     window.handleSavePostDraft = handleSavePostDraft;
     window.handleSaveNoteDraft = handleSaveNoteDraft;
@@ -22288,6 +22382,11 @@ function syncLikedStateToPosts() {
     // --- Direct Story Creation Controller (Publishes to Profile Story with Colorful Ring, NOT on Grid) ---
     function handleCreateStoryAction() {
       if (isCreatingPost) return;
+      var storyImgPath = resolveCreateWizardPublishImage();
+      if (!storyImgPath) {
+        if (typeof showToast === 'function') showToast('Choose a photo first');
+        return;
+      }
       isCreatingPost = true;
 
       const storyBtn = document.getElementById('btn-submit-story');
@@ -22305,16 +22404,7 @@ function syncLikedStateToPosts() {
         const captionInp = document.getElementById('create-caption-input');
         const caption = captionInp ? captionInp.value.trim() : '';
 
-        let imgPath = state.selectedCreateImage;
-        if (!imgPath) {
-          const prevImg = document.getElementById('create-preview-img');
-          if (prevImg && prevImg.src && !prevImg.src.startsWith('data:image/svg+xml;base64,PHN2Zy')) {
-            imgPath = prevImg.src;
-          }
-        }
-        if (!imgPath) {
-          imgPath = (PRESET_IMAGES && PRESET_IMAGES[0]) ? PRESET_IMAGES[0].path : state.currentUser.avatar;
-        }
+        let imgPath = storyImgPath;
 
         const currentUsername = (state.currentUser.username || 'bradley_hansen').replace(/^@/, '');
         const currentFullName = (typeof currentPublicAuthorName === 'function') ? (currentPublicAuthorName() || state.currentUser.fullName || 'Bradley Hansen') : (state.currentUser.fullName || 'Bradley Hansen');
@@ -22432,6 +22522,11 @@ function syncLikedStateToPosts() {
         console.warn("Post creation already in progress. Ignoring duplicate call.");
         return;
       }
+      var postImgPath = resolveCreateWizardPublishImage();
+      if (!postImgPath) {
+        if (typeof showToast === 'function') showToast('Choose a photo first');
+        return;
+      }
       isCreatingPost = true;
 
       const submitBtn = document.getElementById('btn-submit-post');
@@ -22451,16 +22546,7 @@ function syncLikedStateToPosts() {
         const caption = captionInp ? captionInp.value.trim() : '';
         const location = locInp ? locInp.value.trim() : '';
         
-        let imgPath = state.selectedCreateImage;
-        if (!imgPath) {
-          const prevImg = document.getElementById('create-preview-img');
-          if (prevImg && prevImg.src && !prevImg.src.startsWith('data:image/svg+xml;base64,PHN2Zy')) {
-            imgPath = prevImg.src;
-          }
-        }
-        if (!imgPath) {
-          imgPath = (PRESET_IMAGES && PRESET_IMAGES[0]) ? PRESET_IMAGES[0].path : state.currentUser.avatar;
-        }
+        let imgPath = postImgPath;
 
         const currentUsername = (state.currentUser.username || 'bradley_hansen').replace(/^@/, '');
         const currentFullName = (typeof currentPublicAuthorName === 'function') ? (currentPublicAuthorName() || state.currentUser.fullName || 'Bradley Hansen') : (state.currentUser.fullName || 'Bradley Hansen');
@@ -22895,15 +22981,13 @@ function syncLikedStateToPosts() {
 
       if (!state.highlights) state.highlights = [];
 
-      let imgPath = state.selectedCreateImage;
-      if (!imgPath) {
-        const prevImg = document.getElementById('create-preview-img');
-        if (prevImg && prevImg.src && !prevImg.src.startsWith('data:image/svg+xml;base64,PHN2Zy')) {
-          imgPath = prevImg.src;
-        }
-      }
-      if (!imgPath) {
-        imgPath = (PRESET_IMAGES && PRESET_IMAGES[0]) ? PRESET_IMAGES[0].path : state.currentUser.avatar;
+      const titleInputEarly = document.getElementById('highlight-title-input');
+      const rawTitleEarly = titleInputEarly ? titleInputEarly.value.trim() : '';
+      const highlightNeedsPhoto = !(targetVal === '__new__' && !rawTitleEarly && state.highlightsModified);
+      let imgPath = resolveCreateWizardPublishImage();
+      if (highlightNeedsPhoto && !imgPath) {
+        if (typeof showToast === 'function') showToast('Choose a photo first');
+        return;
       }
 
       if (targetVal === '__new__') {
@@ -33367,6 +33451,7 @@ function syncLikedStateToPosts() {
           const path = thumb.dataset.imgPath;
           state.selectedCreateImage = path;
           document.getElementById('create-preview-img').src = path;
+          markCreateWizardPhotoChosen();
         });
       });
     }
@@ -40327,6 +40412,7 @@ function syncLikedStateToPosts() {
             });
           }
           showToast('Photo loaded into creation wizard! 📸✨');
+          markCreateWizardPhotoChosen();
         }
 
         if (createFileInput) {
@@ -40348,6 +40434,8 @@ function syncLikedStateToPosts() {
 
         if (createPreviewBox && createFileInput) {
           createPreviewBox.addEventListener('click', (e) => {
+            const t = e.target;
+            if (t && t.closest && t.closest('#btn-create-preview-remove')) return;
             createFileInput.click();
           });
         }
