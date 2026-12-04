@@ -368,10 +368,13 @@ service cloud.firestore {
                       && d.get('scheduledDeletionAt', 0) == resource.data.get('scheduledDeletionAt', 0))));
     }
     // Contact, credential, DM and session fields live in users/{u}/private/account, never on the public doc.
+    // Birthday and gender are tighter: users/{u}/birthday/profile and users/{u}/gender/profile are owner and admin only (not delegates).
+    // Pronouns live on the public users/{u} doc (not in privateFields) so anyone can read them; only the owner or an admin may write them.
     function privateFields() {
       return ['email', 'phone', 'dms', 'lastDmUpdated', 'loginActivityLog', 'otherSessions', 'sessionRevokedAt',
               'stripeCustomerId', 'stripeSubscriptionId', 'stripeBusinessSubscriptionId', 'verificationEmail',
-              'accountCenterAccounts', 'removedAccountCenterUsernames', 'passwordHash', 'password'];
+              'accountCenterAccounts', 'removedAccountCenterUsernames', 'passwordHash', 'password',
+              'birthday', 'birthDate', 'dateOfBirth', 'gender'];
     }
 
     match /users/{username} {
@@ -415,6 +418,15 @@ service cloud.firestore {
                     || delegateUserUpdate(username)
                     || isAdmin();
       allow delete: if ownsUser(username) || isAdmin();
+
+      // Optional birthday. Owner and admins only — not Privileged Access delegates, and never
+      // on the public users/{username} doc (also listed in privateFields()).
+      match /birthday/{docId} {
+        allow read, write: if ownsUser(username) || isAdmin();
+      }
+      match /gender/{docId} {
+        allow read, write: if ownsUser(username) || isAdmin();
+      }
 
       // Billing History: Stripe purchase records written only by the Worker's signed Stripe webhook
       // (service account) or admin. Only the account owner can read them (not Privileged Access delegates).
