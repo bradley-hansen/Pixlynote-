@@ -30116,6 +30116,13 @@ function syncLikedStateToPosts() {
       if (dt.getTime() > t0.getTime()) {
         return { ok: false, error: 'That date is in the future. Pick a date on or before today.' };
       }
+      // Age is computed from the full date, not the year alone. Exactly 13 today is allowed.
+      var age = t0.getFullYear() - y;
+      var monthDelta = t0.getMonth() - (m - 1);
+      if (monthDelta < 0 || (monthDelta === 0 && t0.getDate() < d)) age--;
+      if (age < 13) {
+        return { ok: false, error: 'You must be 13 or older to use Pixlynote.' };
+      }
       const mm = String(m).padStart(2, '0');
       const dd = String(d).padStart(2, '0');
       return { ok: true, iso: y + '-' + mm + '-' + dd };

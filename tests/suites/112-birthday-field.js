@@ -111,7 +111,13 @@ async function pickDate(page, month, day, year) {
     const y = document.getElementById('edit-profile-birthday-year');
     if (m) m.value = String(month);
     if (d) d.value = String(day);
-    if (y) y.value = String(year);
+    if (y) {
+      const val = String(year);
+      if (val && !Array.from(y.options).some((o) => o.value === val)) {
+        y.appendChild(new Option(val, val));
+      }
+      y.value = val;
+    }
   }, { month, day, year });
 }
 
@@ -187,7 +193,8 @@ module.exports = {
           a.equal(invalid.old.ok, false, 'year before 1900 is rejected');
           a.equal(invalid.ok.ok, true, 'real date is accepted');
           a.equal(invalid.ok.iso, '1990-01-15', 'iso format');
-          a.equal(invalid.under13.ok, true, 'under-13 date is still accepted (no invented gate)');
+          a.equal(invalid.under13.ok, false, 'under-13 date is rejected');
+          a.ok(/13 or older/i.test(invalid.under13.error || ''), 'under-13 error names the age requirement: ' + (invalid.under13.error || ''));
           a.equal(invalid.fmt, 'January 15, 1990', 'display format');
 
           await openEditProfile(page);
@@ -403,13 +410,11 @@ module.exports = {
       }
     },
     {
-      name: 'Delegates do not see or edit birthday, gender, or pronouns; under-13 birthdays still save',
+      name: 'Delegates do not see or edit birthday, gender, or pronouns',
       accounts: ['personal'],
       covers: ['handler:canEditOwnBirthday', 'handler:persistEditProfileAccountFields', 'el:#edit-profile-account-fields'],
       async run(ctx) {
         const { page, h, a, account } = ctx;
-        const u = account.username;
-        const bdayPath = 'users/' + u + '/birthday/profile';
         try {
           await prep(page, account, {});
           await page.evaluate(() => {
@@ -450,18 +455,132 @@ module.exports = {
             if (typeof renderAccountInfoPronouns === 'function') renderAccountInfoPronouns('');
           });
           await openEditProfile(page);
-          const year = (new Date()).getFullYear() - 8;
-          await pickDate(page, 6, 1, year);
+          const editVisible = await page.evaluate(() => {
+            const b = document.getElementById('edit-profile-account-fields');
+            const cs = b ? getComputedStyle(b) : null;
+            return !!(b && !b.classList.contains('hidden') && cs && cs.display !== 'none' && cs.visibility !== 'hidden');
+          });
+          a.ok(editVisible, 'owner session shows the Edit profile birthday, gender, and pronouns fields');
+        } finally {
+          await cleanup(page, h, account);
+        }
+      }
+    },
+    {
+      name: 'Birthday must be 13 or older; under-13 and future dates are not written',
+      accounts: ['personal'],
+      covers: ['handler:validateBirthdayParts', 'handler:saveAccountInfoBirthday', 'el:#edit-profile-birthday-error'],
+      async run(ctx) {
+        const { page, h, a, account } = ctx;
+        const u = account.username;
+        const bdayPath = 'users/' + u + '/birthday/profile';
+
+        function shift(years, days) {
+          const t = new Date();
+          const d = new Date(t.getFullYear() + years, t.getMonth(), t.getDate() + (days || 0));
+          const month = d.getMonth() + 1;
+          const day = d.getDate();
+          const year = d.getFullYear();
+          const iso = year + '-' + String(month).padStart(2, '0') + '-' + String(day).padStart(2, '0');
+          return { month, day, year, iso };
+        }
+        function display(p) {
+          const months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+          return months[p.month - 1] + ' ' + p.day + ', ' + p.year;
+        }
+
+        const older = { month: 1, day: 15, year: 1990, iso: '1990-01-15' };
+        const exactly13 = shift(-13, 0);
+        const almost13 = shift(-13, 1); // turns 13 tomorrow: 12 years and 364 or 365 days
+        const future = shift(0, 1);
+
+        try {
+          await prep(page, account, {});
+
+          const unit = await page.evaluate(({ older, exactly13, almost13, future }) => {
+            const out = {};
+            out.older = validateBirthdayParts(older.month, older.day, older.year);
+            out.exactly13 = validateBirthdayParts(exactly13.month, exactly13.day, exactly13.year);
+            out.almost13 = validateBirthdayParts(almost13.month, almost13.day, almost13.year);
+            out.future = validateBirthdayParts(future.month, future.day, future.year);
+            return out;
+          }, { older, exactly13, almost13, future });
+          a.equal(unit.older.ok, true, 'a birthday older than 13 is accepted');
+          a.equal(unit.older.iso, older.iso, 'older birthday iso');
+          a.equal(unit.exactly13.ok, true, 'exactly 13 today is accepted');
+          a.equal(unit.exactly13.iso, exactly13.iso, 'exactly-13 iso');
+          a.equal(unit.almost13.ok, false, '12 years 364 days (turns 13 tomorrow) is rejected');
+          a.equal(unit.almost13.error, 'You must be 13 or older to use Pixlynote.', 'under-13 inline error wording');
+          a.equal(unit.future.ok, false, 'a future date is rejected');
+          a.ok(/future/i.test(unit.future.error || ''), 'future date error mentions the future: ' + (unit.future.error || ''));
+
+          await openEditProfile(page);
+          await pickDate(page, almost13.month, almost13.day, almost13.year);
+          let toastsBefore = (await toasts(page)).length;
+          await saveEditProfile(page);
+          await waitFor(page, () => {
+            const el = document.getElementById('edit-profile-birthday-error');
+            return el && !el.classList.contains('hidden') && /13 or older/i.test(el.textContent || '');
+          });
+          a.equal(await TEXT(page, '#edit-profile-birthday-error'), 'You must be 13 or older to use Pixlynote.', 'under-13 shows the inline error');
+          a.equal(await mockDoc(page, bdayPath), null, 'under-13 date is not written');
+          let after = await toasts(page);
+          a.ok(!after.slice(toastsBefore).some((t) => /profile updated successfully/i.test(t)), 'no profile success toast on under-13 date');
+          await openAccountInfo(page);
+          a.equal(await TEXT(page, '#ac-info-birthday-value'), 'Not set', 'under-13 date leaves birthday Not set');
+
+          await openEditProfile(page);
+          await pickDate(page, future.month, future.day, future.year);
+          toastsBefore = (await toasts(page)).length;
+          await saveEditProfile(page);
+          await waitFor(page, () => {
+            const el = document.getElementById('edit-profile-birthday-error');
+            return el && !el.classList.contains('hidden') && /future/i.test(el.textContent || '');
+          });
+          a.ok(/future/i.test(await TEXT(page, '#edit-profile-birthday-error')), 'future date shows the inline error');
+          a.equal(await mockDoc(page, bdayPath), null, 'future date is not written');
+          after = await toasts(page);
+          a.ok(!after.slice(toastsBefore).some((t) => /profile updated successfully/i.test(t)), 'no profile success toast on future date');
+          await openAccountInfo(page);
+          a.equal(await TEXT(page, '#ac-info-birthday-value'), 'Not set', 'future date leaves birthday Not set');
+
+          await openEditProfile(page);
+          await pickDate(page, exactly13.month, exactly13.day, exactly13.year);
           await saveEditProfile(page);
           await waitFor(page, () => (window.__t112toasts || []).some((t) => /profile updated successfully/i.test(t)), null, 8000);
           await openAccountInfo(page);
-          const expected = 'June 1, ' + year;
-          await waitFor(page, (expected) => (document.getElementById('ac-info-birthday-value') || {}).textContent === expected, expected);
-          const saved = await mockDoc(page, bdayPath);
-          a.ok(saved && saved.birthday === (year + '-06-01'), 'under-13 date is saved: ' + JSON.stringify(saved));
-          a.equal(await TEXT(page, '#ac-info-birthday-value'), expected, 'Account Info shows the under-13 date');
-          const err = await TEXT(page, '#edit-profile-birthday-error');
-          a.equal(err, '', 'no under-13 error is shown');
+          await waitFor(page, (expected) => (document.getElementById('ac-info-birthday-value') || {}).textContent === expected, display(exactly13));
+          let saved = await mockDoc(page, bdayPath);
+          a.ok(saved && saved.birthday === exactly13.iso, 'exactly 13 today is saved: ' + JSON.stringify(saved));
+          a.equal(await TEXT(page, '#ac-info-birthday-value'), display(exactly13), 'Account Info shows exactly 13 today');
+          a.equal(await TEXT(page, '#edit-profile-birthday-error'), '', 'no error after saving exactly 13 today');
+
+          await openEditProfile(page);
+          await pickDate(page, older.month, older.day, older.year);
+          await saveEditProfile(page);
+          await waitFor(page, (iso) => {
+            const doc = window.__pfs && window.__pfs.docs['users/' + (window.state.currentUser && window.state.currentUser.username) + '/birthday/profile'];
+            return !!(doc && doc.birthday === iso);
+          }, older.iso, 8000);
+          await openAccountInfo(page);
+          saved = await mockDoc(page, bdayPath);
+          a.ok(saved && saved.birthday === older.iso, 'older birthday is saved: ' + JSON.stringify(saved));
+          a.equal(await TEXT(page, '#ac-info-birthday-value'), 'January 15, 1990', 'Account Info shows the older birthday');
+
+          await openEditProfile(page);
+          await pickDate(page, almost13.month, almost13.day, almost13.year);
+          toastsBefore = (await toasts(page)).length;
+          await saveEditProfile(page);
+          await waitFor(page, () => {
+            const el = document.getElementById('edit-profile-birthday-error');
+            return el && !el.classList.contains('hidden') && /13 or older/i.test(el.textContent || '');
+          });
+          saved = await mockDoc(page, bdayPath);
+          a.ok(saved && saved.birthday === older.iso, 'rejected under-13 date does not overwrite the saved birthday: ' + JSON.stringify(saved));
+          after = await toasts(page);
+          a.ok(!after.slice(toastsBefore).some((t) => /profile updated successfully/i.test(t)), 'no profile success toast when under-13 overwrites are rejected');
+          await openAccountInfo(page);
+          a.equal(await TEXT(page, '#ac-info-birthday-value'), 'January 15, 1990', 'Account Info keeps the saved older birthday');
         } finally {
           await cleanup(page, h, account);
         }
