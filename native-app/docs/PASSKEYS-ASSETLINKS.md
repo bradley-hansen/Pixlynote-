@@ -42,3 +42,8 @@ Do not remove the debug fingerprint if debug sideloads are still used.
 
 ## Not verifiable here
 Credential Manager's real passkey sheet and the Asset Links check happen on the phone; the assetlinks file cannot be live-checked until it is published.
+
+In the Android app, a failed passkey sign-in (or add) shows the real error `name` and `message` on the login
+screen, plus whether the WebView reported `WEB_AUTHENTICATION` support (`yes` / `no` / `unknown`). MainActivity
+sets `window.__pixlyWebAuthenticationSupported` when it enables (or cannot enable) WebAuthn. The website wording
+is unchanged.

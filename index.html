@@ -1411,6 +1411,7 @@
             <svg class="w-4 h-4 text-violet-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/></svg>
             <span>Log in with a passkey</span>
           </button>
+          <p id="login-passkey-diag" class="hidden mt-2 text-[11px] leading-snug text-neutral-600 break-words" role="status"></p>
 
           <div class="pt-2 text-center space-y-2">
             <div>
@@ -32096,7 +32097,12 @@ function syncLikedStateToPosts() {
           });
           let cred;
           try { cred = await navigator.credentials.create({ publicKey }); } catch (e) {
-            setMsg('ac-pk-msg', e && e.name === 'InvalidStateError' ? ERR.already_registered : e && e.name === 'NotAllowedError' ? ERR.cancelled : ERR.passkey_bad); return;
+            var regMsg = e && e.name === 'InvalidStateError' ? ERR.already_registered : e && e.name === 'NotAllowedError' ? ERR.cancelled : ERR.passkey_bad;
+            if (window.pixlyNative && window.pixlyNative.passkeyDiagnostic) {
+              var d = window.pixlyNative.passkeyDiagnostic(e);
+              if (d) regMsg = regMsg + ' ' + d;
+            }
+            setMsg('ac-pk-msg', regMsg); return;
           }
           if (!cred || !cred.response) { setMsg('ac-pk-msg', ERR.cancelled); return; }
           const payload = { id: cred.id, clientDataJSON: b64u(cred.response.clientDataJSON), attestationObject: b64u(cred.response.attestationObject), transports: (typeof cred.response.getTransports === 'function' ? cred.response.getTransports() : []) };
@@ -32325,6 +32331,11 @@ function syncLikedStateToPosts() {
           cred = await navigator.credentials.get({ publicKey: { challenge: unb64u(op.challenge), rpId: op.rpId, timeout: op.timeout, userVerification: op.userVerification, allowCredentials: (op.allowCredentials || []).map((c) => ({ type: 'public-key', id: unb64u(c.id), transports: c.transports && c.transports.length ? c.transports : undefined })) } });
         } catch (e) {
           // Android app only: Android refuses at once (before anyone could cancel) when the app is not linked to the site.
+          if (window.pixlyNative && window.pixlyNative.passkeyFailureMessage) {
+            const msg = window.pixlyNative.passkeyFailureMessage(askedAt, e);
+            if (window.pixlyNative.showPasskeyDiag) window.pixlyNative.showPasskeyDiag(window.pixlyNative.passkeyDiagnostic(e));
+            return { ok: false, message: msg };
+          }
           const hint = e && e.name === 'NotAllowedError' && window.pixlyNative && window.pixlyNative.passkeyNotAllowedMessage ? window.pixlyNative.passkeyNotAllowedMessage(askedAt, e) : '';
           return { ok: false, message: hint || (e && e.name === 'NotAllowedError' ? 'Passkey login was canceled.' : "That passkey didn't work. Log in with your password.") };
         }
@@ -40185,8 +40196,10 @@ function syncLikedStateToPosts() {
             const uEl = getLoginEl('login-username');
             passkeyLoginBtn.dataset.busy = '1'; passkeyLoginBtn.disabled = true;
             try {
+              if (window.pixlyNative && window.pixlyNative.showPasskeyDiag) window.pixlyNative.showPasskeyDiag('');
               const r = await window.pixlyTwoFactor.passkeyLogin(uEl ? uEl.value : '');
               if (!r.ok) { showToast(r.message); return; }
+              if (window.pixlyNative && window.pixlyNative.showPasskeyDiag) window.pixlyNative.showPasskeyDiag('');
               await handleLoginAction({ viaPasskey: true, username: r.username });
             } finally { passkeyLoginBtn.dataset.busy = ''; passkeyLoginBtn.disabled = false; }
           });
@@ -50325,16 +50338,46 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
 
     // Passkeys in the app: a NotAllowedError within 1.5 s cannot be the person canceling. It means Android could not link
     // this app to pixlynote.com (/.well-known/assetlinks.json) or the passkey sheet could not open. Log it, say so plainly.
+    // On-screen diagnostic always includes the real error name/message and whether the WebView reported
+    // WEB_AUTHENTICATION support (set by MainActivity as window.__pixlyWebAuthenticationSupported).
     function passkeyNotAllowedMessage(startedAt, err) {
       if (!isNative()) return '';
       var took = Date.now() - (Number(startedAt) || Date.now());
-      try { console.error('[pixlyNative.passkey] NotAllowedError after ' + took + ' ms', err && err.message); } catch (e) {}
+      try { console.error('[pixlyNative.passkey]', err && err.name, 'after ' + took + ' ms', err && err.message, 'WEB_AUTHENTICATION', window.__pixlyWebAuthenticationSupported); } catch (e) {}
       if (took > 1500) return '';
       return "Passkeys aren't working in the app yet. Log in with your password or Google instead.";
+    }
+    function passkeyDiagnostic(err) {
+      if (!isNative()) return '';
+      var name = (err && err.name) ? String(err.name) : 'Error';
+      var msg = (err && (err.message || err.errorMessage)) ? String(err.message || err.errorMessage) : '(no message)';
+      var wa = window.__pixlyWebAuthenticationSupported;
+      var waText = wa === true ? 'yes' : wa === false ? 'no' : 'unknown';
+      var sep = /[.!?]$/.test(msg) ? ' ' : '. ';
+      return name + ': ' + msg + sep + 'WEB_AUTHENTICATION supported: ' + waText + '.';
+    }
+    function passkeyFailureMessage(startedAt, err) {
+      if (!isNative()) return '';
+      var hint = (err && err.name === 'NotAllowedError') ? passkeyNotAllowedMessage(startedAt, err) : '';
+      var base = hint || (err && err.name === 'NotAllowedError' ? 'Passkey login was canceled.' : "That passkey didn't work. Log in with your password.");
+      var diag = passkeyDiagnostic(err);
+      return diag ? (base + ' ' + diag) : base;
+    }
+    function showPasskeyDiag(text) {
+      if (!isNative()) return;
+      var el = document.getElementById('login-passkey-diag');
+      if (!el && window._detachedLoginForm) el = window._detachedLoginForm.querySelector('#login-passkey-diag');
+      if (!el) return;
+      if (!text) { el.classList.add('hidden'); el.textContent = ''; return; }
+      el.textContent = text;
+      el.classList.remove('hidden');
     }
 
     window.pixlyNative = {
       passkeyNotAllowedMessage: passkeyNotAllowedMessage,
+      passkeyDiagnostic: passkeyDiagnostic,
+      passkeyFailureMessage: passkeyFailureMessage,
+      showPasskeyDiag: showPasskeyDiag,
       isNative: isNative,
       _u: { cap: cap, isNative: isNative, plugin: plugin, errText: errText, authError: authError, toast: toast, readJson: readJson, writeJson: writeJson },
       push: { active: pushActive, tick: pushTick, enable: function () { var p = plugin('PushNotifications'); return p ? enablePush(p) : Promise.resolve('unavailable'); }, openFromPush: openFromPush, _state: push },

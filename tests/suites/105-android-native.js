@@ -712,6 +712,61 @@ const CAMERA_TESTS = [
     }
   },
   {
+    name: 'Android app passkeys: on-screen diagnostic shows the real error name/message and whether WEB_AUTHENTICATION is supported',
+    accounts: ['signed-out'],
+    covers: [],
+    async run({ page, a }) {
+      const p2 = await openNativePage(page);
+      try {
+        const el = await p2.$('#login-passkey-diag');
+        a.ok(el, 'diagnostic line is on the login screen');
+        a.ok(await p2.evaluate(() => document.getElementById('login-passkey-diag').classList.contains('hidden')), 'hidden until a failure');
+        const unknown = await p2.evaluate(() => {
+          const err = Object.assign(new Error('The request is not allowed.'), { name: 'NotAllowedError' });
+          return window.pixlyNative.passkeyFailureMessage(Date.now() - 100, err);
+        });
+        a.match(unknown, /Passkeys aren't working in the app yet/, 'friendly line kept');
+        a.match(unknown, /NotAllowedError: The request is not allowed\./, 'real error name and message');
+        a.match(unknown, /WEB_AUTHENTICATION supported: unknown/, 'unset flag is unknown');
+        const no = await p2.evaluate(() => {
+          window.__pixlyWebAuthenticationSupported = false;
+          const err = Object.assign(new Error('The request is not allowed.'), { name: 'NotAllowedError' });
+          const msg = window.pixlyNative.passkeyFailureMessage(Date.now() - 100, err);
+          window.pixlyNative.showPasskeyDiag(window.pixlyNative.passkeyDiagnostic(err));
+          const node = document.getElementById('login-passkey-diag');
+          return { msg, text: node.textContent, hidden: node.classList.contains('hidden') };
+        });
+        a.match(no.msg, /WEB_AUTHENTICATION supported: no/, 'unsupported is reported');
+        a.match(no.text, /NotAllowedError: The request is not allowed\./, 'on-screen text has the real error');
+        a.match(no.text, /WEB_AUTHENTICATION supported: no/, 'on-screen text has WEB_AUTHENTICATION');
+        a.equal(no.hidden, false, 'diagnostic is visible after a failure');
+        const yesSlow = await p2.evaluate(() => {
+          window.__pixlyWebAuthenticationSupported = true;
+          const err = Object.assign(new Error('The operation either timed out or was not allowed.'), { name: 'NotAllowedError' });
+          return window.pixlyNative.passkeyFailureMessage(Date.now() - 8000, err);
+        });
+        a.match(yesSlow, /Passkey login was canceled\./, 'slow refusal keeps cancel wording');
+        a.match(yesSlow, /NotAllowedError: The operation either timed out or was not allowed\./, 'slow refusal still shows the real error');
+        a.match(yesSlow, /WEB_AUTHENTICATION supported: yes/, 'supported is reported');
+        const other = await p2.evaluate(() => {
+          const err = Object.assign(new Error('The authenticator was unable to process.'), { name: 'UnknownError' });
+          return window.pixlyNative.passkeyFailureMessage(Date.now() - 100, err);
+        });
+        a.match(other, /That passkey didn't work/, 'non-NotAllowed keeps the general line');
+        a.match(other, /UnknownError: The authenticator was unable to process\./, 'non-NotAllowed still shows name and message');
+        a.equal((p2._errors || []).length, 0, 'no page errors: ' + (p2._errors || []).join(' | '));
+      } finally { await p2.close(); }
+      const w = await openNativePage(page, { web: true });
+      try {
+        a.equal(await w.evaluate(() => {
+          const err = Object.assign(new Error('The request is not allowed.'), { name: 'NotAllowedError' });
+          return window.pixlyNative.passkeyDiagnostic(err) + '|' + window.pixlyNative.passkeyFailureMessage(Date.now() - 100, err);
+        }), '|', 'website: no diagnostic and no extra wording');
+        a.ok(await w.evaluate(() => document.getElementById('login-passkey-diag').classList.contains('hidden')), 'website: diagnostic line stays hidden');
+      } finally { await w.close(); }
+    }
+  },
+  {
     name: 'Android app passkeys: assetlinks.json links com.pixlynote.app (upload + debug certs) to the site and Jekyll will publish it',
     accounts: ['signed-out'],
     covers: [],

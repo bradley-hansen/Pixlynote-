@@ -74,6 +74,7 @@ public class MainActivity extends BridgeActivity {
     private long bootStartedAt;
     private long pageLoadedAt;
     private boolean bootDone;
+    private boolean webAuthSupported;
     private android.animation.ObjectAnimator bootBreath;
 
     private final Runnable bootPoll = new Runnable() {
@@ -88,6 +89,7 @@ public class MainActivity extends BridgeActivity {
                 try {
                     final WebView wv = getBridge() != null ? getBridge().getWebView() : null;
                     if (wv != null) {
+                        injectWebAuthFlag(wv);
                         wv.evaluateJavascript(PAGE_READY_JS, result -> { if ("true".equals(result)) hideBoot(); });
                     }
                 } catch (Exception ignored) { }
@@ -131,7 +133,10 @@ public class MainActivity extends BridgeActivity {
         try {
             getBridge().addWebViewListener(new WebViewListener() {
                 @Override
-                public void onPageLoaded(WebView webView) { if (pageLoadedAt == 0) pageLoadedAt = SystemClock.uptimeMillis(); }
+                public void onPageLoaded(WebView webView) {
+                    if (pageLoadedAt == 0) pageLoadedAt = SystemClock.uptimeMillis();
+                    injectWebAuthFlag(webView);
+                }
                 @Override
                 public void onReceivedError(WebView webView) { if (pageLoadedAt == 0) pageLoadedAt = SystemClock.uptimeMillis(); }
             });
@@ -154,6 +159,16 @@ public class MainActivity extends BridgeActivity {
         }).start();
     }
 
+
+    private void injectWebAuthFlag(WebView wv) {
+        if (wv == null) return;
+        try {
+            wv.evaluateJavascript(
+                "window.__pixlyWebAuthenticationSupported=" + (webAuthSupported ? "true" : "false") + ";",
+                null);
+        } catch (Exception ignored) { }
+    }
+
     @Override
     public void onDestroy() {
         bootDone = true;
@@ -173,10 +188,13 @@ public class MainActivity extends BridgeActivity {
         WebView webView = getBridge().getWebView();
         // Passkeys (WebAuthn) inside the app's WebView. Only works once pixlynote.com publishes
         // /.well-known/assetlinks.json for this app and the Worker accepts the app origin.
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {
+        // The page reads window.__pixlyWebAuthenticationSupported to show a real on-screen diagnostic.
+        webAuthSupported = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION);
+        if (webAuthSupported) {
             WebSettingsCompat.setWebAuthenticationSupport(
                 webView.getSettings(), WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP);
         }
+        injectWebAuthFlag(webView);
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
