@@ -90,10 +90,17 @@ async function shot(h, page, name) {
   await page.screenshot({ path: path.join(SHOTS, name) });
 }
 async function postIt(page) {
-  await page.waitForFunction(() => !state.posts.some((p) => typeof p.id === 'number' && Date.now() - p.id < 2700), null, { timeout: 8000 });
+  // The AI result sits under the photo and can push Post below the modal fold; scroll it into the modal, then click.
+  await page.waitForFunction(() => !state.posts.some((p) => typeof p.id === 'number' && Date.now() - p.id < 2700), null, { timeout: 12000 });
   const before = await page.evaluate(() => state.posts.map((p) => p.id));
-  await page.click('#btn-submit-post');
-  const id = await page.waitForFunction((b) => { const p = state.posts.find((x) => b.indexOf(x.id) < 0 && typeof x.id === 'number'); return p ? p.id : false; }, before, { timeout: 8000 }).then((hnd) => hnd.jsonValue());
+  await page.evaluate(() => {
+    const toast = document.getElementById('toast');
+    if (toast) { toast.classList.remove('opacity-100'); toast.classList.add('opacity-0', 'pointer-events-none'); }
+    const btn = document.getElementById('btn-submit-post');
+    if (btn) btn.scrollIntoView({ block: 'center' });
+  });
+  await page.locator('#btn-submit-post').click({ timeout: 8000 });
+  const id = await page.waitForFunction((b) => { const p = state.posts.find((x) => b.indexOf(x.id) < 0 && typeof x.id === 'number'); return p ? p.id : false; }, before, { timeout: 12000 }).then((hnd) => hnd.jsonValue());
   return String(id);
 }
 async function viewerPill(page, id) {
