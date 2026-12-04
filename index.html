@@ -4740,8 +4740,14 @@
     <div class="relative bg-white rounded-t-3xl max-w-md w-full max-h-[82vh] flex flex-col shadow-2xl border-t border-neutral-200 overflow-hidden">
       
       <!-- Bottom Sheet Drag Handle -->
-      <div class="pt-2.5 pb-1 flex justify-center bg-white">
+      <div class="pt-2.5 pb-1.5 flex justify-center bg-white">
         <div class="w-10 h-1 rounded-full bg-neutral-300"></div>
+      </div>
+
+      <!-- Company branding -->
+      <div class="dap-company-brand px-4 pt-0.5 pb-1 flex items-center justify-center space-x-1.5">
+        <img alt="" class="w-5 h-5 rounded-full object-cover flex-shrink-0 border border-neutral-200">
+        <span class="text-[11px] font-semibold text-neutral-700">Digital AssetPro</span>
       </div>
 
       <!-- Header -->
@@ -4782,8 +4788,14 @@
   <div id="modal-account-center" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4" style="display: none;">
     <div class="relative bg-white rounded-2xl max-w-md w-full max-h-[85vh] flex flex-col shadow-2xl border border-neutral-200 overflow-hidden">
       
+      <!-- Company branding -->
+      <div class="dap-company-brand px-4 pt-3 pb-0 flex items-center justify-center space-x-1.5">
+        <img alt="" class="w-5 h-5 rounded-full object-cover flex-shrink-0 border border-neutral-200">
+        <span class="text-[11px] font-semibold text-neutral-700">Digital AssetPro</span>
+      </div>
+
       <!-- Header -->
-      <div class="p-4 border-b border-neutral-200 flex items-center justify-between bg-white sticky top-0 z-10">
+      <div class="p-4 pt-2 border-b border-neutral-200 flex items-center justify-between bg-white sticky top-0 z-10">
         <div class="flex items-center space-x-2">
           <button type="button" id="btn-ac-back" class="hidden p-1.5 -ml-1 text-neutral-600 hover:text-neutral-900 rounded-full hover:bg-neutral-100 transition cursor-pointer" title="Back">
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
@@ -29350,9 +29362,32 @@ function syncLikedStateToPosts() {
     }
     window.registerSessionAccount = registerSessionAccount;
 
+    function digitalAssetProCompanyLogoUrl() {
+      const snap = (typeof DIGITAL_ASSET_PRO_AVATAR === 'string') ? DIGITAL_ASSET_PRO_AVATAR : '';
+      const live = (typeof associatedBusinessLiveAvatar === 'function')
+        ? associatedBusinessLiveAvatar({ username: 'digitalassetpro', avatar: snap })
+        : ((typeof resolveLiveAvatar === 'function') ? resolveLiveAvatar('digitalassetpro', snap) : snap);
+      if (typeof isAssociatedBusinessAvatarUsable === 'function') {
+        if (isAssociatedBusinessAvatarUsable(live)) return live;
+        if (isAssociatedBusinessAvatarUsable(snap)) return snap;
+        return '';
+      }
+      return live || snap || '';
+    }
+    function paintDigitalAssetProCompanyBrand() {
+      const url = digitalAssetProCompanyLogoUrl();
+      document.querySelectorAll('.dap-company-brand').forEach(function (el) {
+        const img = el.querySelector('img');
+        if (img) {
+          if (url) { img.src = url; img.classList.remove('hidden'); }
+          else { img.removeAttribute('src'); img.classList.add('hidden'); }
+        }
+      });
+    }
     function openAccountSwitcher() {
       const modal = document.getElementById('modal-account-switcher');
       if (!modal) return;
+      paintDigitalAssetProCompanyBrand();
       fetchCloudAccountCenter();
       renderAccountSwitcherList();
       modal.classList.remove('hidden');
@@ -32937,6 +32972,7 @@ function syncLikedStateToPosts() {
     function openAccountCenterModal() {
       const modal = document.getElementById('modal-account-center');
       if (!modal) return;
+      paintDigitalAssetProCompanyBrand();
       setAccountCenterView('main');
       if (typeof updateAssociateTabVisibility === 'function') updateAssociateTabVisibility();
       fetchCloudAccountCenter();
