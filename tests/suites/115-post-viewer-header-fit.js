@@ -22,6 +22,15 @@ async function prepareCrowdedOwner(page) {
   });
 }
 
+
+async function restorePersonal(page, h, port) {
+  try { await page.setViewportSize({ width: 390, height: 844 }); } catch (e) {}
+  // The runner shares one page across suites. Put the seeded personal account
+  // back so later tests still see @reg_personal, not the crowded-header name.
+  await h.loadApp(page, { port });
+  await h.loginAs(page, h.ACCOUNTS.personal);
+}
+
 async function openPost(page, id) {
   await page.evaluate((pid) => {
     if (typeof closePostDetailModal === 'function') {
@@ -107,7 +116,7 @@ module.exports = {
             a.ok(m.wrap === 'wrap', 'header wraps on a phone viewport at ' + w);
           }
         } finally {
-          await page.setViewportSize({ width: 390, height: 844 });
+          await restorePersonal(page, h, port);
         }
       }
     },
@@ -124,6 +133,7 @@ module.exports = {
       async run(ctx) {
         const { page, h, a } = ctx;
         const port = Number(new URL(page.url()).port);
+        try {
         await page.setViewportSize({ width: 390, height: 844 });
         await h.loadApp(page, { port });
         await h.loginAs(page, h.ACCOUNTS.personal);
@@ -159,6 +169,9 @@ module.exports = {
         await page.click('#btn-cancel-delete');
         await page.waitForTimeout(80);
         a.ok(await page.evaluate(() => (state.posts || []).some((p) => String(p.id) === '3001')), 'Cancel keeps the post');
+        } finally {
+          await restorePersonal(page, h, port);
+        }
       }
     },
     {
@@ -183,7 +196,7 @@ module.exports = {
             a.ok(!m.del.visible, 'Delete hidden on someone else\'s post at ' + w);
           }
         } finally {
-          await page.setViewportSize({ width: 390, height: 844 });
+          await restorePersonal(page, h, port);
         }
       }
     },
@@ -207,7 +220,7 @@ module.exports = {
           a.ok(m.wrap === 'nowrap' || m.wrap === '', 'desktop header does not wrap (got ' + m.wrap + ')');
           a.ok(m.promote.visible && m.edit.visible && m.del.visible, 'desktop still shows Promote, Edit and Delete');
         } finally {
-          await page.setViewportSize({ width: 390, height: 844 });
+          await restorePersonal(page, h, port);
         }
       }
     }
