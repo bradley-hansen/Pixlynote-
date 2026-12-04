@@ -156,6 +156,13 @@ module.exports = {
         await page.locator('#create-preview-box').screenshot({ path: path.join(SHOTS, 'remove-photo-x-390-box.png') });
         await page.locator('#modal-create-post > div').first().screenshot({ path: path.join(SHOTS, 'remove-photo-x-390.png') });
 
+        for (const w of [360, 412]) {
+          await page.setViewportSize({ width: w, height: 844 });
+          const s = await removeBtnState(page);
+          a.ok(!s.hidden && s.lowerRight && s.insideBox && s.width >= 30, 'X at lower right, inside box, about 32px at ' + w + 'px: ' + JSON.stringify(s.width));
+          await page.locator('#modal-create-post > div').first().screenshot({ path: path.join(SHOTS, 'remove-photo-x-' + w + '.png') });
+        }
+        await page.setViewportSize({ width: 390, height: 844 });
         const postsBeforeClear = shown.postCount;
         await page.click('#btn-create-preview-remove');
         const cleared = await removeBtnState(page);
