@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Submit feedback modal: "Get an instant AI answer? AI" option (grokbot/feedback-ai).
+ * Submit feedback modal: "Get help from our AI assistant? AI" option (grokbot/feedback-ai).
  * The send path is unchanged (Worker /support/feedback, then mailto fallback to support@pixlynote.com);
  * with the toggle on, grokbot@pixlynote.com is added as a second recipient. No worker route, no AI API.
  */
@@ -50,9 +50,10 @@ module.exports = {
           a.ok(await vis(page, '#modal-submit-feedback'), 'modal opens');
           a.ok(await vis(page, '#feedback-category') && await vis(page, '#feedback-message'), 'Topic and Message are kept');
           const section = await txt(page, '#feedback-ai-section');
-          a.ok(section.includes('Get an instant AI answer?') && section.includes('AI'), 'heading: ' + section);
-          a.ok(section.includes('Let Grokbot try to answer right away (instant reply via email)'), 'toggle label: ' + section);
-          a.ok(section.includes('Your query will be sent to grokbot@pixlynote.com to get you quick help.'), 'helper text: ' + section);
+          a.ok(section.includes('Get help from our AI assistant?') && section.includes('AI'), 'heading: ' + section);
+          a.ok(section.includes('Let Grokbot try to answer your question by email'), 'toggle label: ' + section);
+          a.ok(section.includes('Your query will be sent to grokbot@pixlynote.com to get you quick help.') && section.includes('Replies usually arrive within a day.'), 'helper text: ' + section);
+          a.ok(!/instant|right away/i.test(section), 'no instant/right away in the AI section: ' + section);
           a.equal(await page.evaluate(() => document.getElementById('feedback-ai-toggle').checked), false, 'toggle defaults to off');
           const sw = await page.evaluate(() => {
             const el = document.getElementById('feedback-ai-toggle');
