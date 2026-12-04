@@ -90,17 +90,30 @@ async function shot(h, page, name) {
   await page.screenshot({ path: path.join(SHOTS, name) });
 }
 async function postIt(page) {
-  // The AI result sits under the photo and can push Post below the modal fold; scroll it into the modal, then click.
-  await page.waitForFunction(() => !state.posts.some((p) => typeof p.id === 'number' && Date.now() - p.id < 2700), null, { timeout: 12000 });
+  // Wait out a post made in the last 2.7s (ids are timestamps; a seeded post from another suite can carry a FUTURE id, which must not count).
+  // The AI result sits under the photo and can push Post below the modal fold in a reused full-suite page, so click
+  // in-page after scrolling it into the modal (no dependence on Playwright visibility), and say why if no post appears.
+  await page.waitForFunction(() => !state.posts.some((p) => typeof p.id === 'number' && Date.now() - p.id >= 0 && Date.now() - p.id < 2700), null, { timeout: 12000 });
+  // The app refuses a post within 2.5s of any of the author's posts (now - id < 2500), which a FUTURE id (seeded by another suite) trips
+  // forever and silently closes the wizard. Set those aside for this one post and put them back after, so nothing else changes.
+  await page.evaluate(() => { const now = Date.now(); window.__aiPreFuture = state.posts.filter((p) => typeof p.id === 'number' && p.id > now); state.posts = state.posts.filter((p) => !(typeof p.id === 'number' && p.id > now)); });
   const before = await page.evaluate(() => state.posts.map((p) => p.id));
-  await page.evaluate(() => {
+  const clicked = await page.evaluate(() => {
     const toast = document.getElementById('toast');
     if (toast) { toast.classList.remove('opacity-100'); toast.classList.add('opacity-0', 'pointer-events-none'); }
     const btn = document.getElementById('btn-submit-post');
-    if (btn) btn.scrollIntoView({ block: 'center' });
+    if (!btn) return 'no Post button';
+    btn.scrollIntoView({ block: 'center' });
+    if (btn.disabled) return 'Post button disabled (isCreatingPost=' + (typeof isCreatingPost !== 'undefined' ? isCreatingPost : '?') + ')';
+    btn.click();
+    return 'clicked';
   });
-  await page.locator('#btn-submit-post').click({ timeout: 8000 });
-  const id = await page.waitForFunction((b) => { const p = state.posts.find((x) => b.indexOf(x.id) < 0 && typeof x.id === 'number'); return p ? p.id : false; }, before, { timeout: 12000 }).then((hnd) => hnd.jsonValue());
+  if (clicked !== 'clicked') { await page.evaluate(() => { (window.__aiPreFuture || []).forEach((p) => state.posts.push(p)); window.__aiPreFuture = null; }); throw new Error('postIt: ' + clicked); }
+  const id = await page.waitForFunction((b) => { const p = state.posts.find((x) => b.indexOf(x.id) < 0 && typeof x.id === 'number'); return p ? p.id : false; }, before, { timeout: 12000 }).then((hnd) => hnd.jsonValue()).catch(async (e) => {
+    const why = await page.evaluate(() => ({ toast: (document.getElementById('toast') || {}).textContent || '', creating: typeof isCreatingPost !== 'undefined' ? isCreatingPost : '?', modalHidden: document.getElementById('modal-create-post').classList.contains('hidden'), bodyClass: document.body.className.slice(0, 120), img: (state.selectedCreateImage || '').slice(0, 20), user: state.currentUser && state.currentUser.username }));
+    throw new Error('postIt: Post clicked but no new post appeared: ' + JSON.stringify(why));
+  });
+  await page.evaluate(() => { const back = window.__aiPreFuture || []; window.__aiPreFuture = null; back.forEach((p) => { if (!state.posts.some((x) => x.id === p.id)) state.posts.push(p); }); });
   return String(id);
 }
 async function viewerPill(page, id) {
