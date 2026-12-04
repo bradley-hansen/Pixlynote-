@@ -767,6 +767,65 @@ const CAMERA_TESTS = [
     }
   },
   {
+    name: 'Android app passkeys: the preview swaps the bundled site into a real-HTTPS shell document (real TLS), keeps the native bridge, and falls back to the bundled copy',
+    accounts: ['signed-out'],
+    covers: [],
+    async run({ page, a }) {
+      const fs = require('fs'); const path = require('path');
+      const root = path.resolve(__dirname, '..', '..');
+      const shellJs = fs.readFileSync(path.join(root, 'native-app', 'android', 'app', 'src', 'main', 'assets', 'pixly-shell.js'), 'utf8');
+      const bundled = '<!DOCTYPE html><html lang="en"><head><title>bundled</title></head><body><div id="marker">bundled-site</div><script>window.__bundledRan = [location.pathname, typeof window.Capacitor, document.readyState].join("|");</script></body></html>';
+      // Same document, same window: the document came from a "real" robots.txt response (here a mock), the bundled site replaces it.
+      const ctx = page.context();
+      const sp = await ctx.newPage();
+      const errs = []; sp.on('pageerror', (e) => errs.push(String(e)));
+      await sp.addInitScript(() => { window.Capacitor = { isNativePlatform: () => true, marker: 'bridge' }; });
+      await sp.route('https://pixlynote.com/**', (route) => {
+        const u = new URL(route.request().url());
+        if (u.pathname === '/robots.txt') return route.fulfill({ status: 200, contentType: 'text/plain; charset=utf-8', body: 'User-agent: *\nAllow: /\n' });
+        if (u.pathname === '/__pixly_app__/index.html') return route.fulfill({ status: 200, contentType: 'text/html', body: bundled });
+        return route.fulfill({ status: 404, contentType: 'text/plain', body: 'no' });
+      });
+      try {
+        await sp.goto('https://pixlynote.com/robots.txt?pixly_shell=1', { waitUntil: 'load' });
+        a.match(await sp.evaluate(() => document.body.innerText), /User-agent/, 'the shell page is the real robots.txt first');
+        await sp.evaluate(shellJs);
+        await sp.waitForFunction(() => !!document.getElementById('marker'), null, { timeout: 5000 });
+        a.equal(await sp.evaluate(() => document.getElementById('marker').textContent), 'bundled-site', 'bundled site is in the document');
+        a.equal(await sp.evaluate(() => location.pathname + location.search), '/', 'the address is the site root, not robots.txt');
+        a.equal(await sp.evaluate(() => location.origin), 'https://pixlynote.com', 'origin stays https://pixlynote.com');
+        a.match(await sp.evaluate(() => window.__bundledRan), /^\/\|object\|/, 'bundled scripts ran at / and see the native bridge');
+        a.equal(await sp.evaluate(() => window.Capacitor.marker), 'bridge', 'the native bridge object survives the swap');
+        await sp.evaluate(shellJs);
+        a.equal(await sp.evaluate(() => document.querySelectorAll('#marker').length), 1, 'running it twice changes nothing');
+        a.equal(errs.length, 0, 'no page errors: ' + errs.join(' | '));
+      } finally { await sp.close(); }
+      // Bundled page missing: never a blank screen, go to the bundled URL directly.
+      const fp = await ctx.newPage();
+      await fp.route('https://pixlynote.com/**', (route) => {
+        const u = new URL(route.request().url());
+        if (u.pathname === '/robots.txt') return route.fulfill({ status: 200, contentType: 'text/plain', body: 'x' });
+        return route.fulfill({ status: 404, contentType: 'text/plain', body: 'no' });
+      });
+      try {
+        await fp.goto('https://pixlynote.com/robots.txt?pixly_shell=1', { waitUntil: 'load' });
+        await Promise.all([fp.waitForNavigation({ timeout: 5000 }).catch(() => null), fp.evaluate(shellJs)]);
+        a.match(fp.url(), /\/__pixly_app__\/index\.html$/, 'fallback navigates to the bundled URL');
+      } finally { await fp.close(); }
+      // Native wiring (source level): shell mode only when appStartPath carries the mark; /__pixly_app__ served from the bundle; offline fallback.
+      const java = fs.readFileSync(path.join(root, 'native-app', 'android', 'app', 'src', 'main', 'java', 'com', 'pixlynote', 'app', 'MainActivity.java'), 'utf8');
+      a.ok(/startPath != null && startPath\.contains\(SHELL_MARK\)/.test(java), 'shell client only in shell mode (store build untouched)');
+      a.ok(/BUNDLED_PREFIX = "\/__pixly_app__\/"/.test(java) && /getAssets\(\)\.open\("public\/"/.test(java), 'bundled files come from assets/public');
+      a.ok(/onReceivedError[\s\S]{0,400}BUNDLED_INDEX_URL/.test(java), 'offline/unreachable shell falls back to the bundled copy');
+      a.ok(!/onReceivedSslError|SslErrorHandler|proceed\(\)/.test(java), 'no SSL error bypass');
+      const build = fs.readFileSync(path.join(root, 'native-app', 'scripts', 'build-preview.sh'), 'utf8');
+      a.ok(/srv\['url'\] = 'https:\/\/pixlynote\.com\/'/.test(build) && /robots\.txt\?pixly_shell=1/.test(build), 'preview build config: real URL + shell start path');
+      const store = JSON.parse(fs.readFileSync(path.join(root, 'native-app', 'capacitor.config.json'), 'utf8'));
+      a.equal(store.server.url, 'https://pixlynote.com', 'store config loads the live site');
+      a.ok(!store.server.appStartPath, 'store config has no shell start path');
+    }
+  },
+  {
     name: 'Android app passkeys: assetlinks.json links com.pixlynote.app (upload + debug certs) to the site and Jekyll will publish it',
     accounts: ['signed-out'],
     covers: [],

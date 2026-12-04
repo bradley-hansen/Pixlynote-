@@ -46,9 +46,19 @@ stage, commit = sys.argv[1], sys.argv[2]
 c = json.load(open('capacitor.config.json'))
 c['webDir'] = 'www-preview'
 srv = c.get('server', {})
-srv.pop('url', None); srv.pop('errorPath', None)
-srv['hostname'] = 'pixlynote.com'
-srv['androidScheme'] = 'https'
+import os
+if os.environ.get('PIXLY_PREVIEW_MODE', 'shell') == 'local':
+    # Legacy: bundled site served by Capacitor's local server (no TLS certificate: WebAuthn/passkeys are blocked).
+    srv.pop('url', None); srv.pop('errorPath', None)
+    srv['hostname'] = 'pixlynote.com'
+    srv['androidScheme'] = 'https'
+else:
+    # Shell mode (default): the WebView loads a tiny REAL https://pixlynote.com page (real TLS, so passkeys work) and
+    # pixly-shell.js swaps the bundled site into that document. See MainActivity (ShellWebViewClient).
+    srv['url'] = 'https://pixlynote.com/'
+    srv['appStartPath'] = 'robots.txt?pixly_shell=1'
+    srv.pop('errorPath', None)
+    srv.pop('hostname', None); srv.pop('androidScheme', None)
 c['server'] = srv
 c.setdefault('android', {})['appendUserAgent'] = 'PixlynoteAndroid/0.1 PixlynotePreview/' + stage + '-' + commit
 json.dump(c, open('capacitor.config.json', 'w'), indent=2)
@@ -69,6 +79,6 @@ fi
   echo "stage: $STAGE"
   echo "commit: $COMMIT (uncommitted tracked changes in index.html/native-app: $DIRTY)"
   echo "built: $(date '+%Y-%m-%d %H:%M %Z')"
-  echo "mode: bundled branch site served as https://pixlynote.com inside the app (preview only)"
+  echo "mode: ${PIXLY_PREVIEW_MODE:-shell} (shell = real-TLS shell page + bundled branch site swapped in; local = Capacitor local server)"
 } > "$OUT/BUILD-INFO.txt"
 (cd "$OUT" && sha256sum *.apk > SHA256SUMS && cat SHA256SUMS)

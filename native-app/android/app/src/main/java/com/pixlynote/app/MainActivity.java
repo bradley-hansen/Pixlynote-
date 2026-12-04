@@ -1,7 +1,9 @@
 package com.pixlynote.app;
 
+import android.graphics.Bitmap;
 import android.graphics.drawable.Animatable;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -10,6 +12,10 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.animation.AccelerateDecelerateInterpolator;
+import android.webkit.MimeTypeMap;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -19,7 +25,15 @@ import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
 import androidx.webkit.WebSettingsCompat;
 import androidx.webkit.WebViewFeature;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.HashMap;
+import java.util.Map;
+import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebViewClient;
 import com.getcapacitor.WebViewListener;
 
 public class MainActivity extends BridgeActivity {
@@ -134,7 +148,8 @@ public class MainActivity extends BridgeActivity {
             getBridge().addWebViewListener(new WebViewListener() {
                 @Override
                 public void onPageLoaded(WebView webView) {
-                    if (pageLoadedAt == 0) pageLoadedAt = SystemClock.uptimeMillis();
+                    // The tiny real-HTTPS shell page finishing is not the app being ready: keep the boot screen until the swap.
+                    if (pageLoadedAt == 0 && !isShellUrl(webView.getUrl())) pageLoadedAt = SystemClock.uptimeMillis();
                     injectWebAuthFlag(webView);
                 }
                 @Override
@@ -159,6 +174,89 @@ public class MainActivity extends BridgeActivity {
         }).start();
     }
 
+
+    // ---- Preview "shell" mode (passkeys) ---------------------------------------------------------------------------
+    // Preview builds bundle the branch's site. Serving it through Capacitor's local server gives the page NO TLS
+    // certificate, so Chromium blocks WebAuthn ("not supported on sites with TLS certificate errors"). In shell mode
+    // (capacitor.config server.appStartPath contains pixly_shell) the WebView first loads a tiny REAL page over HTTPS
+    // (https://pixlynote.com/robots.txt, real certificate); then pixly-shell.js swaps the bundled site into that same
+    // document. /__pixly_app__/* is answered from the APK's bundled site (offline fallback too). The store build
+    // (server.url = live site, no appStartPath) never uses any of this.
+    private static final String SHELL_MARK = "pixly_shell=1";
+    private static final String SHELL_APP_HOST = "pixlynote.com";
+    private static final String BUNDLED_PREFIX = "/__pixly_app__/";
+    private static final String BUNDLED_INDEX_URL = "https://pixlynote.com/__pixly_app__/index.html";
+
+    private static boolean isShellUrl(String url) {
+        return url != null && url.startsWith("https://" + SHELL_APP_HOST + "/") && url.contains(SHELL_MARK);
+    }
+
+    private String readAsset(String name) {
+        try (InputStream in = getAssets().open(name)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            return out.toString("UTF-8");
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private WebResourceResponse bundledResponse(Uri uri) {
+        String rel = uri.getPath() == null ? "" : uri.getPath().substring(BUNDLED_PREFIX.length());
+        if (rel.isEmpty()) rel = "index.html";
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Cache-Control", "no-store");
+        if (rel.contains("..")) {
+            return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", headers, new ByteArrayInputStream(new byte[0]));
+        }
+        try {
+            InputStream in = getAssets().open("public/" + rel);
+            String ext = MimeTypeMap.getFileExtensionFromUrl(rel);
+            String mime = ext == null ? null : MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext.toLowerCase());
+            if (mime == null) mime = rel.endsWith(".html") ? "text/html" : "application/octet-stream";
+            return new WebResourceResponse(mime, mime.startsWith("text/") ? "utf-8" : null, 200, "OK", headers, in);
+        } catch (IOException e) {
+            return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", headers, new ByteArrayInputStream(new byte[0]));
+        }
+    }
+
+    private final class ShellWebViewClient extends BridgeWebViewClient {
+        ShellWebViewClient(Bridge bridge) { super(bridge); }
+
+        @Override
+        public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            Uri u = request.getUrl();
+            if (u != null && SHELL_APP_HOST.equalsIgnoreCase(u.getHost()) && u.getPath() != null && u.getPath().startsWith(BUNDLED_PREFIX)) {
+                return bundledResponse(u);
+            }
+            return super.shouldInterceptRequest(view, request);
+        }
+
+        @Override
+        public void onPageFinished(WebView view, String url) {
+            super.onPageFinished(view, url);
+            if (isShellUrl(url)) {
+                String js = readAsset("pixly-shell.js");
+                if (js != null) view.evaluateJavascript(js, null);
+                else view.loadUrl(BUNDLED_INDEX_URL);
+            }
+        }
+
+        @Override
+        public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+            super.onReceivedError(view, request, error);
+            // Offline or the shell page unreachable: open the bundled copy straight away (no real TLS there).
+            if (request.isForMainFrame() && isShellUrl(request.getUrl().toString())) view.loadUrl(BUNDLED_INDEX_URL);
+        }
+
+        @Override
+        public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse errorResponse) {
+            super.onReceivedHttpError(view, request, errorResponse);
+            if (request.isForMainFrame() && isShellUrl(request.getUrl().toString())) view.loadUrl(BUNDLED_INDEX_URL);
+        }
+    }
 
     private void injectWebAuthFlag(WebView wv) {
         if (wv == null) return;
@@ -195,6 +293,11 @@ public class MainActivity extends BridgeActivity {
                 webView.getSettings(), WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP);
         }
         injectWebAuthFlag(webView);
+
+        String startPath = getBridge().getConfig().getStartPath();
+        if (startPath != null && startPath.contains(SHELL_MARK)) {
+            getBridge().setWebViewClient(new ShellWebViewClient(getBridge()));
+        }
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
