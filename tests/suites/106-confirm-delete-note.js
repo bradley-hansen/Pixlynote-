@@ -10,24 +10,44 @@
 const { installPixlyMockFirestore, uninstallPixlyMockFirestore } = require('../helpers/mock-firestore');
 
 async function openNotesTab(page, h) {
-  // Full-suite pages are reused across tests. A leftover modal (e.g. from SMS 2FA,
-  // which runs immediately before this suite) can hide the profile tab bar, so
-  // Playwright's visible click on #tab-btn-notes times out. Close dialogs first
-  // and switch tabs in-page, which does not require the button to be "visible".
+  // Full-suite pages are reused across tests. A leftover modal can hide the
+  // tab bar, and a leftover layout can leave #tab-profile or the notes list
+  // in the DOM but not on screen (Playwright then times out clicking trash).
+  // Close dialogs and switch tabs in-page; do not require those controls to
+  // be "visible" to Playwright.
   await page.evaluate(() => {
     document.querySelectorAll('[role="dialog"]').forEach((el) => {
       el.classList.add('hidden');
       if (el.style) el.style.display = 'none';
     });
     if (typeof switchMainTab === 'function') switchMainTab('profile');
+    const profile = document.getElementById('tab-profile');
+    if (profile) {
+      profile.classList.remove('hidden');
+      if (profile.style) profile.style.display = '';
+    }
+    const notes = document.getElementById('profile-notes-container');
     const btn = document.getElementById('tab-btn-notes');
-    if (btn) btn.click();
+    if (typeof window.activateOwnerProfileSubTab === 'function') {
+      window.activateOwnerProfileSubTab(btn, notes);
+    } else if (btn) {
+      btn.click();
+    }
+    if (notes) {
+      notes.classList.remove('hidden');
+      if (notes.style) notes.style.display = '';
+    }
   });
   await page.waitForTimeout(150);
   const opened = await page.evaluate(() => {
+    const profile = document.getElementById('tab-profile');
     const tab = document.getElementById('profile-notes-container');
     const list = document.getElementById('notes-list');
-    return !!(list && tab && !tab.classList.contains('hidden') && tab.style.display !== 'none');
+    const profileOk = !!(profile && !profile.classList.contains('hidden') && (profile.style.display || '') !== 'none');
+    const tabOk = !!(tab && !tab.classList.contains('hidden') && (tab.style.display || '') !== 'none');
+    const cs = tab ? getComputedStyle(tab) : null;
+    const shown = !!(cs && cs.display !== 'none' && cs.visibility !== 'hidden' && cs.opacity !== '0');
+    return !!(list && profileOk && tabOk && shown);
   });
   if (!opened) throw new Error('Profile Notes tab did not open');
 }
@@ -56,7 +76,7 @@ async function seedNote(page, text) {
       authorName: (state.currentUser && state.currentUser.fullName) || me,
       text: t,
       time: 'Just now',
-      timestamp: Date.now(),
+      timestamp: Date.now() + 86400000,
       replies: 0,
       comments: []
     };
@@ -87,7 +107,16 @@ async function restoreNote(page) {
 
 async function clickTrash(page, id) {
   const sel = '#notes-list [data-note-id="' + id + '"] button[title="Delete note"]';
-  await page.click(sel, { timeout: 5000 });
+  await page.waitForSelector(sel, { timeout: 5000, state: 'attached' });
+  const clicked = await page.evaluate((nid) => {
+    const card = document.querySelector('#notes-list [data-note-id="' + nid + '"]');
+    const btn = card && card.querySelector('button[title="Delete note"]');
+    if (!btn) return false;
+    try { card.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch (e) {}
+    btn.click();
+    return true;
+  }, String(id));
+  if (!clicked) throw new Error('Delete note button for ' + id + ' was not in the notes list');
   await page.waitForTimeout(120);
 }
 
