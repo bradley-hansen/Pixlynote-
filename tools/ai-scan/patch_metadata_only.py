@@ -27,22 +27,28 @@ def main():
     src = open(sys.argv[1], encoding="utf-8").read()
     scan = strip_exports(open(os.path.join(HERE, "ai_scan_module.js"), encoding="utf-8").read())
     check = strip_exports(open(os.path.join(HERE, "ai_check_module.js"), encoding="utf-8").read())
-    for mark in (SCAN_MARK, CHECK_MARK, "\nexport default {\n"):
+    for mark in (SCAN_MARK, CHECK_MARK, "\nexport default {\n", "async function aiScanScheduled("):
         if src.count(mark) != 1:
             raise SystemExit("anchor found %d times (want 1): %r" % (src.count(mark), mark))
-    start, end = src.index(SCAN_MARK), src.index("\nexport default {\n")
-    c = src.index(CHECK_MARK)
-    if not (start < c < end):
+    # Two separate blocks. Other features (the push sender) sit BETWEEN them and must not be touched.
+    s0 = src.index(SCAN_MARK)
+    sched = src.index("async function aiScanScheduled(")
+    s1 = src.index("\n}\n", sched) + 3            # end of aiScanScheduled = end of the scan block
+    c0 = src.index(CHECK_MARK)
+    c1 = src.index("\nexport default {\n")          # the pre-check block ends where the default export starts
+    if not (s0 < sched < s1 <= c0 < c1):
         raise SystemExit("scan and pre-check blocks are not in the expected order")
-    src = src[:start] + scan.rstrip("\n") + "\n\n" + check.rstrip("\n") + "\n" + src[end:]
+    between = src[s1:c0]
+    if "handlePushNotify" not in between:
+        print("note: no push block between the two blocks")
+    src = src[:s0] + scan.rstrip("\n") + "\n" + between + check.rstrip("\n") + "\n" + src[c1:]
     for needle in ('path === "/ai/check-image" ? AI_CHECK_MAX_BODY', 'if (path === "/ai/check-image") return handleAiCheckImage(',
                    'if (path === "/ai/scan-post") return handleAiScanPost(', "legacyTermsScheduled(event, env), aiScanScheduled(event, env)])", "const GEMINI_MODELS", "async function callGemini("):
         if src.count(needle) != 1:
             raise SystemExit("expected exactly one of: " + needle)
     # the pre-check and scan blocks must now hold no image-model code
-    block = src[src.index(SCAN_MARK):src.index("\nexport default {\n")]
     import re
-    code = re.sub(r"//[^\n]*", "", block)
+    code = re.sub(r"//[^\n]*", "", scan + check)
     for bad in ("generativelanguage", "GEMINI_", "aiScanGemini", "AI_SCAN_PROMPT", "inline_data", "x-goog-api-key"):
         if bad in code:
             raise SystemExit("image-model code is still in the AI label blocks: " + bad)

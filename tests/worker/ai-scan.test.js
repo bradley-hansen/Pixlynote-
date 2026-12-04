@@ -304,9 +304,16 @@ test('worker e2e: patch_metadata_only.py on the deployed 4ca11eaf script removes
   try {
     execFileSync('python3', [path.join(REPO, 'tools', 'ai-scan', 'patch_metadata_only.py'), DEPLOYED, out2]);
     const before = fs.readFileSync(DEPLOYED, 'utf8'), after = fs.readFileSync(out2, 'utf8');
-    const S = '// ---------- AI-generated photo label (COS-86', E = '\nexport default {\n';
-    const blk = (s) => s.slice(s.indexOf(S), s.indexOf(E));
-    assert.equal(before.replace(blk(before), '@@'), after.replace(blk(after), '@@'), 'everything outside the two AI label blocks is byte-identical');
+    const S = '// ---------- AI-generated photo label (COS-86', C = '// ---------- AI-generated photo PRE-CHECK', E = '\nexport default {\n';
+    // exactly the two AI label blocks: the scan block ends where aiScanScheduled ends; the pre-check block ends at the default export.
+    // Everything else between them (the push sender!) is NOT part of either block and must come through byte-identical.
+    const split = (t) => { const s0 = t.indexOf(S), sc = t.indexOf('async function aiScanScheduled('), s1 = t.indexOf('\n}\n', sc) + 3, c0 = t.indexOf(C), c1 = t.indexOf(E);
+      return { scan: t.slice(s0, s1), mid: t.slice(s1, c0), check: t.slice(c0, c1), outside: t.slice(0, s0) + '@@SCAN@@' + t.slice(s1, c0) + '@@CHECK@@' + t.slice(c1) }; };
+    const B = split(before), A = split(after);
+    assert.equal(B.outside, A.outside, 'everything outside the two AI label blocks is byte-identical');
+    assert.equal(B.mid, A.mid, 'whatever sits between the blocks (the push sender) is untouched');
+    for (const k of ['async function handlePushNotify(', 'async function pushSendOne(', 'const PUSH_KINDS']) assert.ok(after.includes(k), k);
+    const blk = (t) => split(t).scan + split(t).check;
     assert.ok(/generativelanguage|inline_data/.test(blk(before)), 'the old blocks did send photos to Gemini');
     assert.ok(!/generativelanguage|GEMINI_|inline_data|x-goog-api-key|AI_SCAN_PROMPT/.test(blk(after).replace(/\/\/[^\n]*/g, '')), 'the new blocks have no model code');
     // the /ai/caption and /ai/chat Gemini code (a separate feature) is untouched

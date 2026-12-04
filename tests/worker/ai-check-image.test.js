@@ -215,6 +215,7 @@ test('worker e2e: replace mode on the deployed 4ca11eaf script swaps only the pr
     const before = fs.readFileSync(DEPLOYED, 'utf8'), after = fs.readFileSync(out2, 'utf8');
     const blk = (s) => s.slice(s.indexOf('// ---------- AI-generated photo PRE-CHECK'), s.indexOf('\nexport default {\n'));
     assert.equal(before.replace(blk(before), '@@'), after.replace(blk(after), '@@'), 'everything outside the pre-check block is byte-identical');
+    for (const k of ['async function handlePushNotify(', 'async function pushSendOne(', 'async function handleAiScanPost(']) assert.ok(after.includes(k), k);
     assert.ok(!/gemini|vision|GEMINI_|aiScanGemini/i.test(blk(after).replace(/\/\/[^\n]*/g, '')), 'no model code in the new block');
     assert.ok(/gemini/i.test(blk(before)), 'the old block did call Gemini');
     assert.ok(!/CustomFriendlyName/.test(after));
