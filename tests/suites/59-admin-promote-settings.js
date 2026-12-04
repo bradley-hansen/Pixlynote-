@@ -16,11 +16,11 @@ const CUSTOM = [{ price: 10, hours: 24, views: 300 }, { price: 30, hours: 72, vi
 function seedDocs(now) {
   const rec = (o) => Object.assign({ kind: 'promote', currency: 'usd', status: 'paid', livemode: false, note: '' }, o);
   return {
-    'users/pixlynote': { username: 'pixlynote', uid: 'uid-admin' },
-    'users/kiln_and_co': { username: 'kiln_and_co', uid: 'uid-kiln' },
-    'users/morning_pour': { username: 'morning_pour', uid: 'uid-pour', isShowcase: true },
-    'users/reg_personal': { username: 'reg_personal', uid: 'uid-reg' },
-    'users/sunny_days': { username: 'sunny_days', uid: 'uid-sunny' },
+    'users/pixlynote': { username: 'pixlynote', uid: 'uid-admin', fullName: 'Pixlynote' },
+    'users/kiln_and_co': { username: 'kiln_and_co', uid: 'uid-kiln', fullName: 'Kiln and Co' },
+    'users/morning_pour': { username: 'morning_pour', uid: 'uid-pour', isShowcase: true, fullName: 'Morning Pour' },
+    'users/reg_personal': { username: 'reg_personal', uid: 'uid-reg', fullName: 'Reg Personal' },
+    'users/sunny_days': { username: 'sunny_days', uid: 'uid-sunny', fullName: 'Sunny Days' },
     // running: 812 of 7,000 views, 5 days left
     'users/kiln_and_co/billing/cs_test_run': rec({ item: 'Promote post (7 days, at least 7,000 views)', itemKind: 'post', itemId: 'p_run', amountCents: 10000, tier: 'cta', targetImpressions: 7000, durationHours: 168, createdAt: now - 2 * DAY, sessionId: 'cs_test_run' }),
     'posts/p_run': { id: 'p_run', author: 'kiln_and_co', caption: 'New pottery drop', isPromoted: true, promotedUntil: now + 5 * DAY, targetImpressions: 7000, promotedImpressionsCount: 812, promotionTier: 'cta', promoteSessionId: 'cs_test_run' },
@@ -163,6 +163,62 @@ module.exports = {
       }
     },
     {
+      name: 'Purchases search: typing a name shows matching users; picking one filters to that user; post and tier text still work as free text',
+      accounts: ['pixlynote'],
+      covers: ['el:#admin-promote-filter', 'el:#admin-promote-filter-user-list', 'handler:onAdminPromoteFilterInput', 'handler:selectAdminPromoteFilterUser', 'handler:searchAdminPromoteUsers'],
+      async run(ctx) {
+        const { page, h, a } = ctx;
+        await startAdmin(ctx);
+        await withMock(page, async () => {
+          await h.openOwnerMenu(page);
+          await page.click('#btn-drawer-admin-promote-purchases');
+          await page.waitForFunction(() => document.querySelectorAll('#admin-promote-purchases-list .admin-promote-row').length === 5, null, { timeout: 5000 });
+          await page.fill('#admin-promote-filter', 'kiln');
+          await page.waitForFunction(() => {
+            const rows = Array.from(document.querySelectorAll('#admin-promote-filter-user-list .admin-promote-user-row'));
+            return rows.some((r) => r.getAttribute('data-username') === 'kiln_and_co');
+          }, null, { timeout: 5000 });
+          const matches = await page.evaluate(() => Array.from(document.querySelectorAll('#admin-promote-filter-user-list .admin-promote-user-row')).map((r) => ({
+            u: r.getAttribute('data-username'),
+            name: r.querySelector('.admin-promote-user-name').textContent,
+            handle: r.querySelector('.admin-promote-user-handle').textContent
+          })));
+          a.ok(matches.some((r) => r.u === 'kiln_and_co' && r.handle === '@kiln_and_co' && /Kiln and Co/.test(r.name)), 'Typing a name shows matching users: ' + JSON.stringify(matches));
+          await page.click('#admin-promote-filter-user-list .admin-promote-user-row[data-username="kiln_and_co"]');
+          a.ok(await page.inputValue('#admin-promote-filter') === '@kiln_and_co', 'Picking fills the search field');
+          const afterPick = await page.evaluate(() => Array.from(document.querySelectorAll('#admin-promote-purchases-list .admin-promote-row')).map((el) => el.getAttribute('data-username')));
+          a.ok(afterPick.length === 1 && afterPick[0] === 'kiln_and_co', 'Picking a user filters purchases to that user: ' + afterPick.join());
+          a.ok(await page.evaluate(() => document.getElementById('admin-promote-filter-user-list').classList.contains('hidden')), 'The user list closes after a pick');
+
+          await page.fill('#admin-promote-filter', 'pottery');
+          const capN = await page.evaluate(() => document.querySelectorAll('#admin-promote-purchases-list .admin-promote-row').length);
+          const capUser = await page.evaluate(() => (document.querySelector('#admin-promote-purchases-list .admin-promote-row') || {}).getAttribute('data-username'));
+          const capListHidden = await page.evaluate(() => document.getElementById('admin-promote-filter-user-list').classList.contains('hidden'));
+          a.ok(capN === 1 && capUser === 'kiln_and_co', 'Free-text still finds a post by caption');
+          a.ok(capListHidden, 'A caption search that matches no user keeps the picker closed');
+
+          await page.fill('#admin-promote-filter', 'link button');
+          const tierN = await page.evaluate(() => document.querySelectorAll('#admin-promote-purchases-list .admin-promote-row').length);
+          const tierUsers = await page.evaluate(() => Array.from(document.querySelectorAll('#admin-promote-purchases-list .admin-promote-row')).map((el) => el.getAttribute('data-username')));
+          a.ok(tierN === 1 && tierUsers[0] === 'kiln_and_co', 'Free-text still finds a purchase by tier label: ' + tierUsers.join());
+
+          await page.setViewportSize({ width: 390, height: 844 });
+          await page.fill('#admin-promote-filter', 'sun');
+          await page.waitForFunction(() => !!document.querySelector('#admin-promote-filter-user-list .admin-promote-user-row[data-username="sunny_days"]'), null, { timeout: 5000 });
+          const geo = await page.evaluate(() => {
+            const input = document.getElementById('admin-promote-filter');
+            const list = document.getElementById('admin-promote-filter-user-list');
+            const ir = input.getBoundingClientRect();
+            const lr = list.getBoundingClientRect();
+            return { irTop: ir.top, irBottom: ir.bottom, lrTop: lr.top, lrBottom: lr.bottom, lrLeft: lr.left, lrRight: lr.right, hidden: list.classList.contains('hidden'), w: window.innerWidth, h: window.innerHeight };
+          });
+          a.ok(!geo.hidden, 'On a 390px phone the Purchases dropdown is open: ' + JSON.stringify(geo));
+          a.ok(geo.lrLeft >= 0 && geo.lrRight <= geo.w + 1 && geo.lrTop >= 0 && geo.lrBottom <= geo.h + 1, 'The dropdown stays on screen');
+          a.ok(geo.lrTop >= geo.irBottom - 1 || geo.lrBottom <= geo.irTop + 1, 'The dropdown sits above or below the field, not on top of it');
+        });
+      }
+    },
+    {
       name: 'Tiers: admin edits price, duration and guaranteed views; invalid values cannot be saved; the app slider uses the saved tiers',
       accounts: ['pixlynote'],
       covers: ['el:#btn-drawer-admin-promote-tiers', 'el:#btn-admin-promote-tab-tiers', 'el:#admin-promote-view-tiers', 'el:#admin-promote-tier-rows',
@@ -235,8 +291,10 @@ module.exports = {
       name: 'Free list: admin adds and removes accounts that promote for free; unknown accounts are refused',
       accounts: ['pixlynote'],
       covers: ['el:#btn-drawer-admin-promote-exempt', 'el:#btn-admin-promote-tab-exempt', 'el:#admin-promote-view-exempt', 'el:#admin-promote-exempt-input',
-        'el:#btn-admin-promote-exempt-add', 'el:#admin-promote-exempt-msg', 'el:#admin-promote-exempt-list', 'listener:#admin-promote-exempt-list:click',
-        'listener:#admin-promote-exempt-input:keydown', 'handler:loadAdminPromoteExempt', 'handler:addAdminPromoteExempt', 'handler:removeAdminPromoteExempt'],
+        'el:#admin-promote-exempt-user-list', 'el:#btn-admin-promote-exempt-add', 'el:#admin-promote-exempt-msg', 'el:#admin-promote-exempt-list',
+        'listener:#admin-promote-exempt-list:click', 'listener:#admin-promote-exempt-input:keydown', 'listener:#admin-promote-exempt-user-list:click',
+        'handler:loadAdminPromoteExempt', 'handler:addAdminPromoteExempt', 'handler:removeAdminPromoteExempt',
+        'handler:onAdminPromoteExemptInput', 'handler:selectAdminPromoteExemptUser', 'handler:searchAdminPromoteUsers'],
       async run(ctx) {
         const { page, h, a } = ctx;
         const seed = Object.assign(seedDocs(Date.now()), { 'promoteSettings/exempt': { usernames: ['kiln_and_co'], updatedAt: 1, updatedBy: 'pixlynote' } });
@@ -248,23 +306,57 @@ module.exports = {
           const list = () => page.evaluate(() => Array.from(document.querySelectorAll('#admin-promote-exempt-list .admin-promote-exempt-row')).map((r) => r.getAttribute('data-username')));
           const msg = () => page.evaluate(() => document.getElementById('admin-promote-exempt-msg').textContent);
           a.ok((await list()).join() === 'kiln_and_co', 'Shows the saved free list');
-          await page.fill('#admin-promote-exempt-input', '@Sunny_Days');
+          a.ok(await page.evaluate(() => document.getElementById('btn-admin-promote-exempt-add').disabled), 'Add starts disabled until a user is picked');
+          await page.fill('#admin-promote-exempt-input', '@Sunny');
+          await page.waitForFunction(() => {
+            const rows = Array.from(document.querySelectorAll('#admin-promote-exempt-user-list .admin-promote-user-row'));
+            return rows.some((r) => r.getAttribute('data-username') === 'sunny_days');
+          }, null, { timeout: 5000 });
+          const matches = await page.evaluate(() => Array.from(document.querySelectorAll('#admin-promote-exempt-user-list .admin-promote-user-row')).map((r) => ({
+            u: r.getAttribute('data-username'),
+            name: r.querySelector('.admin-promote-user-name').textContent,
+            handle: r.querySelector('.admin-promote-user-handle').textContent
+          })));
+          a.ok(matches.some((r) => r.u === 'sunny_days' && r.handle === '@sunny_days' && /Sunny Days/.test(r.name)), 'Typing shows matching users with name and @username: ' + JSON.stringify(matches));
+          const prevVp = page.viewportSize();
+          await page.setViewportSize({ width: 390, height: 844 });
+          await page.fill('#admin-promote-exempt-input', '@Sunny');
+          await page.waitForFunction(() => !!document.querySelector('#admin-promote-exempt-user-list .admin-promote-user-row[data-username="sunny_days"]'), null, { timeout: 5000 });
+          const geo = await page.evaluate(() => {
+            const input = document.getElementById('admin-promote-exempt-input');
+            const list = document.getElementById('admin-promote-exempt-user-list');
+            const ir = input.getBoundingClientRect();
+            const lr = list.getBoundingClientRect();
+            return { irTop: ir.top, irBottom: ir.bottom, lrBottom: lr.bottom, lrTop: lr.top, lrLeft: lr.left, lrRight: lr.right, hidden: list.classList.contains('hidden'), w: window.innerWidth, h: window.innerHeight };
+          });
+          a.ok(!geo.hidden, 'On a 390px phone the Free list dropdown is open: ' + JSON.stringify(geo));
+          a.ok(geo.lrLeft >= 0 && geo.lrRight <= geo.w + 1 && geo.lrTop >= 0 && geo.lrBottom <= geo.h + 1, 'The Free list dropdown stays on screen');
+          a.ok(geo.lrTop >= geo.irBottom - 1 || geo.lrBottom <= geo.irTop + 1, 'The dropdown sits above or below the field, not on top of it');
+          if (prevVp) await page.setViewportSize(prevVp);
+          a.ok(await page.evaluate(() => document.getElementById('btn-admin-promote-exempt-add').disabled), 'Add stays disabled until a user is picked');
+          await page.click('#admin-promote-exempt-user-list .admin-promote-user-row[data-username="sunny_days"]');
+          a.ok(await page.inputValue('#admin-promote-exempt-input') === '@sunny_days', 'Picking fills the field');
+          a.ok(!(await page.evaluate(() => document.getElementById('btn-admin-promote-exempt-add').disabled)), 'Picking enables Add');
           await page.click('#btn-admin-promote-exempt-add');
           await page.waitForTimeout(150);
-          a.ok((await list()).join() === 'kiln_and_co,sunny_days' && /now promotes for free/.test(await msg()), 'Adds an account (case and @ ignored)');
+          a.ok((await list()).join() === 'kiln_and_co,sunny_days' && /now promotes for free/.test(await msg()), 'Adds the picked account');
           let w = (await writes(page)).filter((x) => x.path === 'promoteSettings/exempt');
           a.ok(w.length === 1 && w[0].data.usernames.join() === 'kiln_and_co,sunny_days' && Object.keys(w[0].data).sort().join() === 'updatedAt,updatedBy,usernames', 'Saves {usernames, updatedAt, updatedBy}');
           a.ok(await page.inputValue('#admin-promote-exempt-input') === '', 'Clears the box after adding');
+          a.ok(await page.evaluate(() => document.getElementById('btn-admin-promote-exempt-add').disabled), 'Add is disabled again after a successful add');
           await page.fill('#admin-promote-exempt-input', 'nobody_here');
+          await page.waitForFunction(() => /No matching users/.test((document.getElementById('admin-promote-exempt-user-list') || {}).textContent || ''), null, { timeout: 5000 });
+          a.ok(await page.evaluate(() => document.getElementById('btn-admin-promote-exempt-add').disabled), 'A name that is not a user leaves Add disabled');
           await page.press('#admin-promote-exempt-input', 'Enter');
           await page.waitForTimeout(150);
-          a.ok(/No account @nobody_here/.test(await msg()), 'Enter adds too; an unknown account is refused');
+          a.ok((await list()).join() === 'kiln_and_co,sunny_days', 'Enter does not add a name that was not picked from the list');
           await page.fill('#admin-promote-exempt-input', 'kiln_and_co');
+          await page.waitForFunction(() => !!document.querySelector('#admin-promote-exempt-user-list .admin-promote-user-row[data-username="kiln_and_co"]'), null, { timeout: 5000 });
+          await page.click('#admin-promote-exempt-user-list .admin-promote-user-row[data-username="kiln_and_co"]');
           await page.click('#btn-admin-promote-exempt-add');
           a.ok(/already on the free list/.test(await msg()), 'Duplicates are refused');
           await page.fill('#admin-promote-exempt-input', 'x');
-          await page.click('#btn-admin-promote-exempt-add');
-          a.ok(/Enter a username/.test(await msg()), 'Bad usernames are refused');
+          a.ok(await page.evaluate(() => document.getElementById('btn-admin-promote-exempt-add').disabled), 'A short string cannot be added (Add stays disabled)');
           a.ok((await writes(page)).filter((x) => x.path === 'promoteSettings/exempt').length === 1, 'Refused adds write nothing');
           await page.click('#admin-promote-exempt-list .btn-admin-promote-exempt-remove[data-username="kiln_and_co"]');
           await page.waitForTimeout(150);

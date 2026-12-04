@@ -782,6 +782,9 @@
     #ac-priv-user-list { box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12); }
     #ac-assoc-user-list { box-shadow: 0 8px 24px rgba(15, 23, 42, 0.10); -webkit-overflow-scrolling: touch; }
     #ac-assoc-user-list .ac-assoc-user-row { min-height: 44px; }
+    .admin-promote-user-list { position: fixed; z-index: 90; background: #fff; border: 1px solid #e5e5e5; border-radius: 12px; box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12); overflow-y: auto; -webkit-overflow-scrolling: touch; }
+    .admin-promote-user-row { min-height: 44px; }
+    #btn-admin-promote-exempt-add:disabled { opacity: 0.5; cursor: not-allowed; }
   </style>
   <style id="desk-columns-css">
     /* Desktop and laptop (to-do #19): three columns. Phones and tablets keep the single column and bottom dock. */
@@ -2675,7 +2678,10 @@
       <div class="flex-1 overflow-y-auto p-4">
         <div id="admin-promote-view-purchases" class="space-y-2.5">
           <div class="flex items-center gap-1.5">
-            <input type="search" id="admin-promote-filter" oninput="paintAdminPromotePurchases()" placeholder="Search @user, post or tier" class="flex-1 min-w-0 text-xs bg-white border border-neutral-200 rounded-xl px-3 py-2 focus:outline-none focus:border-violet-500" aria-label="Search purchases">
+            <div class="relative flex-1 min-w-0" id="admin-promote-filter-picker">
+              <input type="search" id="admin-promote-filter" oninput="onAdminPromoteFilterInput()" placeholder="Search @user, post or tier" autocapitalize="off" autocomplete="off" spellcheck="false" class="w-full text-xs bg-white border border-neutral-200 rounded-xl px-3 py-2 focus:outline-none focus:border-violet-500" aria-label="Search purchases" aria-autocomplete="list" aria-controls="admin-promote-filter-user-list" aria-expanded="false">
+              <div id="admin-promote-filter-user-list" class="admin-promote-user-list hidden" role="listbox" aria-label="Matching accounts"></div>
+            </div>
             <select id="admin-promote-state-filter" onchange="paintAdminPromotePurchases()" class="text-xs bg-white border border-neutral-200 rounded-xl px-2 py-2 focus:outline-none focus:border-violet-500" aria-label="Filter by status">
               <option value="all">All</option>
               <option value="running">Running</option>
@@ -2747,8 +2753,11 @@
         <div id="admin-promote-view-exempt" class="hidden space-y-3">
           <p class="text-[11px] text-neutral-500 leading-snug">Accounts on this list promote for free: they skip Stripe checkout and the promotion starts right away. The server checks this list, so nobody can add themselves.</p>
           <div class="flex items-center gap-1.5">
-            <input type="text" id="admin-promote-exempt-input" placeholder="@username" autocapitalize="off" autocomplete="off" spellcheck="false" maxlength="31" class="flex-1 min-w-0 text-xs bg-white border border-neutral-200 rounded-xl px-3 py-2 focus:outline-none focus:border-violet-500" aria-label="Username to add">
-            <button type="button" id="btn-admin-promote-exempt-add" onclick="addAdminPromoteExempt()" class="px-3 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-xs font-bold text-white transition cursor-pointer">Add</button>
+            <div class="relative flex-1 min-w-0" id="admin-promote-exempt-picker">
+              <input type="text" id="admin-promote-exempt-input" oninput="onAdminPromoteExemptInput()" placeholder="@username" autocapitalize="off" autocomplete="off" spellcheck="false" maxlength="31" class="w-full text-xs bg-white border border-neutral-200 rounded-xl px-3 py-2 focus:outline-none focus:border-violet-500" aria-label="Username to add" aria-autocomplete="list" aria-controls="admin-promote-exempt-user-list" aria-expanded="false">
+              <div id="admin-promote-exempt-user-list" class="admin-promote-user-list hidden" role="listbox" aria-label="Matching accounts"></div>
+            </div>
+            <button type="button" id="btn-admin-promote-exempt-add" onclick="addAdminPromoteExempt()" disabled class="px-3 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-xs font-bold text-white transition cursor-pointer">Add</button>
           </div>
           <p id="admin-promote-exempt-msg" class="hidden text-xs font-semibold"></p>
           <div id="admin-promote-exempt-list" class="space-y-1.5"></div>
@@ -47465,17 +47474,21 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
     }
     window.isPromoteAdmin = isPromoteAdmin;
     let _apRows = [], _apLoadedAt = 0, _apSeq = 0, _apExempt = [];
+    let _apExemptPicked = null, _apFilterPicked = null, _apUserDirRefresh = true;
     function openAdminPromoteSettings(tab) {
       if (!isPromoteAdmin()) return false;
       const modal = document.getElementById('modal-admin-promote');
       if (!modal) return false;
       modal.classList.remove('hidden');
       modal.style.display = 'flex';
+      _apUserDirRefresh = true;
       switchAdminPromoteTab(tab || 'purchases');
       return true;
     }
     window.openAdminPromoteSettings = openAdminPromoteSettings;
     function closeAdminPromoteSettings() {
+      hideAdminPromoteUserList(document.getElementById('admin-promote-exempt-user-list'));
+      hideAdminPromoteUserList(document.getElementById('admin-promote-filter-user-list'));
       const modal = document.getElementById('modal-admin-promote');
       if (modal) { modal.classList.add('hidden'); modal.style.display = 'none'; }
     }
@@ -47496,6 +47509,8 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       });
       const modal = document.getElementById('modal-admin-promote');
       if (modal) modal.setAttribute('data-tab', t);
+      hideAdminPromoteUserList(document.getElementById('admin-promote-exempt-user-list'));
+      hideAdminPromoteUserList(document.getElementById('admin-promote-filter-user-list'));
       if (t === 'purchases') loadAdminPromotePurchases(!_apLoadedAt);
       else if (t === 'tiers') loadAdminPromoteTiers();
       else loadAdminPromoteExempt();
@@ -47586,6 +47601,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       const f = String((document.getElementById('admin-promote-state-filter') || {}).value || 'all');
       return _apRows.filter(function (x) {
         if (f === 'free' ? x.payStatus !== 'free' : (f !== 'all' && x.state !== f)) return false;
+        if (_apFilterPicked) return String(x.username || '').toLowerCase() === _apFilterPicked;
         if (!q) return true;
         return [x.username, x.itemId, x.caption, apTierLabel(x.tier), x.id].some(function (v) { return String(v || '').toLowerCase().indexOf(q) !== -1; });
       });
@@ -47754,6 +47770,191 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
     }
     window.saveAdminPromoteTiers = saveAdminPromoteTiers;
 
+
+    // Shared user typeahead for Promote Settings (Free list add, Purchases search).
+    // Results come from the existing public users directory (loadExploreUserDirectory / getExploreAccounts).
+    function searchAdminPromoteUsers(query) {
+      const q = String(query || '').trim();
+      if (!q || !q.replace(/^@+/, '').trim()) return [];
+      if (typeof getExploreAccounts !== 'function') return null;
+      const list = getExploreAccounts(q.toLowerCase());
+      if (list === null) return null;
+      return list.filter(function (c) {
+        const u = String((c && c.username) || '').toLowerCase();
+        return /^[a-z0-9_.-]{3,30}$/.test(u) && c.deactivated !== true;
+      });
+    }
+    window.searchAdminPromoteUsers = searchAdminPromoteUsers;
+    function adminPromoteUserDisplayName(c) {
+      const pub = (typeof publicProfileDisplayName === 'function') ? publicProfileDisplayName(c) : '';
+      return pub || (c && c.fullName) || (c && c.username) || '';
+    }
+    function adminPromoteUserAvatar(c) {
+      if (typeof exploreAccountAvatar === 'function') return exploreAccountAvatar(c || {});
+      return (typeof NEUTRAL_BLANK_AVATAR !== 'undefined') ? NEUTRAL_BLANK_AVATAR : '';
+    }
+    function hideAdminPromoteUserList(list) {
+      if (!list) return;
+      list.classList.add('hidden');
+      list.innerHTML = '';
+      list.removeAttribute('data-state');
+      list.style.top = '';
+      list.style.bottom = '';
+      list.style.left = '';
+      list.style.width = '';
+      list.style.maxHeight = '';
+      const controls = list.getAttribute('id') === 'admin-promote-exempt-user-list' ? 'admin-promote-exempt-input' : (list.getAttribute('id') === 'admin-promote-filter-user-list' ? 'admin-promote-filter' : '');
+      const input = controls ? document.getElementById(controls) : null;
+      if (input) input.setAttribute('aria-expanded', 'false');
+    }
+    function positionAdminPromoteUserList(list, input, evenIfHidden) {
+      if (!list || !input) return;
+      if (!evenIfHidden && list.classList.contains('hidden')) return;
+      const vv = window.visualViewport;
+      const vr = vv ? { top: vv.offsetTop, left: vv.offsetLeft, width: vv.width, height: vv.height } : { top: 0, left: 0, width: window.innerWidth, height: window.innerHeight };
+      const r = input.getBoundingClientRect();
+      const gap = 4;
+      const width = Math.max(r.width, 180);
+      const left = Math.min(Math.max(vr.left + 8, r.left), vr.left + vr.width - width - 8);
+      list.style.position = 'fixed';
+      list.style.zIndex = '90';
+      list.style.width = width + 'px';
+      list.style.left = left + 'px';
+      list.style.right = 'auto';
+      // Open downward when there is room still above the keyboard; otherwise open upward.
+      const spaceAbove = r.top - vr.top - gap;
+      const spaceBelow = (vr.top + vr.height) - r.bottom - gap;
+      const openUp = spaceBelow < 96 && spaceAbove > spaceBelow;
+      if (openUp) {
+        const h = Math.min(240, Math.max(72, spaceAbove));
+        list.style.maxHeight = h + 'px';
+        list.style.bottom = (window.innerHeight - r.top + gap) + 'px';
+        list.style.top = 'auto';
+      } else {
+        const h = Math.min(240, Math.max(72, spaceBelow));
+        list.style.maxHeight = h + 'px';
+        list.style.top = (r.bottom + gap) + 'px';
+        list.style.bottom = 'auto';
+      }
+    }
+    function paintAdminPromoteUserList(list, query, opts) {
+      opts = opts || {};
+      const input = opts.input || null;
+      const esc = (typeof billingEsc === 'function') ? billingEsc : function (s) { return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); };
+      const q = String(query || '').trim();
+      if (!list) return;
+      if (!q || !q.replace(/^@+/, '').trim()) {
+        hideAdminPromoteUserList(list);
+        return;
+      }
+      const results = searchAdminPromoteUsers(q);
+      const show = function () {
+        // Position while the list is still display:none so it never lands in-flow and shifts the sheet.
+        positionAdminPromoteUserList(list, input, true);
+        list.classList.remove('hidden');
+        if (input) input.setAttribute('aria-expanded', 'true');
+        positionAdminPromoteUserList(list, input, true);
+      };
+      if (results === null) {
+        list.setAttribute('data-state', 'loading');
+        list.innerHTML = '<div class="admin-promote-user-msg px-3 py-3 text-[11px] text-neutral-500">Searching accounts\u2026</div>';
+        show();
+        return;
+      }
+      if (!results.length) {
+        if (opts.emptyMode === 'hide') { hideAdminPromoteUserList(list); return; }
+        list.setAttribute('data-state', 'empty');
+        list.innerHTML = '<div class="admin-promote-user-msg px-3 py-3 text-[11px] text-neutral-500 text-center">No matching users</div>';
+        show();
+        return;
+      }
+      list.setAttribute('data-state', 'results');
+      list.innerHTML = results.slice(0, 20).map(function (c) {
+        const u = String(c.username || '').toLowerCase();
+        const name = adminPromoteUserDisplayName(c);
+        return '<button type="button" role="option" class="admin-promote-user-row w-full flex items-center gap-2 px-2.5 py-2 text-left hover:bg-violet-50 active:bg-violet-100 cursor-pointer" data-username="' + esc(u) + '">'
+          + '<div class="w-8 h-8 rounded-full overflow-hidden flex-shrink-0 border border-neutral-200 bg-neutral-100"><img src="' + adminPromoteUserAvatar(c) + '" alt="" class="w-full h-full object-cover"></div>'
+          + '<div class="min-w-0 flex-1">'
+          + '<div class="admin-promote-user-name font-bold text-xs text-neutral-900 truncate">' + esc(name) + '</div>'
+          + '<div class="admin-promote-user-handle text-[11px] text-neutral-500 truncate">@' + esc(u) + '</div>'
+          + '</div></button>';
+      }).join('');
+      show();
+    }
+    function requestAdminPromoteUserList(list, query, opts) {
+      opts = opts || {};
+      paintAdminPromoteUserList(list, query, opts);
+      if (typeof loadExploreUserDirectory !== 'function') return;
+      const tokenKey = opts.tokenKey || '_apUserSearchToken';
+      const token = (window[tokenKey] = (window[tokenKey] || 0) + 1);
+      const force = !!_apUserDirRefresh;
+      loadExploreUserDirectory(force).then(function () {
+        if (force) _apUserDirRefresh = false;
+        if (token !== window[tokenKey]) return;
+        if (opts.isSelected && opts.isSelected()) return;
+        paintAdminPromoteUserList(list, query, opts);
+      }).catch(function () {});
+    }
+    function lookupAdminPromoteUser(username) {
+      const u = String(username || '').toLowerCase().replace(/^@/, '');
+      if (!/^[a-z0-9_.-]{3,30}$/.test(u)) return null;
+      const dir = window._exploreUserDir && window._exploreUserDir.users;
+      const rec = (dir && typeof dir.get === 'function') ? dir.get(u) : null;
+      if (rec && rec.deactivated !== true && String(rec.username || '').toLowerCase() === u) return rec;
+      const list = searchAdminPromoteUsers(u) || [];
+      return list.find(function (c) { return String(c.username || '').toLowerCase() === u; }) || null;
+    }
+    function setAdminPromoteExemptAddEnabled(on) {
+      const btn = document.getElementById('btn-admin-promote-exempt-add');
+      if (btn) btn.disabled = !on;
+    }
+    function onAdminPromoteExemptInput() {
+      _apExemptPicked = null;
+      setAdminPromoteExemptAddEnabled(false);
+      const input = document.getElementById('admin-promote-exempt-input');
+      requestAdminPromoteUserList(document.getElementById('admin-promote-exempt-user-list'), input && input.value, {
+        input: input, emptyMode: 'message', tokenKey: '_apExemptSearchToken',
+        isSelected: function () { return !!_apExemptPicked; }
+      });
+    }
+    window.onAdminPromoteExemptInput = onAdminPromoteExemptInput;
+    function selectAdminPromoteExemptUser(username) {
+      const rec = lookupAdminPromoteUser(username);
+      if (!rec) return false;
+      const u = String(rec.username || '').toLowerCase();
+      _apExemptPicked = u;
+      const input = document.getElementById('admin-promote-exempt-input');
+      if (input) { input.value = '@' + u; input.setAttribute('aria-expanded', 'false'); }
+      hideAdminPromoteUserList(document.getElementById('admin-promote-exempt-user-list'));
+      setAdminPromoteExemptAddEnabled(true);
+      apMsg('admin-promote-exempt-msg', '', true);
+      return true;
+    }
+    window.selectAdminPromoteExemptUser = selectAdminPromoteExemptUser;
+    function onAdminPromoteFilterInput() {
+      const input = document.getElementById('admin-promote-filter');
+      const typed = String(input ? input.value : '').trim().toLowerCase().replace(/^@/, '');
+      if (_apFilterPicked && typed !== _apFilterPicked) _apFilterPicked = null;
+      paintAdminPromotePurchases();
+      requestAdminPromoteUserList(document.getElementById('admin-promote-filter-user-list'), input && input.value, {
+        input: input, emptyMode: 'hide', tokenKey: '_apFilterSearchToken',
+        isSelected: function () { return !!_apFilterPicked; }
+      });
+    }
+    window.onAdminPromoteFilterInput = onAdminPromoteFilterInput;
+    function selectAdminPromoteFilterUser(username) {
+      const rec = lookupAdminPromoteUser(username);
+      if (!rec) return false;
+      const u = String(rec.username || '').toLowerCase();
+      _apFilterPicked = u;
+      const input = document.getElementById('admin-promote-filter');
+      if (input) { input.value = '@' + u; input.setAttribute('aria-expanded', 'false'); }
+      hideAdminPromoteUserList(document.getElementById('admin-promote-filter-user-list'));
+      paintAdminPromotePurchases();
+      return true;
+    }
+    window.selectAdminPromoteFilterUser = selectAdminPromoteFilterUser;
+
     // Free (exempt) list
     function paintAdminPromoteExempt() {
       const list = document.getElementById('admin-promote-exempt-list');
@@ -47799,6 +48000,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       if (apBlockedWrite() || _apSaving) return false;
       const input = document.getElementById('admin-promote-exempt-input');
       const u = String(input ? input.value : '').trim().toLowerCase().replace(/^@/, '');
+      if (!_apExemptPicked || u !== _apExemptPicked) return false;
       if (!/^[a-z0-9_.-]{3,30}$/.test(u)) { apMsg('admin-promote-exempt-msg', 'Enter a username like @name.', false); return false; }
       if (_apExempt.indexOf(u) !== -1) { apMsg('admin-promote-exempt-msg', '@' + u + ' is already on the free list.', false); return false; }
       if (_apExempt.length >= 200) { apMsg('admin-promote-exempt-msg', 'The free list is full (200 accounts).', false); return false; }
@@ -47810,7 +48012,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
         try { const s = await fb.getDoc(fb.doc(fb.db, 'users', u)); exists = !!(s && typeof s.exists === 'function' && s.exists()); } catch (e) { exists = false; }
         if (!exists) { apMsg('admin-promote-exempt-msg', 'No account @' + u + '.', false); return false; }
         const ok = await saveAdminPromoteExempt(_apExempt.concat([u]), '@' + u + ' now promotes for free.');
-        if (ok && input) input.value = '';
+        if (ok && input) { input.value = ''; _apExemptPicked = null; setAdminPromoteExemptAddEnabled(false); }
         return ok;
       } finally { _apSaving = false; }
     }
@@ -47835,7 +48037,72 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
           });
         }
         const input = document.getElementById('admin-promote-exempt-input');
-        if (input && !input._pxBound) { input._pxBound = true; input.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); addAdminPromoteExempt(); } }); }
+        if (input && !input._pxBound) {
+          input._pxBound = true;
+          input.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape') { e.preventDefault(); hideAdminPromoteUserList(document.getElementById('admin-promote-exempt-user-list')); return; }
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            const typed = String(input.value || '').trim().toLowerCase().replace(/^@/, '');
+            if (_apExemptPicked && typed === _apExemptPicked) { addAdminPromoteExempt(); return; }
+            const first = document.querySelector('#admin-promote-exempt-user-list .admin-promote-user-row[data-username]');
+            if (first) selectAdminPromoteExemptUser(first.getAttribute('data-username'));
+          });
+          input.addEventListener('focus', function () {
+            try { input.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch (err) {}
+            if (String(input.value || '').trim() && !_apExemptPicked) onAdminPromoteExemptInput();
+          });
+        }
+        const exList = document.getElementById('admin-promote-exempt-user-list');
+        if (exList && !exList._pxBound) {
+          exList._pxBound = true;
+          exList.addEventListener('mousedown', function (e) { e.preventDefault(); });
+          exList.addEventListener('click', function (e) {
+            const row = e.target && e.target.closest ? e.target.closest('.admin-promote-user-row') : null;
+            if (row) selectAdminPromoteExemptUser(row.getAttribute('data-username'));
+          });
+        }
+        const filter = document.getElementById('admin-promote-filter');
+        if (filter && !filter._pxBound) {
+          filter._pxBound = true;
+          filter.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape') { e.preventDefault(); hideAdminPromoteUserList(document.getElementById('admin-promote-filter-user-list')); return; }
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            if (_apFilterPicked) { hideAdminPromoteUserList(document.getElementById('admin-promote-filter-user-list')); return; }
+            const first = document.querySelector('#admin-promote-filter-user-list .admin-promote-user-row[data-username]');
+            if (first) selectAdminPromoteFilterUser(first.getAttribute('data-username'));
+          });
+          filter.addEventListener('focus', function () {
+            try { filter.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch (err) {}
+            if (String(filter.value || '').trim() && !_apFilterPicked) onAdminPromoteFilterInput();
+          });
+        }
+        const fList = document.getElementById('admin-promote-filter-user-list');
+        if (fList && !fList._pxBound) {
+          fList._pxBound = true;
+          fList.addEventListener('mousedown', function (e) { e.preventDefault(); });
+          fList.addEventListener('click', function (e) {
+            const row = e.target && e.target.closest ? e.target.closest('.admin-promote-user-row') : null;
+            if (row) selectAdminPromoteFilterUser(row.getAttribute('data-username'));
+          });
+        }
+        if (!window._apUserListPosBound) {
+          window._apUserListPosBound = true;
+          const repos = function () {
+            const pairs = [['admin-promote-exempt-user-list', 'admin-promote-exempt-input'], ['admin-promote-filter-user-list', 'admin-promote-filter']];
+            pairs.forEach(function (ids) {
+              const l = document.getElementById(ids[0]), i = document.getElementById(ids[1]);
+              if (l && i && !l.classList.contains('hidden')) positionAdminPromoteUserList(l, i);
+            });
+          };
+          window.addEventListener('resize', repos);
+          window.addEventListener('scroll', repos, true);
+          if (window.visualViewport) {
+            window.visualViewport.addEventListener('resize', repos);
+            window.visualViewport.addEventListener('scroll', repos);
+          }
+        }
         const m = document.getElementById('modal-admin-promote');
         if (m && !m._pxBound) { m._pxBound = true; m.addEventListener('click', function (e) { if (e.target === m) closeAdminPromoteSettings(); }); }
       };
