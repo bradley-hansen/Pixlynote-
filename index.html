@@ -687,7 +687,8 @@
     body.privileged-read-only #privileged-readonly-banner { display: block !important; }
     body.privileged-read-only:not(.priv-owner-preview) #ac-info-birthday-block,
     body.privileged-read-only:not(.priv-owner-preview) #ac-info-gender-block,
-    body.privileged-read-only:not(.priv-owner-preview) #ac-info-pronouns-block { display: none !important; }
+    body.privileged-read-only:not(.priv-owner-preview) #ac-info-pronouns-block,
+    body.privileged-read-only:not(.priv-owner-preview) #edit-profile-account-fields { display: none !important; }
     /* Privileged Access: actions stay hidden in a delegate session unless the owner turned on the matching grant
        (body.priv-grant-<key>, see applyPrivilegedReadOnlyUi). */
     body.privileged-read-only:not(.priv-grant-post) #nav-btn-create,
@@ -3573,6 +3574,45 @@
           <p id="edit-profile-link-error" class="hidden text-[10px] text-rose-500 mt-1 font-medium"></p>
         </div>
 
+        <div id="edit-profile-account-fields" class="space-y-3.5">
+          <div>
+            <label class="block text-xs font-semibold text-neutral-700 mb-1">Birthday</label>
+            <p id="edit-profile-birthday-note" class="text-[10px] text-neutral-400 leading-snug mb-1.5">Optional. Only you can see this. It is not shown on your profile.</p>
+            <div class="grid grid-cols-3 gap-2">
+              <label class="sr-only" for="edit-profile-birthday-month">Month</label>
+              <select id="edit-profile-birthday-month" class="w-full min-w-0 py-2 px-2 rounded-lg border border-neutral-200 bg-white text-xs font-semibold text-neutral-900"></select>
+              <label class="sr-only" for="edit-profile-birthday-day">Day</label>
+              <select id="edit-profile-birthday-day" class="w-full min-w-0 py-2 px-2 rounded-lg border border-neutral-200 bg-white text-xs font-semibold text-neutral-900"></select>
+              <label class="sr-only" for="edit-profile-birthday-year">Year</label>
+              <select id="edit-profile-birthday-year" class="w-full min-w-0 py-2 px-2 rounded-lg border border-neutral-200 bg-white text-xs font-semibold text-neutral-900"></select>
+            </div>
+            <p id="edit-profile-birthday-error" class="hidden text-[10px] font-semibold text-rose-600 leading-snug mt-1" role="status" aria-live="polite"></p>
+          </div>
+          <div>
+            <label for="edit-profile-gender" class="block text-xs font-semibold text-neutral-700 mb-1">Gender</label>
+            <p id="edit-profile-gender-note" class="text-[10px] text-neutral-400 leading-snug mb-1.5">Optional. Only you can see this. It is not shown on your profile.</p>
+            <select id="edit-profile-gender" class="w-full min-w-0 py-2 px-2 rounded-lg border border-neutral-200 bg-white text-xs font-semibold text-neutral-900">
+              <option value="">Not set</option>
+              <option value="male">Male</option>
+              <option value="female">Female</option>
+              <option value="prefer_not_to_say">Prefer not to say</option>
+            </select>
+            <p id="edit-profile-gender-error" class="hidden text-[10px] font-semibold text-rose-600 leading-snug mt-1" role="status" aria-live="polite"></p>
+          </div>
+          <div>
+            <label for="edit-profile-pronouns" class="block text-xs font-semibold text-neutral-700 mb-1">Pronouns</label>
+            <p id="edit-profile-pronouns-note" class="text-[10px] text-neutral-400 leading-snug mb-1.5">Optional. If you pick he/him, she/her, or they/them, it is shown next to your name on your profile. Prefer not to say is not shown.</p>
+            <select id="edit-profile-pronouns" class="w-full min-w-0 py-2 px-2 rounded-lg border border-neutral-200 bg-white text-xs font-semibold text-neutral-900">
+              <option value="">Not set</option>
+              <option value="he/him">he/him</option>
+              <option value="she/her">she/her</option>
+              <option value="they/them">they/them</option>
+              <option value="prefer_not_to_say">Prefer not to say</option>
+            </select>
+            <p id="edit-profile-pronouns-error" class="hidden text-[10px] font-semibold text-rose-600 leading-snug mt-1" role="status" aria-live="polite"></p>
+          </div>
+        </div>
+
         <div id="edit-profile-business-info-banner" class="hidden p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-900">
           <div class="flex items-start justify-between gap-2">
             <div>
@@ -5100,22 +5140,7 @@
             <span class="font-semibold text-neutral-500 shrink-0">Birthday</span>
             <span id="ac-info-birthday-value" class="font-semibold text-neutral-900 text-right truncate">Not set</span>
           </div>
-          <div id="ac-info-birthday-editor" class="px-4 pb-3 space-y-2">
-            <p id="ac-info-birthday-note" class="text-[10px] text-neutral-400 leading-snug">Optional. Only you can see this. It is not shown on your profile.</p>
-            <div class="grid grid-cols-3 gap-2">
-              <label class="sr-only" for="ac-info-birthday-month">Month</label>
-              <select id="ac-info-birthday-month" class="w-full min-w-0 py-2 px-2 rounded-lg border border-neutral-200 bg-white text-xs font-semibold text-neutral-900"></select>
-              <label class="sr-only" for="ac-info-birthday-day">Day</label>
-              <select id="ac-info-birthday-day" class="w-full min-w-0 py-2 px-2 rounded-lg border border-neutral-200 bg-white text-xs font-semibold text-neutral-900"></select>
-              <label class="sr-only" for="ac-info-birthday-year">Year</label>
-              <select id="ac-info-birthday-year" class="w-full min-w-0 py-2 px-2 rounded-lg border border-neutral-200 bg-white text-xs font-semibold text-neutral-900"></select>
-            </div>
-            <p id="ac-info-birthday-error" class="hidden text-[10px] font-semibold text-rose-600 leading-snug" role="status" aria-live="polite"></p>
-            <div class="flex items-center justify-end gap-2">
-              <button type="button" id="btn-ac-info-birthday-clear" class="px-3 py-1.5 rounded-lg text-xs font-bold text-neutral-700 bg-neutral-100 hover:bg-neutral-200 cursor-pointer">Clear</button>
-              <button type="button" id="btn-ac-info-birthday-save" class="px-3 py-1.5 rounded-lg text-xs font-bold text-white story-gradient shadow-sm cursor-pointer">Save</button>
-            </div>
-          </div>
+          <p id="ac-info-birthday-note" class="px-4 pb-3 text-[10px] text-neutral-400 leading-snug">Optional. Only you can see this. It is not shown on your profile. Change it in Edit profile.</p>
         </div>
 
         <div id="ac-info-gender-block" class="rounded-2xl border border-neutral-200 bg-white overflow-hidden">
@@ -5123,21 +5148,7 @@
             <span class="font-semibold text-neutral-500 shrink-0">Gender</span>
             <span id="ac-info-gender-value" class="font-semibold text-neutral-900 text-right truncate">Not set</span>
           </div>
-          <div id="ac-info-gender-editor" class="px-4 pb-3 space-y-2">
-            <p id="ac-info-gender-note" class="text-[10px] text-neutral-400 leading-snug">Optional. Only you can see this. It is not shown on your profile.</p>
-            <label class="sr-only" for="ac-info-gender-select">Gender</label>
-            <select id="ac-info-gender-select" class="w-full min-w-0 py-2 px-2 rounded-lg border border-neutral-200 bg-white text-xs font-semibold text-neutral-900">
-              <option value="">Not set</option>
-              <option value="male">Male</option>
-              <option value="female">Female</option>
-              <option value="prefer_not_to_say">Prefer not to say</option>
-            </select>
-            <p id="ac-info-gender-error" class="hidden text-[10px] font-semibold text-rose-600 leading-snug" role="status" aria-live="polite"></p>
-            <div class="flex items-center justify-end gap-2">
-              <button type="button" id="btn-ac-info-gender-clear" class="px-3 py-1.5 rounded-lg text-xs font-bold text-neutral-700 bg-neutral-100 hover:bg-neutral-200 cursor-pointer">Clear</button>
-              <button type="button" id="btn-ac-info-gender-save" class="px-3 py-1.5 rounded-lg text-xs font-bold text-white story-gradient shadow-sm cursor-pointer">Save</button>
-            </div>
-          </div>
+          <p id="ac-info-gender-note" class="px-4 pb-3 text-[10px] text-neutral-400 leading-snug">Optional. Only you can see this. It is not shown on your profile. Change it in Edit profile.</p>
         </div>
 
         <div id="ac-info-pronouns-block" class="rounded-2xl border border-neutral-200 bg-white overflow-hidden">
@@ -5145,22 +5156,7 @@
             <span class="font-semibold text-neutral-500 shrink-0">Pronouns</span>
             <span id="ac-info-pronouns-value" class="font-semibold text-neutral-900 text-right truncate">Not set</span>
           </div>
-          <div id="ac-info-pronouns-editor" class="px-4 pb-3 space-y-2">
-            <p id="ac-info-pronouns-note" class="text-[10px] text-neutral-400 leading-snug">Optional. If you pick he/him, she/her, or they/them, it is shown next to your name on your profile. Prefer not to say is not shown.</p>
-            <label class="sr-only" for="ac-info-pronouns-select">Pronouns</label>
-            <select id="ac-info-pronouns-select" class="w-full min-w-0 py-2 px-2 rounded-lg border border-neutral-200 bg-white text-xs font-semibold text-neutral-900">
-              <option value="">Not set</option>
-              <option value="he/him">he/him</option>
-              <option value="she/her">she/her</option>
-              <option value="they/them">they/them</option>
-              <option value="prefer_not_to_say">Prefer not to say</option>
-            </select>
-            <p id="ac-info-pronouns-error" class="hidden text-[10px] font-semibold text-rose-600 leading-snug" role="status" aria-live="polite"></p>
-            <div class="flex items-center justify-end gap-2">
-              <button type="button" id="btn-ac-info-pronouns-clear" class="px-3 py-1.5 rounded-lg text-xs font-bold text-neutral-700 bg-neutral-100 hover:bg-neutral-200 cursor-pointer">Clear</button>
-              <button type="button" id="btn-ac-info-pronouns-save" class="px-3 py-1.5 rounded-lg text-xs font-bold text-white story-gradient shadow-sm cursor-pointer">Save</button>
-            </div>
-          </div>
+          <p id="ac-info-pronouns-note" class="px-4 pb-3 text-[10px] text-neutral-400 leading-snug">Optional. If you pick he/him, she/her, or they/them, it is shown next to your name on your profile. Prefer not to say is not shown. Change it in Edit profile.</p>
         </div>
 
         <button type="button" id="btn-ac-info-logout" class="w-full py-2.5 px-4 text-xs font-bold text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition flex items-center justify-center space-x-2 cursor-pointer">
@@ -20673,6 +20669,18 @@ function syncLikedStateToPosts() {
       if (linkInp) linkInp.value = state.currentUser.link || '';
       if (typeof fillEditProfileBusinessFields === 'function') fillEditProfileBusinessFields(state.currentUser);
       if (typeof updateBusinessInfoPromptUi === 'function') updateBusinessInfoPromptUi();
+      if (typeof fillEditProfileAccountFields === 'function') fillEditProfileAccountFields();
+      Promise.resolve().then(function () {
+        const loads = [];
+        if (typeof loadAccountInfoBirthday === 'function') loads.push(loadAccountInfoBirthday());
+        if (typeof loadAccountInfoGender === 'function') loads.push(loadAccountInfoGender());
+        if (typeof loadAccountInfoPronouns === 'function') loads.push(loadAccountInfoPronouns());
+        return Promise.all(loads);
+      }).then(function () {
+        if (typeof fillEditProfileAccountFields === 'function') fillEditProfileAccountFields();
+      }).catch(function () {
+        if (typeof fillEditProfileAccountFields === 'function') fillEditProfileAccountFields();
+      });
 
       if (typeof window.hydrateActiveAccountFromFirestore === 'function' && state.currentUser && state.currentUser.username) {
         window.hydrateActiveAccountFromFirestore(state.currentUser.username);
@@ -29901,9 +29909,9 @@ function syncLikedStateToPosts() {
       return true;
     }
     function fillBirthdaySelects() {
-      const monthEl = document.getElementById('ac-info-birthday-month');
-      const dayEl = document.getElementById('ac-info-birthday-day');
-      const yearEl = document.getElementById('ac-info-birthday-year');
+      const monthEl = document.getElementById('edit-profile-birthday-month');
+      const dayEl = document.getElementById('edit-profile-birthday-day');
+      const yearEl = document.getElementById('edit-profile-birthday-year');
       if (!monthEl || !dayEl || !yearEl) return;
       if (!monthEl.options.length) {
         monthEl.appendChild(new Option('Month', ''));
@@ -29925,7 +29933,7 @@ function syncLikedStateToPosts() {
       }
     }
     function setBirthdayError(msg) {
-      const el = document.getElementById('ac-info-birthday-error');
+      const el = document.getElementById('edit-profile-birthday-error');
       if (!el) return;
       const t = String(msg || '').trim();
       el.textContent = t;
@@ -29933,9 +29941,9 @@ function syncLikedStateToPosts() {
     }
     function setBirthdaySelects(iso) {
       fillBirthdaySelects();
-      const monthEl = document.getElementById('ac-info-birthday-month');
-      const dayEl = document.getElementById('ac-info-birthday-day');
-      const yearEl = document.getElementById('ac-info-birthday-year');
+      const monthEl = document.getElementById('edit-profile-birthday-month');
+      const dayEl = document.getElementById('edit-profile-birthday-day');
+      const yearEl = document.getElementById('edit-profile-birthday-year');
       const parsed = parseBirthdayIso(iso);
       if (monthEl) monthEl.value = parsed ? String(parsed.month) : '';
       if (dayEl) dayEl.value = parsed ? String(parsed.day) : '';
@@ -29952,11 +29960,20 @@ function syncLikedStateToPosts() {
       block.classList.remove('hidden');
       const display = formatBirthdayDisplay(iso);
       if (valueEl) valueEl.textContent = display || 'Not set';
-      setBirthdaySelects(iso || '');
     }
     function currentBirthdayIso() {
       const raw = state.currentUser && state.currentUser.birthday;
       return parseBirthdayIso(raw) ? raw : '';
+    }
+    function readEditProfileBirthdayParts() {
+      const monthEl = document.getElementById('edit-profile-birthday-month');
+      const dayEl = document.getElementById('edit-profile-birthday-day');
+      const yearEl = document.getElementById('edit-profile-birthday-year');
+      return {
+        month: monthEl ? monthEl.value : '',
+        day: dayEl ? dayEl.value : '',
+        year: yearEl ? yearEl.value : ''
+      };
     }
     async function loadAccountInfoBirthday() {
       renderAccountInfoBirthday(currentBirthdayIso());
@@ -29964,7 +29981,10 @@ function syncLikedStateToPosts() {
       if (!canEditOwnBirthday()) return;
       const ref = birthdayDocRef();
       const fb = window.firebase;
-      if (!ref || !fb || !fb.getDoc) return;
+      if (!ref || !fb || !fb.getDoc) {
+        setBirthdaySelects(currentBirthdayIso());
+        return;
+      }
       try {
         const snap = await fb.getDoc(ref);
         const data = (snap && snap.exists && snap.exists()) ? (snap.data() || {}) : {};
@@ -29974,75 +29994,73 @@ function syncLikedStateToPosts() {
           else delete state.currentUser.birthday;
         }
         renderAccountInfoBirthday(iso);
+        setBirthdaySelects(iso);
         setBirthdayError('');
       } catch (e) {
         renderAccountInfoBirthday(currentBirthdayIso());
+        setBirthdaySelects(currentBirthdayIso());
         setBirthdayError("Couldn't load your birthday. Try again.");
       }
     }
-    async function saveAccountInfoBirthday() {
-      if (!canEditOwnBirthday()) return;
-      const monthEl = document.getElementById('ac-info-birthday-month');
-      const dayEl = document.getElementById('ac-info-birthday-day');
-      const yearEl = document.getElementById('ac-info-birthday-year');
-      const parsed = validateBirthdayParts(monthEl && monthEl.value, dayEl && dayEl.value, yearEl && yearEl.value);
+    async function saveAccountInfoBirthday(opts) {
+      opts = opts || {};
+      if (!canEditOwnBirthday()) return { ok: false };
+      const parts = readEditProfileBirthdayParts();
+      const parsed = validateBirthdayParts(parts.month, parts.day, parts.year);
       if (!parsed.ok) {
         setBirthdayError(parsed.error);
         renderAccountInfoBirthday(currentBirthdayIso());
-        return;
+        return { ok: false, error: parsed.error, field: 'birthday' };
       }
       const ref = birthdayDocRef();
       const fb = window.firebase;
-      const saveBtn = document.getElementById('btn-ac-info-birthday-save');
-      const clearBtn = document.getElementById('btn-ac-info-birthday-clear');
       if (!ref || !fb || !fb.setDoc) {
-        setBirthdayError("Couldn't save your birthday. Try again.");
+        const error = "Couldn't save your birthday. Try again.";
+        setBirthdayError(error);
         renderAccountInfoBirthday(currentBirthdayIso());
-        return;
+        return { ok: false, error: error, field: 'birthday' };
       }
-      if (saveBtn) saveBtn.disabled = true;
-      if (clearBtn) clearBtn.disabled = true;
       setBirthdayError('');
       try {
         await fb.setDoc(ref, { birthday: parsed.iso, updatedAt: Date.now() }, { merge: true });
         if (state.currentUser) state.currentUser.birthday = parsed.iso;
         renderAccountInfoBirthday(parsed.iso);
+        setBirthdaySelects(parsed.iso);
         setBirthdayError('');
-        if (typeof showToast === 'function') showToast('Birthday saved');
+        if (!opts.silent && typeof showToast === 'function') showToast('Birthday saved');
+        return { ok: true, iso: parsed.iso };
       } catch (e) {
+        const error = "Couldn't save your birthday. Try again.";
         renderAccountInfoBirthday(currentBirthdayIso());
-        setBirthdayError("Couldn't save your birthday. Try again.");
-      } finally {
-        if (saveBtn) saveBtn.disabled = false;
-        if (clearBtn) clearBtn.disabled = false;
+        setBirthdayError(error);
+        return { ok: false, error: error, field: 'birthday' };
       }
     }
-    async function clearAccountInfoBirthday() {
-      if (!canEditOwnBirthday()) return;
+    async function clearAccountInfoBirthday(opts) {
+      opts = opts || {};
+      if (!canEditOwnBirthday()) return { ok: false };
       const ref = birthdayDocRef();
       const fb = window.firebase;
-      const saveBtn = document.getElementById('btn-ac-info-birthday-save');
-      const clearBtn = document.getElementById('btn-ac-info-birthday-clear');
       if (!ref || !fb || !fb.deleteDoc) {
-        setBirthdayError("Couldn't clear your birthday. Try again.");
+        const error = "Couldn't clear your birthday. Try again.";
+        setBirthdayError(error);
         renderAccountInfoBirthday(currentBirthdayIso());
-        return;
+        return { ok: false, error: error, field: 'birthday' };
       }
-      if (saveBtn) saveBtn.disabled = true;
-      if (clearBtn) clearBtn.disabled = true;
       setBirthdayError('');
       try {
         await fb.deleteDoc(ref);
         if (state.currentUser && Object.prototype.hasOwnProperty.call(state.currentUser, 'birthday')) delete state.currentUser.birthday;
         renderAccountInfoBirthday('');
+        setBirthdaySelects('');
         setBirthdayError('');
-        if (typeof showToast === 'function') showToast('Birthday cleared');
+        if (!opts.silent && typeof showToast === 'function') showToast('Birthday cleared');
+        return { ok: true };
       } catch (e) {
+        const error = "Couldn't clear your birthday. Try again.";
         renderAccountInfoBirthday(currentBirthdayIso());
-        setBirthdayError("Couldn't clear your birthday. Try again.");
-      } finally {
-        if (saveBtn) saveBtn.disabled = false;
-        if (clearBtn) clearBtn.disabled = false;
+        setBirthdayError(error);
+        return { ok: false, error: error, field: 'birthday' };
       }
     }
     window.validateBirthdayParts = validateBirthdayParts;
@@ -30052,7 +30070,7 @@ function syncLikedStateToPosts() {
     window.clearAccountInfoBirthday = clearAccountInfoBirthday;
     window.renderAccountInfoBirthday = renderAccountInfoBirthday;
 
-    // ---- Account Info > Details: optional private gender ----
+    // ---- Edit profile: optional private gender (shown read-only in Account Info) ----
     // Stored at users/{u}/gender/profile (owner and admins only). Same privacy as birthday.
     var GENDER_OPTIONS = {
       male: 'Male',
@@ -30079,7 +30097,7 @@ function syncLikedStateToPosts() {
       return { ok: true, value: key };
     }
     function setGenderError(msg) {
-      const el = document.getElementById('ac-info-gender-error');
+      const el = document.getElementById('edit-profile-gender-error');
       if (!el) return;
       const t = String(msg || '').trim();
       el.textContent = t;
@@ -30088,7 +30106,6 @@ function syncLikedStateToPosts() {
     function renderAccountInfoGender(val) {
       const block = document.getElementById('ac-info-gender-block');
       const valueEl = document.getElementById('ac-info-gender-value');
-      const selectEl = document.getElementById('ac-info-gender-select');
       if (!block) return;
       if (!canEditOwnBirthday()) {
         block.classList.add('hidden');
@@ -30097,10 +30114,13 @@ function syncLikedStateToPosts() {
       block.classList.remove('hidden');
       const key = normalizeGenderValue(val);
       if (valueEl) valueEl.textContent = key ? GENDER_OPTIONS[key] : 'Not set';
-      if (selectEl) selectEl.value = key;
     }
     function currentGenderValue() {
       return normalizeGenderValue(state.currentUser && state.currentUser.gender);
+    }
+    function setEditProfileGender(val) {
+      const selectEl = document.getElementById('edit-profile-gender');
+      if (selectEl) selectEl.value = normalizeGenderValue(val);
     }
     async function loadAccountInfoGender() {
       renderAccountInfoGender(currentGenderValue());
@@ -30108,7 +30128,10 @@ function syncLikedStateToPosts() {
       if (!canEditOwnBirthday()) return;
       const ref = genderDocRef();
       const fb = window.firebase;
-      if (!ref || !fb || !fb.getDoc) return;
+      if (!ref || !fb || !fb.getDoc) {
+        setEditProfileGender(currentGenderValue());
+        return;
+      }
       try {
         const snap = await fb.getDoc(ref);
         const data = (snap && snap.exists && snap.exists()) ? (snap.data() || {}) : {};
@@ -30118,83 +30141,84 @@ function syncLikedStateToPosts() {
           else delete state.currentUser.gender;
         }
         renderAccountInfoGender(key);
+        setEditProfileGender(key);
         setGenderError('');
       } catch (e) {
         renderAccountInfoGender(currentGenderValue());
+        setEditProfileGender(currentGenderValue());
         setGenderError("Couldn't load your gender. Try again.");
       }
     }
-    async function saveAccountInfoGender() {
-      if (!canEditOwnBirthday()) return;
-      const selectEl = document.getElementById('ac-info-gender-select');
+    async function saveAccountInfoGender(opts) {
+      opts = opts || {};
+      if (!canEditOwnBirthday()) return { ok: false };
+      const selectEl = document.getElementById('edit-profile-gender');
       const parsed = validateGenderValue(selectEl && selectEl.value);
       if (!parsed.ok) {
         setGenderError(parsed.error);
         renderAccountInfoGender(currentGenderValue());
-        return;
+        return { ok: false, error: parsed.error, field: 'gender' };
       }
       const ref = genderDocRef();
       const fb = window.firebase;
-      const saveBtn = document.getElementById('btn-ac-info-gender-save');
-      const clearBtn = document.getElementById('btn-ac-info-gender-clear');
       if (!ref || !fb || !fb.setDoc) {
-        setGenderError("Couldn't save your gender. Try again.");
+        const error = "Couldn't save your gender. Try again.";
+        setGenderError(error);
         renderAccountInfoGender(currentGenderValue());
-        return;
+        return { ok: false, error: error, field: 'gender' };
       }
-      if (saveBtn) saveBtn.disabled = true;
-      if (clearBtn) clearBtn.disabled = true;
       setGenderError('');
       try {
         await fb.setDoc(ref, { gender: parsed.value, updatedAt: Date.now() }, { merge: true });
         if (state.currentUser) state.currentUser.gender = parsed.value;
         renderAccountInfoGender(parsed.value);
+        setEditProfileGender(parsed.value);
         setGenderError('');
-        if (typeof showToast === 'function') showToast('Gender saved');
+        if (!opts.silent && typeof showToast === 'function') showToast('Gender saved');
+        return { ok: true, value: parsed.value };
       } catch (e) {
+        const error = "Couldn't save your gender. Try again.";
         renderAccountInfoGender(currentGenderValue());
-        setGenderError("Couldn't save your gender. Try again.");
-      } finally {
-        if (saveBtn) saveBtn.disabled = false;
-        if (clearBtn) clearBtn.disabled = false;
+        setGenderError(error);
+        return { ok: false, error: error, field: 'gender' };
       }
     }
-    async function clearAccountInfoGender() {
-      if (!canEditOwnBirthday()) return;
+    async function clearAccountInfoGender(opts) {
+      opts = opts || {};
+      if (!canEditOwnBirthday()) return { ok: false };
       const ref = genderDocRef();
       const fb = window.firebase;
-      const saveBtn = document.getElementById('btn-ac-info-gender-save');
-      const clearBtn = document.getElementById('btn-ac-info-gender-clear');
       if (!ref || !fb || !fb.deleteDoc) {
-        setGenderError("Couldn't clear your gender. Try again.");
+        const error = "Couldn't clear your gender. Try again.";
+        setGenderError(error);
         renderAccountInfoGender(currentGenderValue());
-        return;
+        return { ok: false, error: error, field: 'gender' };
       }
-      if (saveBtn) saveBtn.disabled = true;
-      if (clearBtn) clearBtn.disabled = true;
       setGenderError('');
       try {
         await fb.deleteDoc(ref);
         if (state.currentUser && Object.prototype.hasOwnProperty.call(state.currentUser, 'gender')) delete state.currentUser.gender;
         renderAccountInfoGender('');
+        setEditProfileGender('');
         setGenderError('');
-        if (typeof showToast === 'function') showToast('Gender cleared');
+        if (!opts.silent && typeof showToast === 'function') showToast('Gender cleared');
+        return { ok: true };
       } catch (e) {
+        const error = "Couldn't clear your gender. Try again.";
         renderAccountInfoGender(currentGenderValue());
-        setGenderError("Couldn't clear your gender. Try again.");
-      } finally {
-        if (saveBtn) saveBtn.disabled = false;
-        if (clearBtn) clearBtn.disabled = false;
+        setGenderError(error);
+        return { ok: false, error: error, field: 'gender' };
       }
     }
     window.validateGenderValue = validateGenderValue;
     window.formatGenderDisplay = formatGenderDisplay;
+    window.normalizeGenderValue = normalizeGenderValue;
     window.loadAccountInfoGender = loadAccountInfoGender;
     window.saveAccountInfoGender = saveAccountInfoGender;
     window.clearAccountInfoGender = clearAccountInfoGender;
     window.renderAccountInfoGender = renderAccountInfoGender;
 
-    // ---- Account Info > Details: optional PUBLIC pronouns ----
+    // ---- Edit profile: optional PUBLIC pronouns (read-only in Account Info; shown on the profile) ----
     // Stored on the public users/{u} doc (not in privateFields). Shown small next to the
     // profile name when set to he/him, she/her, or they/them. Prefer not to say and Not set show nothing.
     var PRONOUNS_OPTIONS = {
@@ -30230,7 +30254,7 @@ function syncLikedStateToPosts() {
       el.classList.toggle('hidden', !text);
     }
     function setPronounsError(msg) {
-      const el = document.getElementById('ac-info-pronouns-error');
+      const el = document.getElementById('edit-profile-pronouns-error');
       if (!el) return;
       const t = String(msg || '').trim();
       el.textContent = t;
@@ -30239,7 +30263,6 @@ function syncLikedStateToPosts() {
     function renderAccountInfoPronouns(val) {
       const block = document.getElementById('ac-info-pronouns-block');
       const valueEl = document.getElementById('ac-info-pronouns-value');
-      const selectEl = document.getElementById('ac-info-pronouns-select');
       if (!block) return;
       if (!canEditOwnBirthday()) {
         block.classList.add('hidden');
@@ -30248,10 +30271,13 @@ function syncLikedStateToPosts() {
       block.classList.remove('hidden');
       const key = normalizePronounsValue(val);
       if (valueEl) valueEl.textContent = key ? PRONOUNS_OPTIONS[key] : 'Not set';
-      if (selectEl) selectEl.value = key;
     }
     function currentPronounsValue() {
       return normalizePronounsValue(state.currentUser && state.currentUser.pronouns);
+    }
+    function setEditProfilePronouns(val) {
+      const selectEl = document.getElementById('edit-profile-pronouns');
+      if (selectEl) selectEl.value = normalizePronounsValue(val);
     }
     function pronounsUserRef(username) {
       const fb = window.firebase;
@@ -30266,6 +30292,7 @@ function syncLikedStateToPosts() {
       const ref = pronounsUserRef();
       const fb = window.firebase;
       if (!ref || !fb || !fb.getDoc) {
+        setEditProfilePronouns(currentPronounsValue());
         paintProfilePronouns('profile-pronouns', state.currentUser);
         return;
       }
@@ -30278,77 +30305,104 @@ function syncLikedStateToPosts() {
           else delete state.currentUser.pronouns;
         }
         renderAccountInfoPronouns(key);
+        setEditProfilePronouns(key);
         setPronounsError('');
         paintProfilePronouns('profile-pronouns', state.currentUser);
       } catch (e) {
         renderAccountInfoPronouns(currentPronounsValue());
+        setEditProfilePronouns(currentPronounsValue());
         setPronounsError("Couldn't load your pronouns. Try again.");
       }
     }
-    async function saveAccountInfoPronouns() {
-      if (!canEditOwnBirthday()) return;
-      const selectEl = document.getElementById('ac-info-pronouns-select');
+    async function saveAccountInfoPronouns(opts) {
+      opts = opts || {};
+      if (!canEditOwnBirthday()) return { ok: false };
+      const selectEl = document.getElementById('edit-profile-pronouns');
       const parsed = validatePronounsValue(selectEl && selectEl.value);
       if (!parsed.ok) {
         setPronounsError(parsed.error);
         renderAccountInfoPronouns(currentPronounsValue());
-        return;
+        return { ok: false, error: parsed.error, field: 'pronouns' };
       }
       const ref = pronounsUserRef();
       const fb = window.firebase;
-      const saveBtn = document.getElementById('btn-ac-info-pronouns-save');
-      const clearBtn = document.getElementById('btn-ac-info-pronouns-clear');
       if (!ref || !fb || !fb.setDoc) {
-        setPronounsError("Couldn't save your pronouns. Try again.");
+        const error = "Couldn't save your pronouns. Try again.";
+        setPronounsError(error);
         renderAccountInfoPronouns(currentPronounsValue());
-        return;
+        return { ok: false, error: error, field: 'pronouns' };
       }
-      if (saveBtn) saveBtn.disabled = true;
-      if (clearBtn) clearBtn.disabled = true;
       setPronounsError('');
       try {
         await fb.setDoc(ref, { pronouns: parsed.value }, { merge: true });
         if (state.currentUser) state.currentUser.pronouns = parsed.value;
         renderAccountInfoPronouns(parsed.value);
+        setEditProfilePronouns(parsed.value);
         setPronounsError('');
         paintProfilePronouns('profile-pronouns', state.currentUser);
-        if (typeof showToast === 'function') showToast('Pronouns saved');
+        if (!opts.silent && typeof showToast === 'function') showToast('Pronouns saved');
+        return { ok: true, value: parsed.value };
       } catch (e) {
+        const error = "Couldn't save your pronouns. Try again.";
         renderAccountInfoPronouns(currentPronounsValue());
-        setPronounsError("Couldn't save your pronouns. Try again.");
-      } finally {
-        if (saveBtn) saveBtn.disabled = false;
-        if (clearBtn) clearBtn.disabled = false;
+        setPronounsError(error);
+        return { ok: false, error: error, field: 'pronouns' };
       }
     }
-    async function clearAccountInfoPronouns() {
-      if (!canEditOwnBirthday()) return;
+    async function clearAccountInfoPronouns(opts) {
+      opts = opts || {};
+      if (!canEditOwnBirthday()) return { ok: false };
       const ref = pronounsUserRef();
       const fb = window.firebase;
-      const saveBtn = document.getElementById('btn-ac-info-pronouns-save');
-      const clearBtn = document.getElementById('btn-ac-info-pronouns-clear');
       if (!ref || !fb || !fb.setDoc) {
-        setPronounsError("Couldn't clear your pronouns. Try again.");
+        const error = "Couldn't clear your pronouns. Try again.";
+        setPronounsError(error);
         renderAccountInfoPronouns(currentPronounsValue());
-        return;
+        return { ok: false, error: error, field: 'pronouns' };
       }
-      if (saveBtn) saveBtn.disabled = true;
-      if (clearBtn) clearBtn.disabled = true;
       setPronounsError('');
       try {
         await fb.setDoc(ref, { pronouns: '' }, { merge: true });
         if (state.currentUser && Object.prototype.hasOwnProperty.call(state.currentUser, 'pronouns')) delete state.currentUser.pronouns;
         renderAccountInfoPronouns('');
+        setEditProfilePronouns('');
         setPronounsError('');
         paintProfilePronouns('profile-pronouns', state.currentUser);
-        if (typeof showToast === 'function') showToast('Pronouns cleared');
+        if (!opts.silent && typeof showToast === 'function') showToast('Pronouns cleared');
+        return { ok: true };
       } catch (e) {
+        const error = "Couldn't clear your pronouns. Try again.";
         renderAccountInfoPronouns(currentPronounsValue());
-        setPronounsError("Couldn't clear your pronouns. Try again.");
-      } finally {
-        if (saveBtn) saveBtn.disabled = false;
-        if (clearBtn) clearBtn.disabled = false;
+        setPronounsError(error);
+        return { ok: false, error: error, field: 'pronouns' };
       }
+    }
+    function fillEditProfileAccountFields() {
+      const wrap = document.getElementById('edit-profile-account-fields');
+      if (wrap) wrap.classList.toggle('hidden', !canEditOwnBirthday());
+      if (!canEditOwnBirthday()) return;
+      setBirthdaySelects(currentBirthdayIso());
+      setEditProfileGender(currentGenderValue());
+      setEditProfilePronouns(currentPronounsValue());
+      setBirthdayError('');
+      setGenderError('');
+      setPronounsError('');
+    }
+    async function persistEditProfileAccountFields() {
+      if (!canEditOwnBirthday()) return { ok: true };
+      const parts = readEditProfileBirthdayParts();
+      const anyBday = !!(parts.month || parts.day || parts.year);
+      const bdayRes = anyBday ? await saveAccountInfoBirthday({ silent: true }) : await clearAccountInfoBirthday({ silent: true });
+      if (!bdayRes || bdayRes.ok === false) return bdayRes || { ok: false, field: 'birthday', error: "Couldn't save your birthday. Try again." };
+      const gEl = document.getElementById('edit-profile-gender');
+      const gVal = normalizeGenderValue(gEl && gEl.value);
+      const genderRes = gVal ? await saveAccountInfoGender({ silent: true }) : await clearAccountInfoGender({ silent: true });
+      if (!genderRes || genderRes.ok === false) return genderRes || { ok: false, field: 'gender', error: "Couldn't save your gender. Try again." };
+      renderAccountInfoPronouns(currentPronounsValue());
+      setEditProfilePronouns(currentPronounsValue());
+      paintProfilePronouns('profile-pronouns', state.currentUser);
+      paintProfilePronouns('user-profile-pronouns', state.currentUser);
+      return { ok: true };
     }
     window.normalizePronounsValue = normalizePronounsValue;
     window.formatPronounsDisplay = formatPronounsDisplay;
@@ -30359,6 +30413,8 @@ function syncLikedStateToPosts() {
     window.saveAccountInfoPronouns = saveAccountInfoPronouns;
     window.clearAccountInfoPronouns = clearAccountInfoPronouns;
     window.renderAccountInfoPronouns = renderAccountInfoPronouns;
+    window.fillEditProfileAccountFields = fillEditProfileAccountFields;
+    window.persistEditProfileAccountFields = persistEditProfileAccountFields;
 
     function setAccountInfoTab(tab) {
       // Business History is only for Business accounts (and @pixlynote); anyone else lands on Details.
@@ -36746,24 +36802,6 @@ function syncLikedStateToPosts() {
           closeAccountCenterModal();
           if (typeof performLogout === 'function') performLogout();
         });
-        bind('btn-ac-info-birthday-save', 'click', () => {
-          if (typeof saveAccountInfoBirthday === 'function') saveAccountInfoBirthday();
-        });
-        bind('btn-ac-info-birthday-clear', 'click', () => {
-          if (typeof clearAccountInfoBirthday === 'function') clearAccountInfoBirthday();
-        });
-        bind('btn-ac-info-gender-save', 'click', () => {
-          if (typeof saveAccountInfoGender === 'function') saveAccountInfoGender();
-        });
-        bind('btn-ac-info-gender-clear', 'click', () => {
-          if (typeof clearAccountInfoGender === 'function') clearAccountInfoGender();
-        });
-        bind('btn-ac-info-pronouns-save', 'click', () => {
-          if (typeof saveAccountInfoPronouns === 'function') saveAccountInfoPronouns();
-        });
-        bind('btn-ac-info-pronouns-clear', 'click', () => {
-          if (typeof clearAccountInfoPronouns === 'function') clearAccountInfoPronouns();
-        });
         function isValidActiveEmail(val) {
           const s = String(val || '').trim();
           return Boolean(s && s.includes('@') && s.includes('.') && !/\s/.test(s));
@@ -38078,6 +38116,9 @@ function syncLikedStateToPosts() {
             setEditInlineError(document.getElementById('edit-profile-phone-error'), '');
             setEditInlineError(document.getElementById('edit-profile-link-error'), '');
             setEditInlineError(document.getElementById('edit-profile-support-email-error'), '');
+            setEditInlineError(document.getElementById('edit-profile-birthday-error'), '');
+            setEditInlineError(document.getElementById('edit-profile-gender-error'), '');
+            setEditInlineError(document.getElementById('edit-profile-pronouns-error'), '');
           }
           const supportErr = document.getElementById('edit-profile-support-email-error');
           if (supportErr) supportErr.classList.add('hidden');
@@ -38221,6 +38262,32 @@ function syncLikedStateToPosts() {
               focusId: 'edit-profile-support-email',
               errorId: 'edit-profile-support-email-error'
             });
+          }
+          if (typeof canEditOwnBirthday === 'function' && canEditOwnBirthday()) {
+            const month = ((document.getElementById('edit-profile-birthday-month') || {}).value || '');
+            const day = ((document.getElementById('edit-profile-birthday-day') || {}).value || '');
+            const year = ((document.getElementById('edit-profile-birthday-year') || {}).value || '');
+            if (month || day || year) {
+              const parsed = (typeof validateBirthdayParts === 'function')
+                ? validateBirthdayParts(month, day, year)
+                : { ok: false, error: 'Enter a real birthday.' };
+              if (!parsed.ok) {
+                errors.push({
+                  field: 'birthday',
+                  message: parsed.error,
+                  focusId: 'edit-profile-birthday-month',
+                  errorId: 'edit-profile-birthday-error'
+                });
+              } else {
+                values.birthdayIso = parsed.iso;
+              }
+            } else {
+              values.birthdayIso = '';
+            }
+            const gRaw = ((document.getElementById('edit-profile-gender') || {}).value || '');
+            values.gender = (typeof normalizeGenderValue === 'function') ? normalizeGenderValue(gRaw) : gRaw;
+            const pRaw = ((document.getElementById('edit-profile-pronouns') || {}).value || '');
+            values.pronouns = (typeof normalizePronounsValue === 'function') ? normalizePronounsValue(pRaw) : pRaw;
           }
           values.oldUNorm = oldUNorm;
           values.newUNorm = newUNorm;
@@ -40711,7 +40778,7 @@ function syncLikedStateToPosts() {
             const _failSnap = (function () {
               const cu = state.currentUser;
               const snap = { fields: {}, ls: {}, session: null, form: {}, editingType: window._editingAccountType };
-              ['fullName', 'username', 'email', 'phone', 'accountType', 'bio', 'link', 'dbaName', 'businessIndustry', 'businessIndustryOther',
+              ['fullName', 'username', 'email', 'phone', 'accountType', 'bio', 'link', 'pronouns', 'dbaName', 'businessIndustry', 'businessIndustryOther',
                 'businessStreet', 'businessCity', 'businessState', 'businessPostal', 'businessAddressVisibility', 'businessHours', 'businessSupportEmail'
               ].forEach((k) => { snap.fields[k] = { has: Object.prototype.hasOwnProperty.call(cu, k), v: cu[k] }; });
               try {
@@ -40752,6 +40819,13 @@ function syncLikedStateToPosts() {
             if (offerAfter === 'business' || offerAfter === 'plus') window._offerSubscriptionAfterSave = offerAfter;
             if (bio !== undefined) state.currentUser.bio = bio;
             if (link !== undefined) state.currentUser.link = link;
+            if (typeof canEditOwnBirthday === 'function' && canEditOwnBirthday()) {
+              const pKey = (typeof normalizePronounsValue === 'function')
+                ? normalizePronounsValue((document.getElementById('edit-profile-pronouns') || {}).value)
+                : String(((document.getElementById('edit-profile-pronouns') || {}).value || '')).trim();
+              state.currentUser.pronouns = pKey || '';
+              if (typeof markStoredProfileFieldsLoaded === 'function') markStoredProfileFieldsLoaded(state.currentUser, { pronouns: state.currentUser.pronouns });
+            }
             if (editingBiz && bizFields) {
               state.currentUser.dbaName = bizFields.dbaName || '';
               state.currentUser.businessIndustry = bizFields.businessIndustry || '';
@@ -40906,7 +40980,31 @@ function syncLikedStateToPosts() {
               }
             };
             if (_profileWrite) {
-              _profileWrite.then(_onSaved, (err) => {
+              _profileWrite.then(() => {
+                const done = (typeof persistEditProfileAccountFields === 'function')
+                  ? persistEditProfileAccountFields()
+                  : Promise.resolve({ ok: true });
+                return Promise.resolve(done).then((res) => {
+                  if (res && res.ok === false) {
+                    try {
+                      const modal = document.getElementById('modal-edit-profile');
+                      if (modal) { modal.classList.remove('hidden'); modal.style.display = 'flex'; }
+                      Object.keys(_failSnap.form || {}).forEach((id) => {
+                        const el = document.getElementById(id);
+                        const v = _failSnap.form[id];
+                        if (!el) return;
+                        if ('checked' in v) el.checked = v.checked; else if (el.type !== 'file') el.value = v.value;
+                      });
+                      if (res.field === 'birthday' && typeof setBirthdayError === 'function') setBirthdayError(res.error || "Couldn't save your birthday. Try again.");
+                      else if (res.field === 'gender' && typeof setGenderError === 'function') setGenderError(res.error || "Couldn't save your gender. Try again.");
+                      else if (res.field === 'pronouns' && typeof setPronounsError === 'function') setPronounsError(res.error || "Couldn't save your pronouns. Try again.");
+                    } catch (ePriv) {}
+                    showToast(res.error || "Couldn't save your birthday, gender, or pronouns. Try again.");
+                    return;
+                  }
+                  _onSaved();
+                });
+              }, (err) => {
                 console.warn('Edit profile save failed', err);
                 // Put the profile back to what the cloud still has, and reopen the form with the edits.
                 try {

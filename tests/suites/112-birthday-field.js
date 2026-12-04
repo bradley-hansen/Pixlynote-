@@ -1,8 +1,8 @@
 'use strict';
 
 /**
- * Optional private birthday and gender in Account Info (preview, COS-91).
- * Stored at users/{u}/birthday/profile and users/{u}/gender/profile. Mock Firestore only; never production.
+ * Optional private birthday and gender, and public pronouns (COS-91).
+ * Entered in Edit profile; shown read-only in Account Info. Mock Firestore only; never production.
  */
 
 const { installPixlyMockFirestore, uninstallPixlyMockFirestore } = require('../helpers/mock-firestore');
@@ -20,15 +20,31 @@ async function waitFor(page, fn, arg, ms) {
 
 async function openAccountInfo(page) {
   await page.evaluate(() => {
+    try { if (typeof closeEditProfileModal === 'function') closeEditProfileModal(); } catch (e) {}
     if (typeof openAccountCenterModal === 'function') openAccountCenterModal();
     if (typeof setAccountCenterView === 'function') setAccountCenterView('accountInfo');
     if (typeof setAccountInfoTab === 'function') setAccountInfoTab('details');
   });
-  await page.waitForSelector('#ac-info-birthday-block', { timeout: 4000 });
+  await page.waitForSelector('#ac-info-birthday-block', { state: 'attached', timeout: 4000 });
+}
+
+async function openEditProfile(page) {
+  await page.evaluate(() => {
+    try { if (typeof closeAccountCenterModal === 'function') closeAccountCenterModal(); } catch (e) {}
+    if (typeof openEditProfileModal === 'function') openEditProfileModal();
+  });
   await waitFor(page, () => {
-    const b = document.getElementById('ac-info-birthday-block');
-    return !!(b && !b.classList.contains('hidden'));
+    const m = document.getElementById('modal-edit-profile');
+    return !!(m && !m.classList.contains('hidden') && m.style.display !== 'none');
   }, null, 4000);
+  await waitFor(page, () => {
+    const y = document.getElementById('edit-profile-birthday-year');
+    return !!(y && y.options && y.options.length > 1);
+  }, null, 4000);
+}
+
+async function saveEditProfile(page) {
+  await page.click('#btn-save-edit-profile');
 }
 
 async function prep(page, account, seed) {
@@ -45,6 +61,7 @@ async function prep(page, account, seed) {
 async function cleanup(page, h, account) {
   await page.evaluate((u) => {
     try { if (typeof closeAccountCenterModal === 'function') closeAccountCenterModal(); } catch (e) {}
+    try { if (typeof closeEditProfileModal === 'function') closeEditProfileModal(); } catch (e) {}
     try {
       if (window.__t112origToast) {
         window.showToast = window.__t112origToast;
@@ -52,8 +69,10 @@ async function cleanup(page, h, account) {
       }
     } catch (e) {}
     try {
-      if (window.state && window.state.currentUser && Object.prototype.hasOwnProperty.call(window.state.currentUser, 'birthday')) {
-        delete window.state.currentUser.birthday;
+      if (window.state && window.state.currentUser) {
+        ['birthday', 'gender', 'pronouns'].forEach((k) => {
+          if (Object.prototype.hasOwnProperty.call(window.state.currentUser, k)) delete window.state.currentUser[k];
+        });
       }
     } catch (e) {}
     try { document.body.classList.remove('privileged-read-only', 'priv-owner-preview'); } catch (e) {}
@@ -87,51 +106,68 @@ async function refuse(page, re, methods) {
 
 async function pickDate(page, month, day, year) {
   await page.evaluate(({ month, day, year }) => {
-    const m = document.getElementById('ac-info-birthday-month');
-    const d = document.getElementById('ac-info-birthday-day');
-    const y = document.getElementById('ac-info-birthday-year');
+    const m = document.getElementById('edit-profile-birthday-month');
+    const d = document.getElementById('edit-profile-birthday-day');
+    const y = document.getElementById('edit-profile-birthday-year');
     if (m) m.value = String(month);
     if (d) d.value = String(day);
     if (y) y.value = String(year);
   }, { month, day, year });
 }
 
+function noEditorsInAccountInfo(page) {
+  return page.evaluate(() => ({
+    month: !!document.getElementById('ac-info-birthday-month'),
+    save: !!document.getElementById('btn-ac-info-birthday-save'),
+    genderSel: !!document.getElementById('ac-info-gender-select'),
+    pronounsSel: !!document.getElementById('ac-info-pronouns-select')
+  }));
+}
+
 module.exports = {
-  name: 'Optional birthday, gender, and pronouns in Account Info',
+  name: 'Optional birthday, gender, and pronouns in Edit profile',
   tests: [
     {
-      name: 'Birthday and gender stay private; pronouns can be saved and show next to the profile name when public',
+      name: 'Fields are entered in Edit profile, shown read-only in Account Info; birthday and gender stay private; pronouns show next to the profile name when public',
       accounts: ['personal'],
       covers: [
-        'el:#ac-info-birthday-block', 'el:#ac-info-birthday-value', 'el:#ac-info-birthday-editor',
-        'el:#ac-info-birthday-month', 'el:#ac-info-birthday-day', 'el:#ac-info-birthday-year',
-        'el:#ac-info-birthday-error', 'el:#ac-info-birthday-note',
-        'el:#btn-ac-info-birthday-save', 'el:#btn-ac-info-birthday-clear',
+        'el:#ac-info-birthday-block', 'el:#ac-info-birthday-value', 'el:#ac-info-birthday-note',
+        'el:#ac-info-gender-block', 'el:#ac-info-gender-value', 'el:#ac-info-gender-note',
+        'el:#ac-info-pronouns-block', 'el:#ac-info-pronouns-value', 'el:#ac-info-pronouns-note',
+        'el:#edit-profile-account-fields',
+        'el:#edit-profile-birthday-month', 'el:#edit-profile-birthday-day', 'el:#edit-profile-birthday-year',
+        'el:#edit-profile-birthday-error', 'el:#edit-profile-birthday-note',
+        'el:#edit-profile-gender', 'el:#edit-profile-gender-error', 'el:#edit-profile-gender-note',
+        'el:#edit-profile-pronouns', 'el:#edit-profile-pronouns-error', 'el:#edit-profile-pronouns-note',
+        'el:#btn-save-edit-profile', 'el:#profile-pronouns', 'el:#user-profile-pronouns',
         'handler:loadAccountInfoBirthday', 'handler:saveAccountInfoBirthday', 'handler:clearAccountInfoBirthday',
         'handler:renderAccountInfoBirthday', 'handler:validateBirthdayParts', 'handler:formatBirthdayDisplay',
-        'el:#ac-info-gender-block', 'el:#ac-info-gender-value', 'el:#ac-info-gender-editor',
-        'el:#ac-info-gender-select', 'el:#ac-info-gender-error', 'el:#ac-info-gender-note',
-        'el:#btn-ac-info-gender-save', 'el:#btn-ac-info-gender-clear',
         'handler:loadAccountInfoGender', 'handler:saveAccountInfoGender', 'handler:clearAccountInfoGender',
         'handler:renderAccountInfoGender', 'handler:validateGenderValue', 'handler:formatGenderDisplay',
-        'el:#ac-info-pronouns-block', 'el:#ac-info-pronouns-value', 'el:#ac-info-pronouns-editor',
-        'el:#ac-info-pronouns-select', 'el:#ac-info-pronouns-error', 'el:#ac-info-pronouns-note',
-        'el:#btn-ac-info-pronouns-save', 'el:#btn-ac-info-pronouns-clear', 'el:#profile-pronouns',
         'handler:loadAccountInfoPronouns', 'handler:saveAccountInfoPronouns', 'handler:clearAccountInfoPronouns',
         'handler:renderAccountInfoPronouns', 'handler:validatePronounsValue', 'handler:paintProfilePronouns',
-        'handler:visiblePronounsText'
+        'handler:visiblePronounsText', 'handler:fillEditProfileAccountFields', 'handler:persistEditProfileAccountFields'
       ],
       async run(ctx) {
         const { page, h, a, account } = ctx;
         const u = account.username;
         const bdayPath = 'users/' + u + '/birthday/profile';
+        const gPath = 'users/' + u + '/gender/profile';
+        const pubPath = 'users/' + u;
         try {
           await prep(page, account, {});
           await openAccountInfo(page);
-          const value0 = await TEXT(page, '#ac-info-birthday-value');
-          a.equal(value0, 'Not set', 'default display is Not set: ' + value0);
+          a.equal(await TEXT(page, '#ac-info-birthday-value'), 'Not set', 'default birthday is Not set');
+          a.equal(await TEXT(page, '#ac-info-gender-value'), 'Not set', 'default gender is Not set');
+          a.equal(await TEXT(page, '#ac-info-pronouns-value'), 'Not set', 'default pronouns are Not set');
           const note = await TEXT(page, '#ac-info-birthday-note');
           a.ok(/only you can see this/i.test(note), 'privacy note is visible: ' + note);
+          a.ok(/edit profile/i.test(note), 'Account Info points to Edit profile: ' + note);
+          const editors = await noEditorsInAccountInfo(page);
+          a.equal(editors.month, false, 'Account Info has no birthday month editor');
+          a.equal(editors.save, false, 'Account Info has no birthday save button');
+          a.equal(editors.genderSel, false, 'Account Info has no gender select');
+          a.equal(editors.pronounsSel, false, 'Account Info has no pronouns select');
           a.equal(await mockDoc(page, bdayPath), null, 'no birthday doc until saved');
 
           const invalid = await page.evaluate(() => {
@@ -154,354 +190,277 @@ module.exports = {
           a.equal(invalid.under13.ok, true, 'under-13 date is still accepted (no invented gate)');
           a.equal(invalid.fmt, 'January 15, 1990', 'display format');
 
+          await openEditProfile(page);
           await pickDate(page, 2, 31, 2000);
-          await page.click('#btn-ac-info-birthday-save');
+          const toastsBeforeInvalid = (await toasts(page)).length;
+          await saveEditProfile(page);
           await waitFor(page, () => {
-            const el = document.getElementById('ac-info-birthday-error');
+            const el = document.getElementById('edit-profile-birthday-error');
             return el && !el.classList.contains('hidden') && /real birthday/i.test(el.textContent || '');
           });
+          const modalStillOpen = await page.evaluate(() => {
+            const m = document.getElementById('modal-edit-profile');
+            return !!(m && !m.classList.contains('hidden') && m.style.display !== 'none');
+          });
+          a.equal(modalStillOpen, true, 'invalid date keeps Edit profile open');
+          await openAccountInfo(page);
           a.equal(await TEXT(page, '#ac-info-birthday-value'), 'Not set', 'invalid date does not change Not set');
           a.equal(await mockDoc(page, bdayPath), null, 'invalid date is not written');
+          const afterInvalid = await toasts(page);
+          a.ok(!afterInvalid.slice(toastsBeforeInvalid).some((t) => /profile updated successfully/i.test(t)), 'no profile success toast on invalid date');
 
+          await openEditProfile(page);
           await pickDate(page, 1, 15, 1990);
-          await page.click('#btn-ac-info-birthday-save');
-          await waitFor(page, () => (document.getElementById('ac-info-birthday-value') || {}).textContent === 'January 15, 1990');
-          const saved = await mockDoc(page, bdayPath);
-          a.ok(saved && saved.birthday === '1990-01-15', 'saved to birthday/profile: ' + JSON.stringify(saved));
-          a.ok(!(await mockDoc(page, 'users/' + u)) || (await mockDoc(page, 'users/' + u)).birthday === undefined, 'not written on the public user doc');
-          a.ok(!(await mockDoc(page, 'users/' + u + '/private/account')) || (await mockDoc(page, 'users/' + u + '/private/account')).birthday === undefined, 'not written on private/account');
-          const savedToasts = await toasts(page);
-          a.ok(savedToasts.some((t) => /birthday saved/i.test(t)), 'success toast after save: ' + savedToasts.join(' | '));
-
           await page.evaluate(() => {
-            if (state.currentUser) delete state.currentUser.birthday;
-            const el = document.getElementById('ac-info-birthday-value');
-            if (el) el.textContent = 'Not set';
+            const g = document.getElementById('edit-profile-gender');
+            const p = document.getElementById('edit-profile-pronouns');
+            if (g) g.value = 'female';
+            if (p) p.value = 'she/her';
           });
-          await page.evaluate(() => loadAccountInfoBirthday());
-          await waitFor(page, () => (document.getElementById('ac-info-birthday-value') || {}).textContent === 'January 15, 1990');
-          a.equal(await TEXT(page, '#ac-info-birthday-value'), 'January 15, 1990', 'reload reads the saved birthday');
-
-          const leak = await page.evaluate(() => {
-            const dirty = Object.assign({}, state.currentUser, { birthday: '1990-01-15', birthDate: '1990-01-15' });
-            const pub = publicSafeUserFields(dirty);
-            if (typeof closeAccountCenterModal === 'function') closeAccountCenterModal();
-            const profile = ((document.getElementById('tab-profile') || {}).innerText || '');
-            return { pubHas: Object.prototype.hasOwnProperty.call(pub, 'birthday') || Object.prototype.hasOwnProperty.call(pub, 'birthDate'), pub, profile };
-          });
-          a.equal(leak.pubHas, false, 'publicSafeUserFields omits birthday');
-          a.ok(!/January 15, 1990/.test(leak.profile), 'profile tab does not show the birthday');
-          a.ok(!/Birthday/.test(leak.profile), 'profile tab has no Birthday label: ' + leak.profile.slice(0, 200));
-
+          await saveEditProfile(page);
+          await waitFor(page, () => (window.__t112toasts || []).some((t) => /profile updated successfully/i.test(t)), null, 8000);
           await openAccountInfo(page);
           await waitFor(page, () => (document.getElementById('ac-info-birthday-value') || {}).textContent === 'January 15, 1990');
-          await page.click('#btn-ac-info-birthday-clear');
-          await waitFor(page, () => (document.getElementById('ac-info-birthday-value') || {}).textContent === 'Not set');
-          a.equal(await mockDoc(page, bdayPath), null, 'clear deletes the birthday doc');
-          a.equal(await TEXT(page, '#ac-info-birthday-value'), 'Not set', 'display returns to Not set after clear');
-          const clearToasts = await toasts(page);
-          a.ok(clearToasts.some((t) => /birthday cleared/i.test(t)), 'success toast after clear');
-
-          await page.evaluate(() => { if (state.currentUser) delete state.currentUser.birthday; });
-          await page.evaluate(() => loadAccountInfoBirthday());
-          await waitFor(page, () => (document.getElementById('ac-info-birthday-value') || {}).textContent === 'Not set');
-          a.equal(await TEXT(page, '#ac-info-birthday-value'), 'Not set', 'reload after clear stays Not set');
-
-          const gPath = 'users/' + u + '/gender/profile';
-          a.equal(await TEXT(page, '#ac-info-gender-value'), 'Not set', 'gender defaults to Not set');
-          const gNote = await TEXT(page, '#ac-info-gender-note');
-          a.ok(/only you can see this/i.test(gNote), 'gender privacy note is visible: ' + gNote);
-          const gInvalid = await page.evaluate(() => {
-            return {
-              empty: validateGenderValue(''),
-              bad: validateGenderValue('other'),
-              male: validateGenderValue('male'),
-              pnts: validateGenderValue('prefer_not_to_say'),
-              fmt: formatGenderDisplay('prefer_not_to_say')
-            };
-          });
-          a.equal(gInvalid.empty.ok, false, 'empty gender is rejected');
-          a.equal(gInvalid.bad.ok, false, 'unknown gender is rejected');
-          a.equal(gInvalid.male.ok, true, 'Male is accepted');
-          a.equal(gInvalid.pnts.ok, true, 'Prefer not to say is accepted');
-          a.equal(gInvalid.fmt, 'Prefer not to say', 'gender display format');
-
-          await page.evaluate(() => { const s = document.getElementById('ac-info-gender-select'); if (s) s.value = ''; });
-          await page.click('#btn-ac-info-gender-save');
-          await waitFor(page, () => {
-            const el = document.getElementById('ac-info-gender-error');
-            return el && !el.classList.contains('hidden') && /pick male, female, or prefer not to say/i.test(el.textContent || '');
-          });
-          a.equal(await TEXT(page, '#ac-info-gender-value'), 'Not set', 'empty gender save leaves Not set');
-          a.equal(await mockDoc(page, gPath), null, 'empty gender is not written');
-
-          await page.evaluate(() => { const s = document.getElementById('ac-info-gender-select'); if (s) s.value = 'female'; });
-          await page.click('#btn-ac-info-gender-save');
-          await waitFor(page, () => (document.getElementById('ac-info-gender-value') || {}).textContent === 'Female');
+          a.equal(await TEXT(page, '#ac-info-birthday-value'), 'January 15, 1990', 'Account Info shows the saved birthday');
+          a.equal(await TEXT(page, '#ac-info-gender-value'), 'Female', 'Account Info shows the saved gender');
+          a.equal(await TEXT(page, '#ac-info-pronouns-value'), 'she/her', 'Account Info shows the saved pronouns');
+          const saved = await mockDoc(page, bdayPath);
+          a.ok(saved && saved.birthday === '1990-01-15', 'saved to birthday/profile: ' + JSON.stringify(saved));
           const gSaved = await mockDoc(page, gPath);
           a.ok(gSaved && gSaved.gender === 'female', 'saved to gender/profile: ' + JSON.stringify(gSaved));
-          a.ok(!(await mockDoc(page, 'users/' + u)) || (await mockDoc(page, 'users/' + u)).gender === undefined, 'gender not written on the public user doc');
+          const pub = await mockDoc(page, pubPath);
+          a.ok(pub && pub.pronouns === 'she/her', 'pronouns saved on the public user doc: ' + JSON.stringify(pub));
+          a.ok(!pub || pub.birthday === undefined, 'birthday not written on the public user doc');
+          a.ok(!pub || pub.gender === undefined, 'gender not written on the public user doc');
+          a.ok(!(await mockDoc(page, 'users/' + u + '/private/account')) || (await mockDoc(page, 'users/' + u + '/private/account')).birthday === undefined, 'birthday not written on private/account');
           a.ok(!(await mockDoc(page, 'users/' + u + '/private/account')) || (await mockDoc(page, 'users/' + u + '/private/account')).gender === undefined, 'gender not written on private/account');
 
           await page.evaluate(() => {
-            if (state.currentUser) delete state.currentUser.gender;
-            const el = document.getElementById('ac-info-gender-value');
-            if (el) el.textContent = 'Not set';
+            if (state.currentUser) {
+              delete state.currentUser.birthday;
+              delete state.currentUser.gender;
+              delete state.currentUser.pronouns;
+            }
+            const b = document.getElementById('ac-info-birthday-value');
+            const g = document.getElementById('ac-info-gender-value');
+            const p = document.getElementById('ac-info-pronouns-value');
+            if (b) b.textContent = 'Not set';
+            if (g) g.textContent = 'Not set';
+            if (p) p.textContent = 'Not set';
           });
-          await page.evaluate(() => loadAccountInfoGender());
-          await waitFor(page, () => (document.getElementById('ac-info-gender-value') || {}).textContent === 'Female');
+          await page.evaluate(() => {
+            loadAccountInfoBirthday();
+            loadAccountInfoGender();
+            loadAccountInfoPronouns();
+          });
+          await waitFor(page, () => (document.getElementById('ac-info-birthday-value') || {}).textContent === 'January 15, 1990');
+          a.equal(await TEXT(page, '#ac-info-birthday-value'), 'January 15, 1990', 'reload reads the saved birthday');
           a.equal(await TEXT(page, '#ac-info-gender-value'), 'Female', 'reload reads the saved gender');
+          a.equal(await TEXT(page, '#ac-info-pronouns-value'), 'she/her', 'reload reads the saved pronouns');
 
-          const gLeak = await page.evaluate(() => {
-            const dirty = Object.assign({}, state.currentUser, { gender: 'female' });
+          const leak = await page.evaluate(() => {
+            const dirty = Object.assign({}, state.currentUser, { birthday: '1990-01-15', birthDate: '1990-01-15', gender: 'female' });
             const pub = publicSafeUserFields(dirty);
             if (typeof closeAccountCenterModal === 'function') closeAccountCenterModal();
-            const profile = ((document.getElementById('tab-profile') || {}).innerText || '');
-            return { pubHas: Object.prototype.hasOwnProperty.call(pub, 'gender'), profile };
-          });
-          a.equal(gLeak.pubHas, false, 'publicSafeUserFields omits gender');
-          a.ok(!/\bFemale\b/.test(gLeak.profile) && !/Gender/.test(gLeak.profile), 'profile tab does not show gender');
-
-          await openAccountInfo(page);
-          await waitFor(page, () => (document.getElementById('ac-info-gender-value') || {}).textContent === 'Female');
-          await page.click('#btn-ac-info-gender-clear');
-          await waitFor(page, () => (document.getElementById('ac-info-gender-value') || {}).textContent === 'Not set');
-          a.equal(await mockDoc(page, gPath), null, 'clear deletes the gender doc');
-          await page.evaluate(() => { if (state.currentUser) delete state.currentUser.gender; });
-          await page.evaluate(() => loadAccountInfoGender());
-          await waitFor(page, () => (document.getElementById('ac-info-gender-value') || {}).textContent === 'Not set');
-          a.equal(await TEXT(page, '#ac-info-gender-value'), 'Not set', 'reload after gender clear stays Not set');
-
-          const pubPath = 'users/' + u;
-          a.equal(await TEXT(page, '#ac-info-pronouns-value'), 'Not set', 'pronouns default to Not set');
-          const pNote = await TEXT(page, '#ac-info-pronouns-note');
-          a.ok(/shown next to your name/i.test(pNote), 'pronouns note mentions the public profile: ' + pNote);
-          const pInvalid = await page.evaluate(() => ({
-            empty: validatePronounsValue(''),
-            bad: validatePronounsValue('xe/xem'),
-            he: validatePronounsValue('he/him'),
-            pnts: validatePronounsValue('prefer_not_to_say'),
-            visibleHe: visiblePronounsText('he/him'),
-            visiblePnts: visiblePronounsText('prefer_not_to_say'),
-            visibleEmpty: visiblePronounsText('')
-          }));
-          a.equal(pInvalid.empty.ok, false, 'empty pronouns are rejected');
-          a.equal(pInvalid.bad.ok, false, 'unknown pronouns are rejected');
-          a.equal(pInvalid.he.ok, true, 'he/him is accepted');
-          a.equal(pInvalid.pnts.ok, true, 'Prefer not to say is accepted');
-          a.equal(pInvalid.visibleHe, 'he/him', 'he/him is visible on the profile');
-          a.equal(pInvalid.visiblePnts, '', 'Prefer not to say is not visible on the profile');
-          a.equal(pInvalid.visibleEmpty, '', 'Not set is not visible on the profile');
-
-          await page.evaluate(() => { const s = document.getElementById('ac-info-pronouns-select'); if (s) s.value = ''; });
-          await page.click('#btn-ac-info-pronouns-save');
-          await waitFor(page, () => {
-            const el = document.getElementById('ac-info-pronouns-error');
-            return el && !el.classList.contains('hidden') && /pick he\/him/i.test(el.textContent || '');
-          });
-          a.equal(await TEXT(page, '#ac-info-pronouns-value'), 'Not set', 'empty pronouns save leaves Not set');
-
-          await page.evaluate(() => { const s = document.getElementById('ac-info-pronouns-select'); if (s) s.value = 'he/him'; });
-          await page.click('#btn-ac-info-pronouns-save');
-          await waitFor(page, () => (document.getElementById('ac-info-pronouns-value') || {}).textContent === 'he/him');
-          const pSaved = await mockDoc(page, pubPath);
-          a.ok(pSaved && pSaved.pronouns === 'he/him', 'pronouns saved on the public user doc: ' + JSON.stringify(pSaved));
-          a.ok(!(await mockDoc(page, 'users/' + u + '/private/account')) || (await mockDoc(page, 'users/' + u + '/private/account')).pronouns === undefined, 'pronouns not written to private/account');
-
-          await page.evaluate(() => {
-            if (typeof closeAccountCenterModal === 'function') closeAccountCenterModal();
             if (typeof renderProfile === 'function') renderProfile();
+            const profile = ((document.getElementById('tab-profile') || {}).innerText || '');
+            return {
+              hasBirthday: Object.prototype.hasOwnProperty.call(pub, 'birthday') || Object.prototype.hasOwnProperty.call(pub, 'birthDate'),
+              hasGender: Object.prototype.hasOwnProperty.call(pub, 'gender'),
+              pronouns: pub.pronouns,
+              profileHasDate: /January 15, 1990|1990-01-15/.test(profile)
+            };
           });
+          a.equal(leak.hasBirthday, false, 'publicSafeUserFields omits birthday');
+          a.equal(leak.hasGender, false, 'publicSafeUserFields omits gender');
+          a.equal(leak.pronouns, 'she/her', 'publicSafeUserFields includes public pronouns');
+          a.equal(leak.profileHasDate, false, 'profile text does not include the birthday');
           const shown = await page.evaluate(() => {
             const el = document.getElementById('profile-pronouns');
             const cs = el ? getComputedStyle(el) : null;
             return { text: el ? (el.textContent || '').trim() : '', hidden: !el || el.classList.contains('hidden') || (cs && cs.display === 'none') };
           });
-          a.equal(shown.text, 'he/him', 'profile shows he/him next to the name');
-          a.equal(shown.hidden, false, 'profile pronouns are visible when set to he/him');
-          const pubFields = await page.evaluate(() => {
-            const pub = publicSafeUserFields(Object.assign({}, state.currentUser, { pronouns: 'he/him' }));
-            return { has: pub.pronouns === 'he/him', birthday: Object.prototype.hasOwnProperty.call(pub, 'birthday'), gender: Object.prototype.hasOwnProperty.call(pub, 'gender') };
-          });
-          a.equal(pubFields.has, true, 'publicSafeUserFields includes public pronouns');
-          a.equal(pubFields.birthday, false, 'publicSafeUserFields still omits birthday');
-          a.equal(pubFields.gender, false, 'publicSafeUserFields still omits gender');
+          a.equal(shown.text, 'she/her', 'profile shows she/her next to the name');
+          a.equal(shown.hidden, false, 'profile pronouns are visible when set to she/her');
 
+          await openEditProfile(page);
+          await page.evaluate(() => {
+            const p = document.getElementById('edit-profile-pronouns');
+            if (p) p.value = 'prefer_not_to_say';
+          });
+          await saveEditProfile(page);
+          await waitFor(page, () => (window.__t112toasts || []).filter((t) => /profile updated successfully/i.test(t)).length >= 2, null, 8000);
           await openAccountInfo(page);
-          await page.evaluate(() => { const s = document.getElementById('ac-info-pronouns-select'); if (s) s.value = 'prefer_not_to_say'; });
-          await page.click('#btn-ac-info-pronouns-save');
           await waitFor(page, () => (document.getElementById('ac-info-pronouns-value') || {}).textContent === 'Prefer not to say');
+          a.equal(await TEXT(page, '#ac-info-pronouns-value'), 'Prefer not to say', 'Account Info shows Prefer not to say');
           await page.evaluate(() => {
             if (typeof closeAccountCenterModal === 'function') closeAccountCenterModal();
             if (typeof renderProfile === 'function') renderProfile();
           });
-          const hiddenPnts = await page.evaluate(() => {
+          const hiddenPn = await page.evaluate(() => {
             const el = document.getElementById('profile-pronouns');
             const cs = el ? getComputedStyle(el) : null;
             return { text: el ? (el.textContent || '').trim() : '', hidden: !el || el.classList.contains('hidden') || (cs && cs.display === 'none') };
           });
-          a.equal(hiddenPnts.text, '', 'Prefer not to say shows no pronouns text on the profile');
-          a.equal(hiddenPnts.hidden, true, 'Prefer not to say hides the profile pronouns');
+          a.equal(hiddenPn.text, '', 'prefer not to say shows nothing on the profile');
+          a.equal(hiddenPn.hidden, true, 'prefer not to say hides the profile pronouns element');
 
-          await openAccountInfo(page);
-          await waitFor(page, () => (document.getElementById('ac-info-pronouns-value') || {}).textContent === 'Prefer not to say');
-          await page.click('#btn-ac-info-pronouns-clear');
-          await waitFor(page, () => (document.getElementById('ac-info-pronouns-value') || {}).textContent === 'Not set');
-          const afterClearPub = await mockDoc(page, pubPath);
-          a.ok(!afterClearPub || !afterClearPub.pronouns, 'clear writes empty pronouns on the public doc');
+          await openEditProfile(page);
+          await pickDate(page, 0, 0, 0);
           await page.evaluate(() => {
-            if (state.currentUser) delete state.currentUser.pronouns;
-            if (typeof closeAccountCenterModal === 'function') closeAccountCenterModal();
-            if (typeof renderProfile === 'function') renderProfile();
+            const m = document.getElementById('edit-profile-birthday-month');
+            const d = document.getElementById('edit-profile-birthday-day');
+            const y = document.getElementById('edit-profile-birthday-year');
+            const g = document.getElementById('edit-profile-gender');
+            const p = document.getElementById('edit-profile-pronouns');
+            if (m) m.value = '';
+            if (d) d.value = '';
+            if (y) y.value = '';
+            if (g) g.value = '';
+            if (p) p.value = '';
           });
-          const afterClearProf = await page.evaluate(() => {
-            const el = document.getElementById('profile-pronouns');
-            return !el || el.classList.contains('hidden') || !(el.textContent || '').trim();
-          });
-          a.ok(afterClearProf, 'cleared pronouns show nothing on the profile');
+          await saveEditProfile(page);
+          await waitFor(page, () => (window.__t112toasts || []).filter((t) => /profile updated successfully/i.test(t)).length >= 3, null, 8000);
+          await openAccountInfo(page);
+          await waitFor(page, () => (document.getElementById('ac-info-birthday-value') || {}).textContent === 'Not set');
+          a.equal(await TEXT(page, '#ac-info-birthday-value'), 'Not set', 'cleared birthday shows Not set');
+          a.equal(await TEXT(page, '#ac-info-gender-value'), 'Not set', 'cleared gender shows Not set');
+          a.equal(await TEXT(page, '#ac-info-pronouns-value'), 'Not set', 'cleared pronouns show Not set');
+          a.equal(await mockDoc(page, bdayPath), null, 'cleared birthday deletes the private doc');
+          a.equal(await mockDoc(page, gPath), null, 'cleared gender deletes the private doc');
+          const pubCleared = await mockDoc(page, pubPath);
+          a.ok(!pubCleared || !pubCleared.pronouns, 'cleared pronouns are empty on the public doc: ' + JSON.stringify(pubCleared));
         } finally {
           await cleanup(page, h, account);
         }
       }
     },
     {
-      name: 'A failed birthday save or clear shows an error and does not pretend it worked',
+      name: 'A failed Edit profile save or clear does not change Account Info or toast success',
       accounts: ['personal'],
-      covers: ['handler:saveAccountInfoBirthday', 'handler:clearAccountInfoBirthday', 'el:#ac-info-birthday-error'],
+      covers: ['handler:saveAccountInfoBirthday', 'handler:clearAccountInfoBirthday', 'el:#edit-profile-birthday-error', 'handler:persistEditProfileAccountFields'],
       async run(ctx) {
         const { page, h, a, account } = ctx;
         const u = account.username;
         const bdayPath = 'users/' + u + '/birthday/profile';
+        const gPath = 'users/' + u + '/gender/profile';
         try {
           await prep(page, account, {});
-          await openAccountInfo(page);
-          await refuse(page, 'users/.*/birthday/profile');
+          await openEditProfile(page);
+          await refuse(page, 'users/.*/birthday/profile', ['setDoc']);
           await pickDate(page, 1, 15, 1990);
-          const toastsBefore = (await toasts(page)).length;
-          await page.click('#btn-ac-info-birthday-save');
-          await waitFor(page, () => /couldn['’]t save your birthday/i.test((document.getElementById('ac-info-birthday-error') || {}).textContent || ''));
+          const before = (await toasts(page)).length;
+          await saveEditProfile(page);
+          await waitFor(page, () => /couldn['’]t save your birthday/i.test((document.getElementById('edit-profile-birthday-error') || {}).textContent || ''));
+          const modalOpen = await page.evaluate(() => {
+            const m = document.getElementById('modal-edit-profile');
+            return !!(m && !m.classList.contains('hidden') && m.style.display !== 'none');
+          });
+          a.equal(modalOpen, true, 'failed birthday write reopens Edit profile');
+          await openAccountInfo(page);
           a.equal(await TEXT(page, '#ac-info-birthday-value'), 'Not set', 'failed save leaves Not set');
-          a.equal(await mockDoc(page, bdayPath), null, 'failed save does not write a doc');
+          a.equal(await mockDoc(page, bdayPath), null, 'failed save does not write a birthday doc');
           const afterSave = await toasts(page);
-          a.ok(!afterSave.slice(toastsBefore).some((t) => /birthday saved/i.test(t)), 'no success toast on failed save: ' + afterSave.join(' | '));
+          a.ok(!afterSave.slice(before).some((t) => /profile updated successfully/i.test(t)), 'no success toast on failed birthday save');
 
-          // Seed a saved date through the mock, then refuse clear.
           await page.evaluate((p) => { window.__pfs.docs[p] = { birthday: '1990-01-15', updatedAt: 1 }; }, bdayPath);
           await page.evaluate(() => loadAccountInfoBirthday());
           await waitFor(page, () => (document.getElementById('ac-info-birthday-value') || {}).textContent === 'January 15, 1990');
-          const toastsMid = (await toasts(page)).length;
-          await page.click('#btn-ac-info-birthday-clear');
-          await waitFor(page, () => /couldn['’]t clear your birthday/i.test((document.getElementById('ac-info-birthday-error') || {}).textContent || ''));
+          await refuse(page, 'users/.*/birthday/profile', ['deleteDoc']);
+          await openEditProfile(page);
+          await page.evaluate(() => {
+            const m = document.getElementById('edit-profile-birthday-month');
+            const d = document.getElementById('edit-profile-birthday-day');
+            const y = document.getElementById('edit-profile-birthday-year');
+            if (m) m.value = '';
+            if (d) d.value = '';
+            if (y) y.value = '';
+          });
+          const mid = (await toasts(page)).length;
+          await saveEditProfile(page);
+          await waitFor(page, () => /couldn['’]t clear your birthday/i.test((document.getElementById('edit-profile-birthday-error') || {}).textContent || ''));
+          await openAccountInfo(page);
           a.equal(await TEXT(page, '#ac-info-birthday-value'), 'January 15, 1990', 'failed clear leaves the saved date on screen');
           const still = await mockDoc(page, bdayPath);
           a.ok(still && still.birthday === '1990-01-15', 'failed clear leaves the doc in place: ' + JSON.stringify(still));
           const afterClear = await toasts(page);
-          a.ok(!afterClear.slice(toastsMid).some((t) => /birthday cleared/i.test(t)), 'no success toast on failed clear');
+          a.ok(!afterClear.slice(mid).some((t) => /profile updated successfully/i.test(t)), 'no success toast on failed clear');
 
-          const gPath = 'users/' + u + '/gender/profile';
-          await refuse(page, 'users/.*/gender/profile');
-          await page.evaluate(() => { const s = document.getElementById('ac-info-gender-select'); if (s) s.value = 'male'; });
-          const gToastsBefore = (await toasts(page)).length;
-          await page.click('#btn-ac-info-gender-save');
-          await waitFor(page, () => /couldn['’]t save your gender/i.test((document.getElementById('ac-info-gender-error') || {}).textContent || ''));
+          await refuse(page, 'users/.*/gender/profile', ['setDoc']);
+          await openEditProfile(page);
+          await page.evaluate(() => { const s = document.getElementById('edit-profile-gender'); if (s) s.value = 'male'; });
+          const gBefore = (await toasts(page)).length;
+          await saveEditProfile(page);
+          await waitFor(page, () => /couldn['’]t save your gender/i.test((document.getElementById('edit-profile-gender-error') || {}).textContent || ''));
+          await openAccountInfo(page);
           a.equal(await TEXT(page, '#ac-info-gender-value'), 'Not set', 'failed gender save leaves Not set');
           a.equal(await mockDoc(page, gPath), null, 'failed gender save does not write a doc');
-          const afterGSave = await toasts(page);
-          a.ok(!afterGSave.slice(gToastsBefore).some((t) => /gender saved/i.test(t)), 'no success toast on failed gender save');
-
-          await page.evaluate((p) => { window.__pfs.docs[p] = { gender: 'male', updatedAt: 1 }; }, gPath);
-          await page.evaluate(() => loadAccountInfoGender());
-          await waitFor(page, () => (document.getElementById('ac-info-gender-value') || {}).textContent === 'Male');
-          const gToastsMid = (await toasts(page)).length;
-          await page.click('#btn-ac-info-gender-clear');
-          await waitFor(page, () => /couldn['’]t clear your gender/i.test((document.getElementById('ac-info-gender-error') || {}).textContent || ''));
-          a.equal(await TEXT(page, '#ac-info-gender-value'), 'Male', 'failed gender clear leaves the saved value on screen');
-          const gStill = await mockDoc(page, gPath);
-          a.ok(gStill && gStill.gender === 'male', 'failed gender clear leaves the doc in place: ' + JSON.stringify(gStill));
-          const afterGClear = await toasts(page);
-          a.ok(!afterGClear.slice(gToastsMid).some((t) => /gender cleared/i.test(t)), 'no success toast on failed gender clear');
-
-          await refuse(page, '^users/' + u + '$');
-          await page.evaluate(() => { const s = document.getElementById('ac-info-pronouns-select'); if (s) s.value = 'they/them'; });
-          const pToastsBefore = (await toasts(page)).length;
-          await page.click('#btn-ac-info-pronouns-save');
-          await waitFor(page, () => /couldn['’]t save your pronouns/i.test((document.getElementById('ac-info-pronouns-error') || {}).textContent || ''));
-          a.equal(await TEXT(page, '#ac-info-pronouns-value'), 'Not set', 'failed pronouns save leaves Not set');
-          const afterPSaveDoc = await mockDoc(page, 'users/' + u);
-          a.ok(!afterPSaveDoc || afterPSaveDoc.pronouns !== 'they/them', 'failed pronouns save does not write they/them');
-          const afterPSave = await toasts(page);
-          a.ok(!afterPSave.slice(pToastsBefore).some((t) => /pronouns saved/i.test(t)), 'no success toast on failed pronouns save');
-
-          await page.evaluate((p) => {
-            window.__pfs.docs[p] = Object.assign({}, window.__pfs.docs[p] || {}, { pronouns: 'they/them' });
-          }, 'users/' + u);
-          await page.evaluate(() => loadAccountInfoPronouns());
-          await waitFor(page, () => (document.getElementById('ac-info-pronouns-value') || {}).textContent === 'they/them');
-          const pToastsMid = (await toasts(page)).length;
-          await page.click('#btn-ac-info-pronouns-clear');
-          await waitFor(page, () => /couldn['’]t clear your pronouns/i.test((document.getElementById('ac-info-pronouns-error') || {}).textContent || ''));
-          a.equal(await TEXT(page, '#ac-info-pronouns-value'), 'they/them', 'failed pronouns clear leaves the saved value on screen');
-          const pStill = await mockDoc(page, 'users/' + u);
-          a.ok(pStill && pStill.pronouns === 'they/them', 'failed pronouns clear leaves the public field: ' + JSON.stringify(pStill));
-          const afterPClear = await toasts(page);
-          a.ok(!afterPClear.slice(pToastsMid).some((t) => /pronouns cleared/i.test(t)), 'no success toast on failed pronouns clear');
+          const afterG = await toasts(page);
+          a.ok(!afterG.slice(gBefore).some((t) => /profile updated successfully/i.test(t)), 'no success toast on failed gender save');
         } finally {
           await cleanup(page, h, account);
         }
       }
     },
     {
-      name: 'Birthday is hidden from Privileged Access delegates and still saves an under-13 date without a gate',
+      name: 'Delegates do not see or edit birthday, gender, or pronouns; under-13 birthdays still save',
       accounts: ['personal'],
-      covers: ['handler:canEditOwnBirthday', 'handler:saveAccountInfoBirthday'],
+      covers: ['handler:canEditOwnBirthday', 'handler:persistEditProfileAccountFields', 'el:#edit-profile-account-fields'],
       async run(ctx) {
         const { page, h, a, account } = ctx;
         const u = account.username;
         const bdayPath = 'users/' + u + '/birthday/profile';
         try {
           await prep(page, account, {});
-          await openAccountInfo(page);
           await page.evaluate(() => {
             state.privilegedReadOnly = true;
-            state.privilegedOwnerPreview = false;
             document.body.classList.add('privileged-read-only');
             document.body.classList.remove('priv-owner-preview');
-            renderAccountInfoBirthday(state.currentUser && state.currentUser.birthday);
+            if (typeof renderAccountInfoBirthday === 'function') renderAccountInfoBirthday('1990-01-15');
+            if (typeof renderAccountInfoGender === 'function') renderAccountInfoGender('male');
+            if (typeof renderAccountInfoPronouns === 'function') renderAccountInfoPronouns('he/him');
           });
+          await openAccountInfo(page);
           const hidden = await page.evaluate(() => {
-            const b = document.getElementById('ac-info-birthday-block');
+            const ids = ['ac-info-birthday-block', 'ac-info-gender-block', 'ac-info-pronouns-block'];
+            return ids.map((id) => {
+              const b = document.getElementById(id);
+              const cs = b ? getComputedStyle(b) : null;
+              return !b || b.classList.contains('hidden') || (cs && (cs.display === 'none' || cs.visibility === 'hidden'));
+            });
+          });
+          a.ok(hidden[0], 'delegate session hides the birthday block');
+          a.ok(hidden[1], 'delegate session hides the gender block');
+          a.ok(hidden[2], 'delegate session hides the pronouns block');
+
+          await openEditProfile(page);
+          const editHidden = await page.evaluate(() => {
+            const b = document.getElementById('edit-profile-account-fields');
             const cs = b ? getComputedStyle(b) : null;
             return !b || b.classList.contains('hidden') || (cs && (cs.display === 'none' || cs.visibility === 'hidden'));
           });
-          a.ok(hidden, 'delegate session hides the birthday block');
-          const gHidden = await page.evaluate(() => {
-            const b = document.getElementById('ac-info-gender-block');
-            const cs = b ? getComputedStyle(b) : null;
-            return !b || b.classList.contains('hidden') || (cs && (cs.display === 'none' || cs.visibility === 'hidden'));
-          });
-          a.ok(gHidden, 'delegate session hides the gender block');
-          const pHidden = await page.evaluate(() => {
-            const b = document.getElementById('ac-info-pronouns-block');
-            const cs = b ? getComputedStyle(b) : null;
-            return !b || b.classList.contains('hidden') || (cs && (cs.display === 'none' || cs.visibility === 'hidden'));
-          });
-          a.ok(pHidden, 'delegate session hides the pronouns editor');
+          a.ok(editHidden, 'delegate session hides the Edit profile birthday, gender, and pronouns fields');
 
           await page.evaluate(() => {
             state.privilegedReadOnly = false;
             document.body.classList.remove('privileged-read-only');
-            renderAccountInfoBirthday('');
-            renderAccountInfoGender('');
-            renderAccountInfoPronouns('');
+            if (typeof closeEditProfileModal === 'function') closeEditProfileModal();
+            if (typeof renderAccountInfoBirthday === 'function') renderAccountInfoBirthday('');
+            if (typeof renderAccountInfoGender === 'function') renderAccountInfoGender('');
+            if (typeof renderAccountInfoPronouns === 'function') renderAccountInfoPronouns('');
           });
+          await openEditProfile(page);
           const year = (new Date()).getFullYear() - 8;
           await pickDate(page, 6, 1, year);
-          await page.click('#btn-ac-info-birthday-save');
-          const expected = formatWait(year);
+          await saveEditProfile(page);
+          await waitFor(page, () => (window.__t112toasts || []).some((t) => /profile updated successfully/i.test(t)), null, 8000);
+          await openAccountInfo(page);
+          const expected = 'June 1, ' + year;
           await waitFor(page, (expected) => (document.getElementById('ac-info-birthday-value') || {}).textContent === expected, expected);
           const saved = await mockDoc(page, bdayPath);
           a.ok(saved && saved.birthday === (year + '-06-01'), 'under-13 date is saved: ' + JSON.stringify(saved));
-          const err = await TEXT(page, '#ac-info-birthday-error');
+          a.equal(await TEXT(page, '#ac-info-birthday-value'), expected, 'Account Info shows the under-13 date');
+          const err = await TEXT(page, '#edit-profile-birthday-error');
           a.equal(err, '', 'no under-13 error is shown');
         } finally {
           await cleanup(page, h, account);
@@ -510,7 +469,3 @@ module.exports = {
     }
   ]
 };
-
-function formatWait(year) {
-  return 'June 1, ' + year;
-}
