@@ -146,6 +146,7 @@ module.exports = {
         const port = Number(new URL(page.url()).port);
         await h.loadApp(page, { port });
         await h.loginAs(page, account);
+        await h.grantPixlynoteAiAccess(page);
 
         try {
           await page.evaluate(() => {

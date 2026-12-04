@@ -189,6 +189,7 @@ module.exports = {
       async run(ctx) {
         const { page, h, a, account } = ctx;
         const port = await fresh(page, h, account);
+        await h.grantPixlynoteAiAccess(page);
         try {
           const pools = await page.evaluate((img) => {
             window._explorePaged.posts = [{ id: 'pg1', author: 'paged_user', caption: 'paged', image: img }];
@@ -232,6 +233,7 @@ module.exports = {
       async run(ctx) {
         const { page, h, a, account } = ctx;
         const port = await fresh(page, h, account);
+        await h.grantPixlynoteAiAccess(page);
         try {
           await page.evaluate(() => {
             const p = state.posts.find(x => String(x.id) === '2123');
@@ -282,7 +284,7 @@ module.exports = {
           await page.evaluate(() => document.querySelector('#tmp-replies-list .btn-pixai-content').click());
           await page.waitForTimeout(200);
           const pb = await page.evaluate(() => document.getElementById('pixai-content-context').textContent);
-          a.ok(pb.includes('@' + me), 'Profile reply Sparkle opens Pixai about my reply: ' + pb);
+          a.ok(pb.includes('@' + me), 'Profile reply Sparkle opens Pixlynote AI about my reply: ' + pb);
         } finally { await reset(page, h, account, port); }
       }
     },

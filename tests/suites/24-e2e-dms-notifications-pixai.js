@@ -207,10 +207,11 @@ module.exports = {
 
         await h.gotoMainTab(page, 'feed');
         await page.waitForTimeout(350);
+        await h.grantPixlynoteAiAccess(page);
         await page.click('#nav-btn-pixai');
         await page.waitForTimeout(200);
         a.ok(await h.isVisible(page, '#modal-pixai'), 'Pixlynote AI sheet opens');
-        a.ok(await h.isVisible(page, '#pixai-chat-view'), 'Pixai chat view is visible');
+        a.ok(await h.isVisible(page, '#pixai-chat-view'), 'Pixlynote AI chat view is visible');
 
         // Key settings toggle + save + offline mode
         await page.click('#btn-pixai-edit-key');

@@ -95,7 +95,11 @@ module.exports = {
       accounts: ['personal'],
       covers: ['el:#btn-pixai-send', 'el:#pixai-chat-input', 'el:#pixai-chat-form', 'handler:submitPixaiMessage', 'el:#pixai-messages-container'],
       async run({ page, a }) {
-        await page.evaluate(() => { try { localStorage.removeItem('pixai_gemini_key'); } catch (e) {} });
+        await page.evaluate(() => {
+          try { localStorage.removeItem('pixai_gemini_key'); } catch (e) {}
+          if (state.currentUser) state.currentUser.birthday = '1990-01-15';
+          if (typeof updateGeminiCaptionButtonVisibility === 'function') updateGeminiCaptionButtonVisibility();
+        });
         const cases = ['http429', 'http500', 'badJson', 'network', { status: 200, body: { reply: '' } }];
         for (const mode of cases) {
           const before = await page.evaluate(() => document.querySelectorAll('#pixai-messages-container > div').length);

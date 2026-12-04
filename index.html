@@ -658,6 +658,15 @@
       background: #fff; border: 1px solid #e5e5e5; border-radius: 0.75rem;
       box-shadow: 0 10px 24px rgba(0,0,0,0.12); padding: 0.25rem 0;
     }
+    /* Pixlynote AI (Gemini chat) is 18+ only. Fail closed until JS confirms eligibility. */
+    body:not(.pixly-ai-18plus) #nav-btn-pixai,
+    body:not(.pixly-ai-18plus) #desk-nav-ai,
+    body:not(.pixly-ai-18plus) #btn-header-pixai,
+    body:not(.pixly-ai-18plus) .btn-pixai-content,
+    body:not(.pixly-ai-18plus) #btn-note-modal-pixai,
+    body:not(.pixly-ai-18plus) #modal-pixai-slot {
+      display: none !important;
+    }
     #pixai-content-context:not(.hidden) { display: block; }
     .btn-pixai-content img, .cf-content-label img { display: block; }
     .btn-pixai-content.btn-pixai-comment .pixai-content-icon { width: 0.875rem; height: 0.875rem; }
@@ -1744,7 +1753,7 @@
               <span id="header-account-count-badge" class="hidden absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 bg-violet-600 text-white text-[9px] font-bold rounded-full flex items-center justify-center border border-white shadow-sm">2</span>
             </button>
             <!-- Pixai AI Assistant Navigation Trigger -->
-            <button type="button" id="btn-header-pixai" onclick="openPixaiModal()" class="relative py-1 px-2.5 rounded-full bg-gradient-to-r from-violet-600 via-fuchsia-600 to-indigo-600 text-white font-bold text-xs flex items-center space-x-1.5 shadow-sm shadow-violet-500/25 hover:shadow-md hover:shadow-violet-500/35 hover:brightness-110 active:scale-95 transition-all duration-200 cursor-pointer" title="Open Pixlynote AI Assistant">
+            <button type="button" id="btn-header-pixai" onclick="openPixaiModal()" class="hidden relative py-1 px-2.5 rounded-full bg-gradient-to-r from-violet-600 via-fuchsia-600 to-indigo-600 text-white font-bold text-xs flex items-center space-x-1.5 shadow-sm shadow-violet-500/25 hover:shadow-md hover:shadow-violet-500/35 hover:brightness-110 active:scale-95 transition-all duration-200 cursor-pointer" title="Open Pixlynote AI Assistant">
               <span class="text-xs animate-pulse">✨</span>
               <span class="tracking-tight text-[11px] font-black hidden sm:inline">AI</span>
             </button>
@@ -1785,7 +1794,7 @@
             <span class="desk-label">Messages</span>
             <span id="desk-dm-unread-badge" class="hidden dm-unread-badge desk-dm-badge">0</span>
           </button>
-          <button type="button" id="desk-nav-ai" class="desk-nav-btn" title="AI">
+          <button type="button" id="desk-nav-ai" class="desk-nav-btn hidden" title="Pixlynote AI">
             <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z"/></svg>
             <span class="desk-label">AI</span>
           </button>
@@ -2494,7 +2503,7 @@
           </button>
 
           <!-- Pixai AI Assistant Tab (Pixlynote Pixai) -->
-          <button type="button" id="nav-btn-pixai" onclick="openPixaiModal()" class="flex-1 py-1 px-1.5 flex flex-col items-center justify-center rounded-xl text-violet-700 bg-violet-50/90 hover:bg-violet-100 hover:text-violet-900 transition-all duration-200 cursor-pointer group shadow-2xs active:scale-95" title="Pixlynote AI (Bottom Popup)">
+          <button type="button" id="nav-btn-pixai" onclick="openPixaiModal()" class="hidden flex-1 py-1 px-1.5 flex flex-col items-center justify-center rounded-xl text-violet-700 bg-violet-50/90 hover:bg-violet-100 hover:text-violet-900 transition-all duration-200 cursor-pointer group shadow-2xs active:scale-95" title="Pixlynote AI (Bottom Popup)">
             <div class="relative w-5 h-5 flex items-center justify-center">
               <svg class="w-5 h-5 text-violet-600 group-hover:scale-110 transition duration-200" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09zM18.259 8.715L18 9.75l-.259-1.035a3.375 3.375 0 00-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 002.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 002.456 2.456L21.75 6l-1.035.259a3.375 3.375 0 00-2.456 2.456zM16.894 20.567L16.5 21.75l-.394-1.183a2.25 2.25 0 00-1.423-1.423L13.5 18.75l1.183-.394a2.25 2.25 0 001.423-1.423l.394-1.183.394 1.183a2.25 2.25 0 001.423 1.423l1.183.394-1.183.394a2.25 2.25 0 00-1.423 1.423z"/>
@@ -3979,7 +3988,7 @@
             <span>🔑</span>
             <span id="pixai-key-status-label">Google Key</span>
           </button>
-          <button type="button" onclick="closePixaiModal()" class="p-1.5 text-neutral-400 hover:text-neutral-800 hover:bg-neutral-100 rounded-xl transition cursor-pointer" title="Close Pixai">
+          <button type="button" onclick="closePixaiModal()" class="p-1.5 text-neutral-400 hover:text-neutral-800 hover:bg-neutral-100 rounded-xl transition cursor-pointer" title="Close Pixlynote AI">
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
           </button>
         </div>
@@ -3996,7 +4005,7 @@
         <div class="space-y-1.5 max-w-md">
           <h3 class="text-lg sm:text-xl font-black text-neutral-900 tracking-tight">Use your own Gemini key (optional)</h3>
           <p class="text-xs text-neutral-600 leading-relaxed">
-            Pixai already uses Google Gemini through Pixlynote, no key needed. If you add your own key, it is only used on this device when Pixlynote's AI is unavailable.
+            Pixlynote AI already uses Google Gemini through Pixlynote, no key needed. If you add your own key, it is only used on this device when Pixlynote's AI is unavailable.
           </p>
         </div>
 
@@ -4032,7 +4041,7 @@
           <!-- Secondary Offline / Demo Mode Button -->
           <div class="text-center pt-1">
             <button type="button" onclick="activateOfflinePixaiMode()" class="text-xs font-semibold text-neutral-500 hover:text-violet-700 transition cursor-pointer underline">
-              Skip, use Pixai without my own key
+              Skip, use Pixlynote AI without my own key
             </button>
           </div>
         </div>
@@ -13312,13 +13321,13 @@ function syncLikedStateToPosts() {
         },
         {
           user: "pixai",
-          name: "Pixai AI Assistant",
+          name: "Pixlynote AI",
           avatar: PIXLYNOTE_SHUTTER_ICON,
           lastMsg: "Send me a message anytime for caption or photo ideas!",
           time: "3h",
           unread: 0,
           chat: [
-            { sender: "them", text: "Hi Bradley! I'm Pixai, your Pixlynote assistant. Feel free to message me anytime for caption suggestions, photo critique, or creative ideas! ✨📷", time: "8:00 AM" }
+            { sender: "them", text: "Hi Bradley! I'm Pixlynote AI, your assistant. Feel free to message me anytime for caption suggestions, photo critique, or creative ideas! ✨📷", time: "8:00 AM" }
           ]
         }
       ]
@@ -16390,6 +16399,7 @@ function syncLikedStateToPosts() {
       return { parent: parent, item: item, comment: c, parentKind: pk };
     }
     function openPixaiWithContent(opts) {
+      if (typeof canUsePixlynoteAi === 'function' && !canUsePixlynoteAi()) return;
       opts = opts || {};
       window._pixaiContentContext = {
         kind: opts.kind || 'post',
@@ -16406,6 +16416,7 @@ function syncLikedStateToPosts() {
     }
     function openPixaiWithContentFromEl(el) {
       if (!el) return;
+      if (typeof canUsePixlynoteAi === 'function' && !canUsePixlynoteAi()) return;
       const kind = el.getAttribute('data-kind') || 'post';
       const id = el.getAttribute('data-id');
       if (kind === 'comment' || kind === 'reply') {
@@ -23055,9 +23066,12 @@ function syncLikedStateToPosts() {
       return '';
     }
     window.callPersonalGemini = callPersonalGemini;
-    // "Suggest with Gemini" may send the photo to Gemini (/ai/caption, or a personal
-    // key fallback). Only signed-in users whose saved birthday (users/{u}/birthday/profile)
-    // says they are 18 or older today may see the button or start that request.
+    // Pixlynote AI and "Suggest with Gemini" are 18+ only. Eligible when signed
+    // in and the saved birthday (users/{u}/birthday/profile, also mirrored on
+    // state.currentUser.birthday) makes them 18 or older today. Signed-out, no
+    // birthday, under 18, and a failed birthday-doc read are hidden, and no
+    // /ai/chat, /ai/caption, or personal Gemini fallback is started. Reuses
+    // ageInFullYears for both features.
     function ageInFullYears(iso, now) {
       const p = typeof parseBirthdayIso === 'function' ? parseBirthdayIso(iso) : null;
       if (!p) return null;
@@ -23067,10 +23081,40 @@ function syncLikedStateToPosts() {
       if ((t.getMonth() + 1) < p.month || ((t.getMonth() + 1) === p.month && t.getDate() < p.day)) age--;
       return age;
     }
-    function canUseGeminiCaption() {
+    function isSignedInUser18OrOlder() {
       if (!(state.isLoggedIn && state.currentUser)) return false;
+      if (window._pixlyBirthdayDocReadFailed) return false;
       const age = ageInFullYears(state.currentUser.birthday);
       return age != null && age >= 18;
+    }
+    function canUseGeminiCaption() {
+      return isSignedInUser18OrOlder();
+    }
+    function canUsePixlynoteAi() {
+      return isSignedInUser18OrOlder();
+    }
+    function updatePixlynoteAiVisibility() {
+      const ok = canUsePixlynoteAi();
+      try { document.body.classList.toggle('pixly-ai-18plus', !!ok); } catch (eBody) {}
+      ['nav-btn-pixai', 'desk-nav-ai', 'btn-header-pixai'].forEach(function (id) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        if (ok) el.classList.remove('hidden');
+        else el.classList.add('hidden');
+      });
+      const modal = document.getElementById('modal-pixai');
+      const modalOpen = !!(modal && !modal.classList.contains('hidden') && modal.style.display !== 'none');
+      if (!ok && modalOpen) {
+        if (typeof closePixaiModal === 'function') closePixaiModal();
+        // Hide immediately so an ineligible switch cannot leave the sheet on screen
+        // during the close animation, and no further /ai/chat send can go out.
+        modal.classList.add('hidden');
+        modal.style.display = 'none';
+        if (window._pixaiCloseTimer) { clearTimeout(window._pixaiCloseTimer); window._pixaiCloseTimer = null; }
+        if (typeof clearPixaiContentContext === 'function') clearPixaiContentContext();
+        if (state.isLoggedIn && typeof switchMainTab === 'function') switchMainTab('feed');
+      }
+      return ok;
     }
     function updateGeminiCaptionButtonVisibility() {
       const btn = document.getElementById('btn-caption-gemini');
@@ -23079,9 +23123,11 @@ function syncLikedStateToPosts() {
         if (ok) btn.classList.remove('hidden');
         else btn.classList.add('hidden');
       }
+      try { updatePixlynoteAiVisibility(); } catch (eAi) {}
       return ok;
     }
     async function refreshGeminiCaptionAccess() {
+      window._pixlyBirthdayDocReadFailed = false;
       const u = (state.isLoggedIn && state.currentUser && state.currentUser.username)
         ? (typeof normalizeUsername === 'function' ? normalizeUsername(state.currentUser.username) : String(state.currentUser.username).toLowerCase())
         : '';
@@ -23103,13 +23149,19 @@ function syncLikedStateToPosts() {
               if (iso) state.currentUser.birthday = iso;
               else delete state.currentUser.birthday;
             }
-          } catch (e) {}
+            window._pixlyBirthdayDocReadFailed = false;
+          } catch (e) {
+            window._pixlyBirthdayDocReadFailed = true;
+          }
         }
       }
       updateGeminiCaptionButtonVisibility();
     }
     window.ageInFullYears = ageInFullYears;
+    window.isSignedInUser18OrOlder = isSignedInUser18OrOlder;
     window.canUseGeminiCaption = canUseGeminiCaption;
+    window.canUsePixlynoteAi = canUsePixlynoteAi;
+    window.updatePixlynoteAiVisibility = updatePixlynoteAiVisibility;
     window.updateGeminiCaptionButtonVisibility = updateGeminiCaptionButtonVisibility;
     window.refreshGeminiCaptionAccess = refreshGeminiCaptionAccess;
     function aiCaptionUsageKey() {
@@ -42268,6 +42320,7 @@ function syncLikedStateToPosts() {
     window.getPixaiApiKey = getPixaiApiKey;
 
     function openPixaiModal() {
+      if (typeof canUsePixlynoteAi === 'function' && !canUsePixlynoteAi()) return;
       const modal = document.getElementById('modal-pixai');
       const backdrop = document.getElementById('pixai-backdrop');
       const sheet = document.getElementById('pixai-sheet-card');
@@ -42370,7 +42423,7 @@ function syncLikedStateToPosts() {
 
     function activateOfflinePixaiMode() {
       localStorage.setItem('pixai_offline_mode', 'true');
-      showToast('Pixai uses Gemini through Pixlynote. No key needed.');
+      showToast('Pixlynote AI uses Gemini through Pixlynote. No key needed.');
       refreshPixaiViewState();
     }
     window.activateOfflinePixaiMode = activateOfflinePixaiMode;
@@ -42402,6 +42455,7 @@ function syncLikedStateToPosts() {
     window.togglePasswordVisibility = togglePasswordVisibility;
 
     function submitPixaiMessage() {
+      if (typeof canUsePixlynoteAi === 'function' && !canUsePixlynoteAi()) return;
       const input = document.getElementById('pixai-chat-input');
       if (!input) return;
       const text = input.value.trim();
@@ -42473,6 +42527,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
     }
 
     async function handlePixaiSendMessage(userText) {
+      if (typeof canUsePixlynoteAi === 'function' && !canUsePixlynoteAi()) return;
       const text = (userText || '').trim();
       if (!text) return;
 
@@ -42517,7 +42572,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       else if (w.error === 'rate_limited') errorText = "You've reached today's AI limit. Please try again later.";
       else if (w.error === 'ai_unavailable' || w.error === 'network') {
         responseText = await callPersonalGemini({
-          contents: [{ role: 'user', parts: [{ text: `You are Pixai, the creative AI companion for Pixlynote (a modern photo-sharing and visual vibe notes social network). Respond with aesthetic flair, warmth, helpful advice, photo captions, hashtags, or vibe notes as requested. Keep your response stylish, well-formatted, and concise.\n\nUser query: ${text}` }] }]
+          contents: [{ role: 'user', parts: [{ text: `You are Pixlynote AI, the creative AI companion for Pixlynote (a modern photo-sharing and visual vibe notes social network). Respond with aesthetic flair, warmth, helpful advice, photo captions, hashtags, or vibe notes as requested. Keep your response stylish, well-formatted, and concise.\n\nUser query: ${text}` }] }]
         });
       }
       if (!responseText && !errorText) errorText = "Couldn't get a reply from Gemini right now. Please try again in a moment.";

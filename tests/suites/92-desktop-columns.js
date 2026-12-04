@@ -119,6 +119,7 @@ module.exports = {
       covers: COVERS,
       async run({ page, h, a }) {
         try {
+          await h.grantPixlynoteAiAccess(page);
           await size(page, 1280);
           await page.click('#desk-nav-explore'); await tick(page, 300);
           a.equal(await page.evaluate(() => state.activeTab), 'explore', 'Explore opens Explore');

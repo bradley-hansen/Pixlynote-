@@ -551,6 +551,7 @@ module.exports = {
       ],
       async run(ctx) {
         const { page, h, a } = ctx;
+        await h.grantPixlynoteAiAccess(page);
         await page.evaluate(() => {
           document.getElementById('btn-header-pixai')?.click();
           if (typeof openPixaiModal === 'function') openPixaiModal();

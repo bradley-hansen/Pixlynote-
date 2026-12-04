@@ -727,6 +727,18 @@ async function resetToSignedOut(page, session) {
   }
 }
 
+
+// Pixlynote AI (and Suggest with Gemini) are 18+ only. Existing suites that
+// open the AI tab, sparkle buttons, or /ai/chat need an eligible birthday.
+async function grantPixlynoteAiAccess(page, iso) {
+  await page.evaluate((iso) => {
+    if (window.state && window.state.currentUser) window.state.currentUser.birthday = iso || '1990-01-15';
+    if (typeof updateGeminiCaptionButtonVisibility === 'function') updateGeminiCaptionButtonVisibility();
+    else if (typeof updatePixlynoteAiVisibility === 'function') updatePixlynoteAiVisibility();
+  }, iso || '1990-01-15');
+}
+
+
 module.exports = {
   ACCOUNTS,
   ALL_ACCOUNT_KEYS,
@@ -753,5 +765,6 @@ module.exports = {
   openEditProfile,
   hideToasts,
   installAppStubs,
-  tinyPng
+  tinyPng,
+  grantPixlynoteAiAccess
 };

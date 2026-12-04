@@ -11,6 +11,7 @@ module.exports = {
       covers: ['el:#tab-feed', 'el:#tab-explore', 'el:#nav-btn-feed', 'el:#nav-btn-explore', 'nav:main:feed', 'nav:main:explore', 'el:#modal-post-detail', 'el:#modal-note-detail', 'el:#btn-modal-share', 'el:#modal-pixai-slot', 'el:#btn-note-modal-pixai', 'el:#btn-note-modal-share', 'el:#nav-btn-pixai', 'nav:main:pixai', 'el:#modal-pixai', 'handler:openPostDetailModal', 'handler:openNoteDetailModal', 'handler:openPixaiWithContentFromEl', 'handler:openPixaiModal', 'handler:closePixaiModal', 'handler:handleNoteModalShare'],
       async run(ctx) {
         const { page, h, a } = ctx;
+        await h.grantPixlynoteAiAccess(page);
         const countBtns = (rootSel) => page.evaluate((rootSel) => {
           const root = rootSel ? document.querySelector(rootSel) : document;
           if (!root) return { sparkle: 0, share: 0, html: '' };
