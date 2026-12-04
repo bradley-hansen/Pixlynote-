@@ -1,8 +1,8 @@
 'use strict';
-// AI-generated photo label (COS-86, option B). Two layers:
+// AI-generated photo label (COS-86), FILE LABELS ONLY (the Gemini vision scan was removed). Two layers:
 //  1. Pure unit tests of tools/ai-scan/ai_scan_module.js: metadata detection and the decision core, with in-memory fakes (success AND failure).
 //  2. Integration: the module is spliced into a copy of the deployed Worker (tools/ai-scan/patch_worker.py), then driven through
-//     POST /ai/scan-post and the scheduled catch-up against the Firestore + Auth emulators and a local mock of the Gemini API. Never production.
+//     POST /ai/scan-post and the scheduled catch-up against the Firestore + Auth emulators; a mock Gemini server is running and must receive ZERO calls. Never production.
 const { test, before, after } = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -81,87 +81,60 @@ test('metadata: garbage, empty, truncated and null input never throw and are nev
     const r = M.aiMetaDetect(x); assert.equal(r.hit, false);
   }
 });
-test('vision parser: accepts only a JSON probability between 0 and 1', () => {
-  assert.equal(M.aiVisionParse('{"ai_probability": 0.93, "reasons": ["x"]}').score, 0.93);
-  assert.equal(M.aiVisionParse('```json\n{"ai_probability":0}\n```').score, 0);
-  for (const bad of ['', 'cannot tell', '{"ai_probability": 1.4}', '{"ai_probability": "high"}', '{"other": 1}', '{broken']) assert.equal(M.aiVisionParse(bad), null, bad);
-});
 
 // ---------- 2. decision core with fakes ----------
 function world(opts) {
   opts = opts || {};
-  const w = { posts: { 101: Object.assign({ author: 'alice', image: dataUrl(clean), aiScannedAt: 0, aiLabel: '', aiLabelSource: '', aiScanTries: 0 }, opts.post || {}) }, patches: [], visionCalls: 0, logs: [] };
+  const w = { posts: { 101: Object.assign({ author: 'alice', image: dataUrl(clean), aiScannedAt: 0, aiLabel: '', aiLabelSource: '' }, opts.post || {}) }, patches: [], logs: [] };
   w.deps = {
-    now: () => 1795000000000, threshold: opts.threshold, maxTries: opts.maxTries, log: (e) => w.logs.push(e),
+    now: () => 1795000000000, log: (e) => w.logs.push(e),
     getPost: async (id) => { if (opts.failGet) throw new Error('down'); return w.posts[id] ? JSON.parse(JSON.stringify(w.posts[id])) : null; },
     mayScan: async (author, uid) => { if (opts.failOwner) throw new Error('down'); return author === 'alice' && uid === 'uid-alice'; },
     patchPost: async (id, f) => { if (opts.failPatch) throw new Error('PERMISSION_DENIED'); if (opts.deleted) return false; w.patches.push({ id, f }); Object.assign(w.posts[id], f); return true; },
-    vision: async () => { w.visionCalls++; if (opts.visionThrows) throw new Error('boom'); return opts.vision || { ok: true, score: 0.1 }; },
   };
   w.run = (input) => M.aiScanCore(w.deps, Object.assign({ uid: 'uid-alice', postId: '101', head: null, system: false }, input || {}));
   return w;
 }
-test('core: clean photo + low score => scanned once, NO label, only scan markers written', async () => {
-  const w = world({ vision: { ok: true, score: 0.12 } }); const r = await w.run();
+test('core: the module has no image-model code (no Gemini, no vision, no prompt, no key use, no fetch)', () => {
+  const code = fs.readFileSync(path.join(REPO, 'tools', 'ai-scan', 'ai_scan_module.js'), 'utf8').replace(/\/\/[^\n]*/g, '');
+  assert.ok(!/gemini|generativelanguage|GEMINI_|aiScanGemini|inline_data|x-goog|vision|AI_SCAN_PROMPT|threshold/i.test(code));
+  assert.deepEqual(Object.keys(M).sort(), ['AI_SCAN_FIELDS', 'aiMetaDetect', 'aiParseDataUrl', 'aiScanCore', 'aiScanSweepCore']);
+});
+test('core: clean photo (no file labels) => scanned once, NO label, only the scanned marker written', async () => {
+  const w = world(); const r = await w.run();
   assert.equal(r.status, 200); assert.equal(r.body.label, null); assert.equal(r.body.scanned, true);
-  assert.deepEqual(Object.keys(w.patches[0].f).sort(), ['aiScanScore', 'aiScannedAt']); assert.equal(w.visionCalls, 1);
+  assert.deepEqual(Object.keys(w.patches[0].f), ['aiScannedAt']);
 });
-test('core: clean photo + high score => "likely" label from the scan', async () => {
-  const w = world({ vision: { ok: true, score: 0.93 } }); const r = await w.run();
-  assert.equal(r.body.label, 'likely'); assert.equal(r.body.source, 'scan'); assert.equal(w.patches[0].f.aiLabel, 'likely'); assert.equal(w.patches[0].f.aiLabelSource, 'scan');
-});
-test('core: a score just under the threshold is not labeled; at the threshold it is; the threshold is tunable', async () => {
-  assert.equal((await world({ vision: { ok: true, score: 0.79 } }).run()).body.label, null);
-  assert.equal((await world({ vision: { ok: true, score: 0.8 } }).run()).body.label, 'likely');
-  assert.equal((await world({ threshold: 0.95, vision: { ok: true, score: 0.9 } }).run()).body.label, null);
-});
-test('core: metadata in the stored photo => "ai" label and the vision scan is SKIPPED', async () => {
+test('core: file labels in the stored photo => "ai" label from metadata', async () => {
   const w = world({ post: { image: dataUrl(marked) } }); const r = await w.run();
-  assert.equal(r.body.label, 'ai'); assert.equal(r.body.source, 'metadata'); assert.equal(w.visionCalls, 0, 'no model call when metadata already says AI');
+  assert.equal(r.body.label, 'ai'); assert.equal(r.body.source, 'metadata'); assert.deepEqual(w.patches[0].f, { aiLabel: 'ai', aiLabelSource: 'metadata', aiScannedAt: 1795000000000 });
 });
-test('core: metadata only in the original upload header the app sent => "ai", vision skipped', async () => {
+test('core: file labels only in the original upload header the app sent => "ai"', async () => {
   const w = world(); const r = await w.run({ head: u8(marked) });
-  assert.equal(r.body.label, 'ai'); assert.equal(w.visionCalls, 0);
+  assert.equal(r.body.label, 'ai'); assert.equal(r.body.source, 'metadata');
 });
-test('core: scanned once only: a second call returns the stored result and never re-scans or rewrites', async () => {
-  const w = world({ vision: { ok: true, score: 0.95 } }); await w.run(); await w.run(); await w.run({ head: u8(clean) });
-  assert.equal(w.visionCalls, 1); assert.equal(w.patches.length, 1);
-  const r = await w.run(); assert.equal(r.body.already, true); assert.equal(r.body.label, 'likely');
+test('core: scanned once only: a second call returns the stored result and never rewrites', async () => {
+  const w = world({ post: { image: dataUrl(marked) } }); await w.run(); await w.run(); await w.run({ head: u8(clean) });
+  assert.equal(w.patches.length, 1);
+  const r = await w.run(); assert.equal(r.body.already, true); assert.equal(r.body.label, 'ai');
+});
+test('core: a label written earlier by the removed Gemini scan ("likely") is still reported and never rewritten', async () => {
+  const w = world({ post: { aiScannedAt: 5, aiLabel: 'likely', aiLabelSource: 'scan' } }); const r = await w.run();
+  assert.equal(r.body.label, 'likely'); assert.equal(r.body.already, true); assert.equal(w.patches.length, 0);
 });
 test('core: a poster cannot clear a label by re-sending a clean header: the stored result wins', async () => {
   const w = world({ post: { image: dataUrl(marked) } }); await w.run(); const r = await w.run({ head: u8(clean) });
   assert.equal(r.body.label, 'ai'); assert.equal(w.patches.length, 1);
 });
-test('core FAILURE: vision error => post untouched except a try counter, response is OK with no label (never a false label)', async () => {
-  const w = world({ vision: { ok: false, reason: 'upstream' } }); const r = await w.run();
-  assert.equal(r.status, 200); assert.equal(r.body.ok, true); assert.equal(r.body.label, null); assert.equal(r.body.pending, true);
-  assert.deepEqual(w.patches[0].f, { aiScanTries: 1 }); assert.equal(w.posts[101].aiLabel, '');
-});
-test('core FAILURE: vision throws => same quiet outcome', async () => {
-  const w = world({ visionThrows: true }); const r = await w.run();
-  assert.equal(r.status, 200); assert.equal(r.body.label, null); assert.equal(w.posts[101].aiLabel, '');
-});
-test('core FAILURE: after the max number of failed scans it gives up quietly (marked scanned, still no label)', async () => {
-  const w = world({ vision: { ok: false, reason: 'upstream' }, maxTries: 3 });
-  await w.run(); await w.run(); const r = await w.run();
-  assert.equal(r.body.scanned, true); assert.equal(r.body.label, null); assert.equal(w.posts[101].aiScanTries, 3); assert.ok(w.posts[101].aiScannedAt); assert.equal(w.posts[101].aiLabel, '');
-  await w.run(); assert.equal(w.visionCalls, 3, 'no more attempts after giving up');
-});
-test('core FAILURE: no Gemini key or daily cap => pending with NO write at all (the catch-up retries later)', async () => {
-  for (const reason of ['no_key', 'cap']) { const w = world({ vision: { ok: false, reason } }); const r = await w.run(); assert.equal(r.body.pending, true); assert.equal(w.patches.length, 0); }
-});
-test('core FAILURE: metadata still labels when the vision service is down', async () => {
-  const w = world({ post: { image: dataUrl(marked) }, vision: { ok: false, reason: 'upstream' } }); const r = await w.run(); assert.equal(r.body.label, 'ai');
-});
 test('core FAILURE: the label write fails => 502 write_failed and nothing is claimed', async () => {
-  const w = world({ failPatch: true, vision: { ok: true, score: 0.99 } }); const r = await w.run();
+  const w = world({ failPatch: true, post: { image: dataUrl(marked) } }); const r = await w.run();
   assert.equal(r.status, 502); assert.equal(r.body.error, 'write_failed'); assert.equal(r.body.label, undefined);
 });
 test('core FAILURE: post deleted mid-scan => 404, nothing re-created', async () => {
-  const w = world({ deleted: true, vision: { ok: true, score: 0.99 } }); const r = await w.run(); assert.equal(r.status, 404);
+  const w = world({ deleted: true, post: { image: dataUrl(marked) } }); const r = await w.run(); assert.equal(r.status, 404);
 });
-test('core: only the post owner (or a delegate) may start a scan; others get 403 and no model call', async () => {
-  const w = world(); const r = await w.run({ uid: 'uid-mallory' }); assert.equal(r.status, 403); assert.equal(w.visionCalls, 0); assert.equal(w.patches.length, 0);
+test('core: only the post owner (or a delegate) may start a scan; others get 403 and nothing is written', async () => {
+  const w = world(); const r = await w.run({ uid: 'uid-mallory' }); assert.equal(r.status, 403); assert.equal(w.patches.length, 0);
   assert.equal((await world({ failOwner: true }).run()).status, 502);
 });
 test('core: bad / missing input: invalid post id 400, missing post 404, lookup failure 502', async () => {
@@ -169,24 +142,24 @@ test('core: bad / missing input: invalid post id 400, missing post 404, lookup f
   assert.equal((await world().run({ postId: '999' })).status, 404);
   assert.equal((await world({ failGet: true }).run()).status, 502);
 });
-test('core: a preset picture (not an uploaded data URL) and an oversize photo are marked scanned with no label and no model call', async () => {
+test('core: a preset picture (not an uploaded data URL) is marked scanned with no label', async () => {
   const w = world({ post: { image: 'assets/showcase/x/post-01.jpg' } }); const r = await w.run();
-  assert.equal(r.body.label, null); assert.equal(w.visionCalls, 0); assert.ok(w.posts[101].aiScannedAt);
-  const big = world({ post: { image: dataUrl(Buffer.concat([clean, Buffer.alloc(950000)])) } }); await big.run(); assert.equal(big.visionCalls, 0);
+  assert.equal(r.body.label, null); assert.ok(w.posts[101].aiScannedAt);
 });
 test('core: the system catch-up (no uid) scans a post without an owner check', async () => {
-  const w = world({ vision: { ok: true, score: 0.9 } }); const r = await w.run({ uid: '', system: true }); assert.equal(r.body.label, 'likely');
+  const w = world({ post: { image: dataUrl(marked) } }); const r = await w.run({ uid: '', system: true }); assert.equal(r.body.label, 'ai');
 });
 test('sweep: scans only unscanned posts, within the batch size, and counts failures without throwing', async () => {
   const scanned = [];
   const deps = { batch: 2, listRecent: async () => [{ id: '1', aiScannedAt: 5 }, { id: '2', aiScannedAt: 0 }, { id: '3', aiScannedAt: 0 }, { id: '4', aiScannedAt: 0 }],
-    scan: async (id) => { scanned.push(id); if (id === '2') throw new Error('x'); return { status: 200, body: { ok: true, scanned: true, label: 'likely' } }; } };
+    scan: async (id) => { scanned.push(id); if (id === '2') throw new Error('x'); return { status: 200, body: { ok: true, scanned: true, label: 'ai' } }; } };
   const r = await M.aiScanSweepCore(deps, 1795000000000);
   assert.deepEqual(scanned, ['2', '3']); assert.equal(r.errors, 1); assert.equal(r.scanned, 1); assert.equal(r.labeled, 1);
   const bad = await M.aiScanSweepCore({ listRecent: async () => { throw new Error('query down'); }, scan: async () => ({}) }, 1); assert.equal(bad.errors, 1);
 });
 
 // ---------- 3. integration against the emulators with the patched Worker ----------
+// Base for the ADD-the-scan patch: a Worker that does not have the scan yet. (The deployed Worker already has the old Gemini-based scan; that case is the replace test below.)
 const BASES = [process.env.AI_SCAN_BASE, path.resolve(REPO, '..', 'twofa-session-fix-deploy', 'worker.stripe-live-twofa-session.js'), path.resolve(REPO, '..', 'worker', 'worker.live-10d06241.js')].filter(Boolean);
 const BASE = BASES.find((p) => fs.existsSync(p)) || '';
 const PROJECT = 'demo-pixlynote-rules';
@@ -266,55 +239,40 @@ before(async () => {
 after(async () => { if (gemServer) gemServer.close(); });
 const fresh = () => { gemCalls = []; gemMode = 'clean'; freshGuard(); env.GEMINI_SECRET_KEY = 'test-key-not-real'; return ++n; };
 
-test('worker: the patch adds the route, keeps the old ones, adds no secret and no Node-only export', { skip }, () => {
+
+test('worker: the patch adds the route, keeps the old ones, adds no secret and no Node-only export; its env use is only the Firebase/Auth ones', { skip }, () => {
   const src = fs.readFileSync(OUT, 'utf8'), base = fs.readFileSync(BASE, 'utf8');
   assert.ok(src.includes('"/ai/scan-post"')); assert.ok(!src.includes('module.exports'));
   for (const r of ['/ai/caption', '/ai/chat', '/promote/checkout', '/email', '/sync-subscription']) assert.ok(src.includes('"' + r + '"'), r);
   assert.equal((src.match(/refunds/g) || []).length, (base.match(/refunds/g) || []).length);
   const added = src.slice(src.indexOf('// ---------- AI-generated photo label'), src.indexOf('export default {'));
-  assert.deepEqual([...new Set((added.match(/env\.[A-Z_]{4,}/g) || []))].sort(), ['env.AI_SCAN_DAILY', 'env.AI_SCAN_MAX_TRIES', 'env.AI_SCAN_SWEEP_BATCH', 'env.AI_SCAN_THRESHOLD', 'env.AUTH_EMULATOR_BASE', 'env.FIREBASE_PROJECT_ID', 'env.FIREBASE_SA_JSON', 'env.GEMINI_API_KEY', 'env.GEMINI_BASE', 'env.GEMINI_SECRET_KEY', 'env.GUARD'].sort());
+  assert.deepEqual([...new Set((added.match(/env\.[A-Z_]{4,}/g) || []))].sort(), ['env.AI_SCAN_SWEEP_BATCH', 'env.AUTH_EMULATOR_BASE', 'env.FIREBASE_PROJECT_ID', 'env.FIREBASE_SA_JSON', 'env.GUARD']);
+  assert.ok(!/gemini|GEMINI_|generativelanguage/i.test(added.replace(/\/\/[^\n]*/g, '')), 'no model code in the added block');
 });
-test('worker e2e: a clean upload is scanned once by the vision model, gets NO label, and a second call does not scan again', { skip }, async () => {
-  const id = fresh(); await seedPost(id, 'alice', clean);
+test('worker e2e: a clean upload gets NO label, is marked scanned once, and Gemini is never called (even with a key and a mock that would say AI)', { skip }, async () => {
+  const id = fresh(); gemMode = 'ai'; await seedPost(id, 'alice', clean);
   const r = await scan(alice, String(id), { head: clean.toString('base64') });
   assert.equal(r.status, 200); assert.equal(r.body.ok, true); assert.equal(r.body.label, null); assert.equal(r.body.scanned, true);
-  const p = await getPost(id); assert.equal(p.aiLabel, undefined); assert.ok(p.aiScannedAt > 0); assert.equal(p.caption, 'c' + id, 'post otherwise untouched'); assert.ok(p.image.startsWith('data:image/jpeg'));
-  assert.equal(gemCalls.length, 1); assert.equal(gemCalls[0].key, 'test-key-not-real');
-  assert.ok(JSON.parse(gemCalls[0].body).contents[0].parts[0].inline_data.data.length > 1000, 'the stored photo was sent');
-  const again = await scan(alice, String(id)); assert.equal(again.body.already, true); assert.equal(gemCalls.length, 1);
+  const p = await getPost(id); assert.equal(p.aiLabel, undefined); assert.ok(p.aiScannedAt > 0); assert.equal(p.aiScanScore, undefined); assert.equal(p.aiScanTries, undefined);
+  assert.equal(p.caption, 'c' + id, 'post otherwise untouched'); assert.ok(p.image.startsWith('data:image/jpeg'));
+  assert.equal(gemCalls.length, 0, 'no Gemini call');
+  const again = await scan(alice, String(id)); assert.equal(again.body.already, true); assert.equal(gemCalls.length, 0);
 });
-test('worker e2e: the vision model says AI => "likely" label written by the Worker', { skip }, async () => {
-  const id = fresh(); gemMode = 'ai'; await seedPost(id, 'alice', clean);
-  const r = await scan(alice, String(id)); assert.equal(r.body.label, 'likely');
-  const p = await getPost(id); assert.equal(p.aiLabel, 'likely'); assert.equal(p.aiLabelSource, 'scan'); assert.equal(p.aiScanScore, 0.94);
-});
-test('worker e2e: a metadata-marked photo is labeled "ai" with NO model call', { skip }, async () => {
+test('worker e2e: a photo with file labels is labeled "ai" (metadata) by the Worker, no model call', { skip }, async () => {
   const id = fresh(); gemMode = 'ai'; await seedPost(id, 'alice', marked);
   const r = await scan(alice, String(id)); assert.equal(r.body.label, 'ai'); assert.equal(r.body.source, 'metadata'); assert.equal(gemCalls.length, 0);
   const p = await getPost(id); assert.equal(p.aiLabel, 'ai'); assert.equal(p.aiLabelSource, 'metadata');
 });
-test('worker e2e: markers only in the original file header sent by the app (stored copy was re-encoded clean) => "ai", no model call', { skip }, async () => {
+test('worker e2e: labels only in the original file header sent by the app (stored copy was re-encoded clean) => "ai", no model call', { skip }, async () => {
   const id = fresh(); await seedPost(id, 'alice', clean);
   const r = await scan(alice, String(id), { head: marked.toString('base64') }); assert.equal(r.body.label, 'ai'); assert.equal(gemCalls.length, 0);
 });
-test('worker e2e FAILURE: the vision service errors => the post stays, no label, response OK; three failures give up quietly', { skip }, async () => {
-  const id = fresh(); gemMode = 'error'; await seedPost(id, 'alice', clean);
-  for (let i = 1; i <= 3; i++) {
-    const r = await scan(alice, String(id)); assert.equal(r.status, 200); assert.equal(r.body.label, null);
-    const p = await getPost(id); assert.equal(p.aiLabel, undefined); assert.equal(p.aiScanTries, i); assert.equal(p.caption, 'c' + id);
-    assert.equal(!!p.aiScannedAt, i === 3);
-  }
-});
-test('worker e2e FAILURE: the model returns unreadable text => no label, counted as a failed try', { skip }, async () => {
-  const id = fresh(); gemMode = 'garbage'; await seedPost(id, 'alice', clean);
-  const r = await scan(alice, String(id)); assert.equal(r.body.label, null); assert.equal((await getPost(id)).aiScanTries, 1);
-});
-test('worker e2e FAILURE: no Gemini key configured => nothing written, still no label, metadata still works', { skip }, async () => {
+test('worker e2e: no Gemini key configured changes nothing (it is not used)', { skip }, async () => {
   const id = fresh(); delete env.GEMINI_SECRET_KEY; await seedPost(id, 'alice', clean);
-  const r = await scan(alice, String(id)); assert.equal(r.body.pending, true); const p = await getPost(id); assert.equal(p.aiScannedAt, undefined); assert.equal(p.aiScanTries, undefined);
+  const r = await scan(alice, String(id)); assert.equal(r.body.label, null); assert.equal(r.body.scanned, true);
   const id2 = ++n; await seedPost(id2, 'alice', marked); assert.equal((await scan(alice, String(id2))).body.label, 'ai');
 });
-test('worker e2e: access control: no token 401, another account 403 (nothing written, no model call), bad origin 403, unknown post 404', { skip }, async () => {
+test('worker e2e: access control: no token 401, another account 403 (nothing written), bad origin 403, unknown post 404', { skip }, async () => {
   const id = fresh(); await seedPost(id, 'alice', clean);
   assert.equal((await scan(null, String(id))).status, 401);
   const m = await scan(mallory, String(id)); assert.equal(m.status, 403); assert.equal((await getPost(id)).aiScannedAt, undefined); assert.equal(gemCalls.length, 0);
@@ -324,24 +282,36 @@ test('worker e2e: access control: no token 401, another account 403 (nothing wri
   assert.equal((await scan(alice, String(id), { head: '***' })).status, 400);
 });
 test('worker e2e: a Privileged Access delegate of the owner may trigger the scan', { skip }, async () => {
-  const id = fresh(); gemMode = 'ai'; await seedPost(id, 'alice', clean, { delegatedBy: 'deb' });
-  const r = await scan(deb, String(id)); assert.equal(r.status, 200); assert.equal(r.body.label, 'likely');
+  const id = fresh(); await seedPost(id, 'alice', marked, { delegatedBy: 'deb' });
+  const r = await scan(deb, String(id)); assert.equal(r.status, 200); assert.equal(r.body.label, 'ai');
 });
-test('worker e2e: catch-up sweep labels posts whose app never called the route, leaves scanned and old posts alone, runs on every cron tick', { skip }, async () => {
+test('worker e2e: catch-up sweep labels posts whose app never called the route, leaves scanned and old posts alone, runs on every cron tick, no Gemini', { skip }, async () => {
   await clearPosts(); // earlier tests left unscanned posts in the window; the sweep would (rightly) pick them up too
   const a = fresh(), b = ++n, c = ++n, old = ++n; gemMode = 'ai';
-  await seedPost(a, 'alice', clean);             // unscanned -> scanned
-  await seedPost(b, 'alice', marked);            // unscanned, metadata -> ai
-  await seedPost(c, 'alice', clean, { aiScannedAt: 123 }); // already decided -> untouched
+  await seedPost(a, 'alice', clean);             // unscanned, no labels -> marked scanned, no label
+  await seedPost(b, 'alice', marked);            // unscanned, file labels -> ai
+  await seedPost(c, 'alice', clean, { aiScannedAt: 123, aiLabel: 'likely', aiLabelSource: 'scan' }); // already decided (older Gemini label) -> untouched
   await seedPost(old, 'alice', clean, { createdAt: { __ts: new Date(Date.now() - 10 * 86400000).toISOString() } }); // outside the window
   const pending = []; await mod.default.scheduled({ cron: '*/10 * * * *' }, env, { waitUntil: (p) => pending.push(p) }); await Promise.all(pending);
-  assert.equal((await getPost(a)).aiLabel, 'likely'); assert.equal((await getPost(b)).aiLabel, 'ai');
-  const pc = await getPost(c); assert.equal(pc.aiScannedAt, 123); assert.equal(pc.aiLabel, undefined);
-  assert.equal((await getPost(old)).aiScannedAt, undefined); assert.equal(gemCalls.length, 1, 'only the clean unscanned post cost a model call');
+  const pa = await getPost(a); assert.equal(pa.aiLabel, undefined); assert.ok(pa.aiScannedAt > 0); assert.equal((await getPost(b)).aiLabel, 'ai');
+  const pc = await getPost(c); assert.equal(pc.aiScannedAt, 123); assert.equal(pc.aiLabel, 'likely');
+  assert.equal((await getPost(old)).aiScannedAt, undefined); assert.equal(gemCalls.length, 0, 'the sweep never calls Gemini');
 });
-test('worker e2e FAILURE: the catch-up sweep with the vision service down labels nothing and does not throw', { skip }, async () => {
-  await clearPosts();
-  const a = fresh(); gemMode = 'error'; await seedPost(a, 'alice', clean);
-  const pending = []; await mod.default.scheduled({ cron: '0 8 * * *' }, env, { waitUntil: (p) => pending.push(p) }); await Promise.all(pending);
-  const p = await getPost(a); assert.equal(p.aiLabel, undefined); assert.equal(p.aiScanTries, 1);
+// The deployed Worker (4ca11eaf) has the Gemini-based scan and pre-check. patch_metadata_only.py must swap just those two blocks.
+const DEPLOYED = [process.env.AI_CHECK_DEPLOYED, path.resolve(REPO, '..', 'ai-precheck-notes', 'worker.ai-precheck.js')].filter(Boolean).find((p) => fs.existsSync(p));
+test('worker e2e: patch_metadata_only.py on the deployed 4ca11eaf script removes the Gemini scan and nothing else; routes, bindings text and cron wiring stay', { skip: !DEPLOYED && 'deployed 4ca11eaf copy not on this machine' }, async () => {
+  const out2 = path.join(os.tmpdir(), 'worker-ai-meta-only-' + process.pid + '.mjs');
+  try {
+    execFileSync('python3', [path.join(REPO, 'tools', 'ai-scan', 'patch_metadata_only.py'), DEPLOYED, out2]);
+    const before = fs.readFileSync(DEPLOYED, 'utf8'), after = fs.readFileSync(out2, 'utf8');
+    const S = '// ---------- AI-generated photo label (COS-86', E = '\nexport default {\n';
+    const blk = (s) => s.slice(s.indexOf(S), s.indexOf(E));
+    assert.equal(before.replace(blk(before), '@@'), after.replace(blk(after), '@@'), 'everything outside the two AI label blocks is byte-identical');
+    assert.ok(/generativelanguage|inline_data/.test(blk(before)), 'the old blocks did send photos to Gemini');
+    assert.ok(!/generativelanguage|GEMINI_|inline_data|x-goog-api-key|AI_SCAN_PROMPT/.test(blk(after).replace(/\/\/[^\n]*/g, '')), 'the new blocks have no model code');
+    // the /ai/caption and /ai/chat Gemini code (a separate feature) is untouched
+    assert.equal((before.match(/callGemini\(/g) || []).length, (after.match(/callGemini\(/g) || []).length);
+    for (const k of ['"/ai/scan-post"', '"/ai/check-image"', '"/ai/caption"', '"/ai/chat"', 'aiScanScheduled(event, env)', 'legacyTermsScheduled(event, env)', 'android:apk-key-hash:oj5FRz', 'async scheduled(']) assert.ok(after.includes(k), k);
+    assert.ok(!/CustomFriendlyName/.test(after));
+  } finally { fs.rmSync(out2, { force: true }); }
 });

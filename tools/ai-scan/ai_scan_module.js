@@ -1,19 +1,18 @@
 // ---------- AI-generated photo label (COS-86, option B) ----------
 // Spliced into the misty-frog Worker by tools/ai-scan/patch_worker.py. NOT DEPLOYED.
 // The label is decided HERE, by trusted code, and written with the service account to posts/{id}:
-//   aiLabel        'ai' (metadata says AI) | 'likely' (vision scan only). Absent = no label.
-//   aiLabelSource  'metadata' | 'scan'
-//   aiScanScore    0..1 vision score (kept for tuning; absent when metadata decided)
+//   aiLabel        'ai' (the photo's file labels say AI). Absent = no label. ('likely' was produced by the removed Gemini scan; old values still display.)
+//   aiLabelSource  'metadata' ('scan' only on posts labeled before the Gemini scan was removed)
+//   aiScanScore    unused now (was the Gemini score)
 //   aiScannedAt    ms. Set once the photo has been decided. A photo is scanned once, then never again.
-//   aiScanTries    failed scan attempts so far (gives up quietly after AI_SCAN_MAX_TRIES, with no label)
+//   aiScanTries    unused now
+// FILE LABELS ONLY: no Gemini / Google / any outside image model is called. The photo is only read inside the Worker.
 // Firestore rules deny every client (owner, delegate) these five fields; only the service account and @pixlynote can write them.
 // Nothing here ever blocks a post: the post is saved by the app first; a scan problem just leaves the post unlabeled.
 
 const AI_SCAN_FIELDS = ["aiLabel", "aiLabelSource", "aiScanScore", "aiScannedAt", "aiScanTries"];
 const AI_SCAN_MAX_HEAD = 262144;      // bytes of the original upload the app sends for the metadata check
-const AI_SCAN_MAX_IMAGE = 900000;     // bytes of the stored (already compressed) photo we will send to the vision model
-const AI_SCAN_DEFAULT_THRESHOLD = 0.8;
-const AI_SCAN_DEFAULT_TRIES = 3;
+const AI_SCAN_MAX_IMAGE = 900000;     // bytes of the stored (already compressed) photo the pre-check accepts
 const AI_SCAN_SWEEP_BATCH = 20;
 const AI_SCAN_SWEEP_WINDOW_MS = 3 * 24 * 3600 * 1000;
 
@@ -109,23 +108,9 @@ function aiMetaDetect(u8) {
   return out;
 }
 
-// ---- 2. Vision score ----
-const AI_SCAN_PROMPT = "You are an image forensics classifier for a photo-sharing app. Look only at the image and judge whether it is most likely a synthetic image produced or heavily altered by a generative AI model "
-  + "(diffusion, GAN, text-to-image, AI face or scene swap), as opposed to a camera photo, screenshot, illustration or ordinary edit. "
-  + "Be conservative: ordinary filters, crops, HDR, beauty smoothing, stock photos and screenshots are NOT AI. "
-  + "Return ONLY JSON: {\"ai_probability\": <number 0 to 1>, \"reasons\": [<up to 3 short strings>]}.";
-function aiVisionParse(text) {
-  const m = String(text || "").match(/\{[\s\S]*\}/);
-  if (!m) return null;
-  let o; try { o = JSON.parse(m[0]); } catch (e) { return null; }
-  const p = Number(o && o.ai_probability);
-  if (!Number.isFinite(p) || p < 0 || p > 1) return null;
-  return { score: Math.round(p * 1000) / 1000 };
-}
-
-// ---- 3. Core (pure: every side effect is injected, so success and failure are both testable) ----
-// deps: getPost(id)->{author,image,aiScannedAt,aiLabel,aiLabelSource,aiScanTries}|null, mayScan(author,uid)->bool,
-//       patchPost(id,fields)->bool (false = post was deleted), vision(b64,mime)->{ok,score}|{ok:false,reason}, now(), threshold, maxTries, log(e)
+// ---- 2. Core (pure: every side effect is injected, so success and failure are both testable) ----
+// deps: getPost(id)->{author,image,aiScannedAt,aiLabel,aiLabelSource}|null, mayScan(author,uid)->bool,
+//       patchPost(id,fields)->bool (false = post was deleted), now(), log(e)
 // input: { uid, postId, head:Uint8Array|null, system:boolean }
 function aiParseDataUrl(s) {
   const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=\r\n]+)$/.exec(String(s || ""));
@@ -172,27 +157,8 @@ async function aiScanCore(deps, input) {
     log({ ai_scan: "metadata", post: id, reasons: m1.reasons.concat(m2.reasons).slice(0, 4) });
     return done({ aiLabel: "ai", aiLabelSource: "metadata", aiScannedAt: now }, "ai", "metadata");
   }
-  // (2) vision scan, only when metadata did not already say AI; once per photo
-  if (bytes.length > AI_SCAN_MAX_IMAGE) return done({ aiScannedAt: now }, null, null);
-  let v;
-  try { v = await deps.vision(parsed.b64, parsed.mime); } catch (e) { v = { ok: false, reason: "error" }; }
-  if (!v || v.ok !== true || !Number.isFinite(v.score)) {
-    const reason = (v && v.reason) || "error";
-    log({ ai_scan: "vision_failed", post: id, reason });
-    // No key / daily cap: leave it pending (no write); the sweep picks it up later. A real failure counts a try, then gives up quietly.
-    if (reason === "no_key" || reason === "cap") return { status: 200, body: { ok: true, scanned: false, pending: true, label: null } };
-    const tries = (Number(post.aiScanTries) || 0) + 1;
-    const giveUp = tries >= (deps.maxTries || AI_SCAN_DEFAULT_TRIES);
-    const f = giveUp ? { aiScanTries: tries, aiScannedAt: now } : { aiScanTries: tries };
-    const w = await write(f);
-    if (w === null) return { status: 502, body: { ok: false, error: "write_failed" } };
-    return { status: 200, body: { ok: true, scanned: giveUp, pending: !giveUp, label: null } };
-  }
-  const threshold = deps.threshold || AI_SCAN_DEFAULT_THRESHOLD;
-  const likely = v.score >= threshold;
-  const fields = likely ? { aiLabel: "likely", aiLabelSource: "scan", aiScanScore: v.score, aiScannedAt: now } : { aiScanScore: v.score, aiScannedAt: now };
-  log({ ai_scan: "vision", post: id, score: v.score, likely });
-  return done(fields, likely ? "likely" : null, likely ? "scan" : null);
+  // No file label found: that is the whole check. No image model is called; the photo is marked as decided (once) with no label.
+  return done({ aiScannedAt: now }, null, null);
 }
 
 // Nightly / every-10-minutes catch-up for posts whose app never called /ai/scan-post (offline, closed tab, modified app).
@@ -216,39 +182,11 @@ async function aiScanSweepCore(deps, now) {
   return out;
 }
 
-// ---- 4. Worker glue (uses the Worker's own helpers) ----
-function aiScanEnabledCfg(env) {
-  const t = parseFloat(env.AI_SCAN_THRESHOLD || "");
-  return {
-    threshold: Number.isFinite(t) ? Math.max(0.5, Math.min(0.99, t)) : AI_SCAN_DEFAULT_THRESHOLD,
-    maxTries: Math.max(1, Math.min(10, parseInt(env.AI_SCAN_MAX_TRIES || String(AI_SCAN_DEFAULT_TRIES), 10) || AI_SCAN_DEFAULT_TRIES)),
-  };
-}
-async function aiScanGemini(env, key, payload) {
-  // At most two models, 12 s each: a slow or broken scan must never hang the Worker.
-  const base = (env.GEMINI_BASE || "https://generativelanguage.googleapis.com").replace(/\/+$/, "");
-  for (const model of GEMINI_MODELS.slice(0, 2)) {
-    let res;
-    try {
-      res = await fetch(`${base}/v1beta/models/${model}:generateContent`, {
-        method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-        body: JSON.stringify(payload), signal: AbortSignal.timeout(12000),
-      });
-    } catch (e) { continue; }
-    if (res.status === 401 || res.status === 403) return null;
-    if (!res.ok) continue;
-    let data; try { data = await res.json(); } catch (e) { continue; }
-    const parts = data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts;
-    const text = Array.isArray(parts) ? parts.map((x) => (x && typeof x.text === "string") ? x.text : "").join("\n").trim() : "";
-    if (text) return text;
-  }
-  return null;
-}
+// ---- 3. Worker glue (uses the Worker's own helpers) ----
 function aiScanDeps(env) {
-  const cfg = aiScanEnabledCfg(env);
   const arr = (f) => (f && f.arrayValue && f.arrayValue.values || []).map(fsVal);
   return {
-    threshold: cfg.threshold, maxTries: cfg.maxTries, now: () => Date.now(),
+    now: () => Date.now(),
     log: (e) => { try { console.log(JSON.stringify(Object.assign({ type: "ai_scan" }, e))); } catch (x) {} },
     getPost: async (id) => {
       const f = await fsGetDocAdmin(env, "posts/" + id);
@@ -262,24 +200,6 @@ function aiScanDeps(env) {
       return fsVal(u.uid) === uid || arr(u.delegateUids).includes(uid);
     },
     patchPost: (id, fields) => fsPatchExisting(env, "posts/" + id, fields),
-    vision: async (b64, mime) => {
-      const key = String(env.GEMINI_API_KEY || env.GEMINI_SECRET_KEY || "").trim();
-      if (!key) return { ok: false, reason: "no_key" };
-      const daily = Math.max(1, Math.min(5000, parseInt(env.AI_SCAN_DAILY || "400", 10) || 400));
-      const rl = await env.GUARD.get(env.GUARD.idFromName("global")).hit([
-        { k: "aiscan:global:min", limit: 20, win: 60 },
-        { k: "aiscan:global:day", limit: daily, win: DAY },
-      ]);
-      if (!rl.ok) return { ok: false, reason: "cap" };
-      const payload = {
-        contents: [{ role: "user", parts: [{ inline_data: { mime_type: mime, data: b64 } }, { text: AI_SCAN_PROMPT }] }],
-        generationConfig: { temperature: 0, maxOutputTokens: 300, responseMimeType: "application/json" },
-      };
-      const text = await aiScanGemini(env, key, payload);
-      if (!text) return { ok: false, reason: "upstream" };
-      const p = aiVisionParse(text);
-      return p ? { ok: true, score: p.score } : { ok: false, reason: "parse" };
-    },
   };
 }
 async function handleAiScanPost(req, env, cors, body) {
@@ -327,5 +247,5 @@ async function aiScanScheduled(event, env) {
   } catch (e) { console.log(JSON.stringify({ type: "ai_scan_sweep_error", error: String(e && e.message || e).slice(0, 200) })); return { error: true }; }
 }
 // <test-exports>
-if (typeof module !== "undefined" && module.exports) module.exports = { aiMetaDetect, aiVisionParse, aiScanCore, aiScanSweepCore, aiParseDataUrl, AI_SCAN_FIELDS };
+if (typeof module !== "undefined" && module.exports) module.exports = { aiMetaDetect, aiScanCore, aiScanSweepCore, aiParseDataUrl, AI_SCAN_FIELDS };
 // </test-exports>

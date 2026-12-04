@@ -4,7 +4,8 @@
  * COS-86: automatic AI-generated photo label (option B). The poster has NO control over it.
  *  - upload: the app saves the post first, then asks the Worker (real decision code from tools/ai-scan/ai_scan_module.js,
  *    run here against the fixture bytes the app actually sends) to check the photo
- *  - label 'AI-generated' (file metadata) / 'Likely AI-generated' (vision scan) shows on feed, profile grid, post pop-up, visitor grid
+ *  - label 'AI-generated' (file labels only: no image model / no Google call) shows on feed, profile grid, post pop-up, visitor grid;
+ *    'Likely AI-generated' can still show on posts labeled by the earlier (removed) Gemini scan, display only
  *  - failure: scan error or save error => the post still works, no label, no false success
  *  - the label is read only from posts-collection documents: nothing the poster controls can show or hide one
  */
@@ -58,7 +59,7 @@ async function installScanRoute(page, server) {
       getPost: async (id) => (doc ? Object.assign({ author: doc.author, image: doc.image, aiScannedAt: 0 }, server.fields[id] || {}) : null),
       mayScan: async () => body.idToken === 'test-id-token',
       patchPost: async (id, f) => { server.fields[id] = Object.assign(server.fields[id] || {}, f); return true; },
-      vision: async () => { server.visionCalls++; return server.vision === 'fail' ? { ok: false, reason: 'upstream' } : { ok: true, score: server.vision === 'ai' ? 0.93 : 0.05 }; }
+      vision: async () => { server.visionCalls++; return { ok: true, score: 0.99 }; } // must never be called: the scan has no image model any more
     };
     const head = body.head ? new Uint8Array(Buffer.from(body.head, 'base64')) : null;
     const r = await M.aiScanCore(deps, { uid: 'reg-uid', postId: body.postId, head, system: false });
@@ -213,7 +214,7 @@ module.exports = {
       }
     },
     {
-      name: 'AI label: a photo whose file data says AI is saved, labeled "AI-generated" by the system (no vision scan), and the label shows on feed, profile grid and the post pop-up',
+      name: 'AI label: a photo whose file data says AI is saved, labeled "AI-generated" by the system (file labels only), and the label shows on feed, profile grid and the post pop-up',
       accounts: ['personal'],
       covers: [],
       async run({ page, h, a }) {
@@ -234,7 +235,7 @@ module.exports = {
         a.ok(same(Object.keys(doc).filter((k) => /^ai[A-Z]/.test(k)), []), 'the app never writes any AI field itself');
         a.equal(server.requests.length, 1, 'one scan request for the one upload');
         a.ok(Buffer.from(server.requests[0].head, 'base64').toString('latin1').indexOf('trainedAlgorithmicMedia') > -1, 'original file header (with the IPTC marker) was sent');
-        a.equal(server.visionCalls, 0, 'no vision call when metadata already says AI');
+        a.equal(server.visionCalls, 0, 'no image model is used');
         a.equal(server.fields[id].aiLabel, 'ai'); a.equal(server.fields[id].aiLabelSource, 'metadata');
         // Another device would receive the Worker-written fields through the posts collection
         await page.evaluate(({ pid, f }) => window.applyCustomPostsFromRemote([Object.assign({}, window.__fakeDocs[pid], f)], { fromPostDocs: true }), { pid: id, f: server.fields[id] });
@@ -265,7 +266,7 @@ module.exports = {
       }
     },
     {
-      name: 'AI label: a clean photo with no markers goes to the vision scan once; a low score means NO label anywhere',
+      name: 'AI label: a clean photo with no file labels is scanned once, gets NO label anywhere, and no image model is used',
       accounts: ['personal'],
       covers: [],
       async run({ page, h, a }) {
@@ -277,7 +278,7 @@ module.exports = {
         await openComposerWith(page, file('holiday.jpg', clean));
         const id = await postIt(page);
         for (let i = 0; i < 40 && !server.responses.length; i++) await settle(page, 100);
-        a.equal(server.responses.length, 1, 'scan finished'); a.equal(server.visionCalls, 1, 'scanned exactly once');
+        a.equal(server.responses.length, 1, 'scan finished'); a.equal(server.visionCalls, 0, 'no image model is used');
         a.equal(server.responses[0].body.label, null, 'no label returned');
         a.ok(server.fields[id].aiScannedAt > 0 && server.fields[id].aiLabel === undefined, 'marked as scanned, no label field');
         await page.evaluate(({ pid, f }) => window.applyCustomPostsFromRemote([Object.assign({}, window.__fakeDocs[pid], f)], { fromPostDocs: true }), { pid: id, f: server.fields[id] });
@@ -287,7 +288,7 @@ module.exports = {
       }
     },
     {
-      name: 'AI label: a clean-looking photo the vision scan flags is labeled "Likely AI-generated" (never plain "AI-generated")',
+      name: 'AI label: a clean-looking photo is never labeled "Likely AI-generated" any more, even if an image model would flag it (no model is used)',
       accounts: ['personal'],
       covers: [],
       async run({ page, h, a }) {
@@ -298,31 +299,12 @@ module.exports = {
         await installScanRoute(page, server);
         await openComposerWith(page, file('looks-real.jpg', clean));
         const id = await postIt(page);
-        await page.waitForFunction((pid) => window._pixlyAiLabels && window._pixlyAiLabels.get(pid) === 'likely', id, { timeout: 8000 });
-        a.equal(server.visionCalls, 1); a.equal(server.fields[id].aiLabelSource, 'scan');
+        for (let i = 0; i < 40 && !server.responses.length; i++) await settle(page, 100);
+        a.equal(server.responses.length, 1, 'scan finished'); a.equal(server.responses[0].body.label, null, 'no label returned');
+        a.equal(server.visionCalls, 0, 'no image model was asked'); a.ok(server.fields[id].aiLabel === undefined && server.fields[id].aiScannedAt > 0, 'marked scanned with no label');
         await page.evaluate(({ pid, f }) => window.applyCustomPostsFromRemote([Object.assign({}, window.__fakeDocs[pid], f)], { fromPostDocs: true }), { pid: id, f: server.fields[id] });
         const where = await showEverywhere(page, id);
-        a.equal(where.feed, 'Likely AI-generated'); a.equal(where.grid, 'Likely AI-generated'); a.equal(where.modal, 'Likely AI-generated');
-        await h.hideToasts(page);
-        await page.setViewportSize({ width: 390, height: 844 });
-        await page.evaluate(() => { try { closePostDetailModal(); } catch (e) {} switchMainTab('feed'); renderFeed(); });
-        await settle(page, 300);
-        require('fs').mkdirSync(SHOTS, { recursive: true });
-        await page.screenshot({ path: path.join(SHOTS, 'likely-ai-label-feed-phone-390.png') });
-        await page.evaluate(() => { switchMainTab('profile'); renderProfile(); });
-        await settle(page, 300);
-        await page.screenshot({ path: path.join(SHOTS, 'likely-ai-label-profile-grid-phone-390.png') });
-        await openLabeledPopup(page, id);
-        await h.hideToasts(page);
-        await assertPillClearsModalButtons(page, a, 'Likely AI-generated pop-up at 390px');
-        await page.screenshot({ path: path.join(SHOTS, 'likely-ai-label-popup-phone-390.png') });
-        await page.setViewportSize({ width: 1280, height: 800 });
-        await openLabeledPopup(page, id);
-        await assertPillClearsModalButtons(page, a, 'Likely AI-generated pop-up at 1280px');
-        await page.setViewportSize({ width: 390, height: 844 });
-        const title = await page.evaluate(() => { const el = document.querySelector('#modal-ai-label-slot .pixly-ai-label'); return el ? el.getAttribute('title') : ''; });
-        a.ok(/can be wrong/i.test(title), 'the tooltip says the check can be wrong: ' + title);
-        await page.evaluate(() => { try { closePostDetailModal(); } catch (e) {} });
+        a.equal(where.feed, null); a.equal(where.grid, null); a.equal(where.modal, null);
       }
     },
     {

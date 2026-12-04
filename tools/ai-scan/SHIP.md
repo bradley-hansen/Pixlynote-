@@ -3,8 +3,8 @@
 ## What it does
 Photos uploaded for a post are checked by the system, never by the poster.
 1. Metadata (C2PA / Content Credentials, IPTC/XMP DigitalSourceType trainedAlgorithmicMedia, known AI-tool markers) -> `aiLabel:'ai'` ("AI-generated"). No vision scan is run.
-2. No metadata hit -> one Gemini vision scan (existing Worker key) -> score >= 0.8 -> `aiLabel:'likely'` ("Likely AI-generated"). Otherwise no label.
-3. Scan error/timeout: post is untouched, no label; the Worker's cron sweep retries (max 3 tries, posts from the last 3 days).
+2. No metadata hit -> NO label. (Design change, Bradley 2:25 AM ET Dec 4 2026: the Gemini vision scan is REMOVED; no photo is sent to Google for the label. Posts already labeled "Likely AI-generated" by the old scan keep that stored label until an admin clears it.)
+3. The Worker's cron sweep still catches posts the app never reported (last 3 days); it only reads the stored photo inside the Worker.
 Fields (`aiLabel, aiLabelSource, aiScanScore, aiScannedAt, aiScanTries`) are written only by the Worker (service account) or an @pixlynote admin. Firestore rules deny owners/delegates creating or changing them.
 
 ## Deploy order (needs Bradley's explicit Go; no new secret needed)
@@ -14,7 +14,10 @@ Fields (`aiLabel, aiLabelSource, aiScanScore, aiScannedAt, aiScanTries`) are wri
 Worker-first or rules-first are both safe; the app is safe before the Worker is live (scan call fails silently, no label).
 
 ## Knobs (Worker env vars, all optional)
-`AI_SCAN_THRESHOLD` (default 0.8, clamped 0.5-0.99), `AI_SCAN_MAX_TRIES` (3), `AI_SCAN_DAILY` (vision calls/day, default 400, min 1), `AI_SCAN_SWEEP_BATCH` (20). Hard limit 20 vision calls/min. There is no off switch other than redeploying the previous Worker; metadata detection still works with no Gemini key, the vision step just reports no_key.
+`AI_SCAN_SWEEP_BATCH` (20). `AI_SCAN_THRESHOLD`, `AI_SCAN_MAX_TRIES`, `AI_SCAN_DAILY` are no longer read.
+
+## Moving the DEPLOYED Worker (4ca11eaf, has the Gemini scan + pre-check) to file-labels-only
+`python3 tools/ai-scan/patch_metadata_only.py <deployed worker.js> out.js` replaces only the two AI label blocks; /ai/caption and /ai/chat (Gemini, separate features) are untouched.
 
 ## Rollback
 - App: `git commit-tree` a copy of the previous main tree, or revert the commit; Pages redeploys.

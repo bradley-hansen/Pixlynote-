@@ -6,10 +6,9 @@ Usage: python3 tools/ai-scan/patch_worker.py <deployed worker.js> <out.js>
 Adds tools/ai-scan/ai_scan_module.js and:
   POST /ai/scan-post {postId, idToken, head?}   (Origin-checked like every other POST route; body up to ~420 KB)
   scheduled(): the same catch-up scan for posts whose app never called the route (runs on every existing cron tick)
-Needs NO new secret: the vision call uses the Gemini key the Worker already has (GEMINI_API_KEY or GEMINI_SECRET_KEY) and
-FIREBASE_SA_JSON for the trusted write. Optional plain variables: AI_SCAN_THRESHOLD (0.5-0.99, default 0.8),
-AI_SCAN_DAILY (default 400 vision calls/day), AI_SCAN_MAX_TRIES (default 3), AI_SCAN_SWEEP_BATCH (default 20).
-Without a Gemini key the metadata check still works and photos with no AI markers simply stay unlabeled.
+FILE LABELS ONLY (C2PA / IPTC / XMP): no Gemini or other image model is called. Needs NO new secret; FIREBASE_SA_JSON is used for the
+trusted write. Optional plain variable: AI_SCAN_SWEEP_BATCH (default 20). (AI_SCAN_THRESHOLD / _DAILY / _MAX_TRIES are no longer read.)
+To move a Worker that already has the earlier Gemini-based scan to this version use patch_metadata_only.py.
 Nothing is deployed by this script.
 """
 import os, sys
@@ -34,7 +33,7 @@ def main():
         src = src.replace(old, new)
 
     for name in ("async function fsGetDocAdmin(", "async function fsPatchExisting(", "async function fsAdminToken(", "function fsVal(",
-                 "const fsBase =", "const GEMINI_MODELS", "const json =", "async function verifyFirebaseIdToken("):
+                 "const fsBase =", "const json =", "async function verifyFirebaseIdToken("):
         if name not in src:
             raise SystemExit("base Worker is missing " + name)
     if "handleAiScanPost" in src:

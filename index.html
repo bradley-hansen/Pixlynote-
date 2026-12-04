@@ -11022,10 +11022,10 @@ function syncLikedStateToPosts() {
     }
 
     // ---- AI-generated photo label (COS-86) ----
-    // The label is decided by the Worker (file metadata check + vision scan) and stored on posts/{id} in fields that Firestore
+    // The label is decided by the Worker (the photo's file labels only: C2PA / IPTC / XMP; no image model, nothing goes to Google) and stored on posts/{id} in fields that Firestore
     // rules only let the Worker / @pixlynote write. This code only DISPLAYS it. It never reads an aiLabel from a post object in
     // state.posts or from users/{u}.customPosts (the poster controls those); only from posts-collection documents or the Worker's reply.
-    window._pixlyAiLabels = window._pixlyAiLabels || new Map(); // post id (string) -> 'ai' | 'likely'
+    window._pixlyAiLabels = window._pixlyAiLabels || new Map(); // post id (string) -> 'ai' | 'likely' ('likely' only on posts labeled by the earlier, removed Gemini scan: still displayed)
     var PIXLY_AI_HEAD_BYTES = 262144;
     function pixlyRecordAiLabels(docs) {
       var changed = false;
