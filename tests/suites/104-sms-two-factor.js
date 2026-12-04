@@ -32,7 +32,12 @@ async function setupAuth(page, seed, accounts, signedInAs) {
     window.__tfaSnap = { cu: Object.assign({}, state.currentUser), loggedIn: state.isLoggedIn, authU: window._pixlyAuthUsername || '' };
   });
   await page.evaluate(installPixlyMockFirestore, seed || {});
-  await page.evaluate((names) => { names.forEach((n) => localStorage.setItem('pixly_tos_consent_' + n, JSON.stringify({ tosAcceptedAt: 1764000000000, tosVersion: '2026-11-23' }))); }, [OWN, PLAIN]);
+  await page.evaluate((names) => {
+    names.forEach((n) => {
+      localStorage.setItem('pixly_tos_consent_' + n, JSON.stringify({ tosAcceptedAt: 1764000000000, tosVersion: '2026-11-23' }));
+      localStorage.setItem('pixly_age_confirm_' + n, JSON.stringify({ confirmedAt: 1764000000000, kind: '13+', version: '13+' }));
+    });
+  }, [OWN, PLAIN]);
   await page.evaluate(([accts, me]) => {
     const fb = window.firebase;
     delete fb.__pixlyGuarded; delete fb.__raw;

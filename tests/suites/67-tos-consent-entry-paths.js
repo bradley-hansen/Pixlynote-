@@ -43,10 +43,13 @@ async function withMock(page, opts, fn) {
   await page.evaluate(installPixlyMockFirestore, seed);
   await page.evaluate((clear) => { (clear || []).forEach((u) => localStorage.removeItem('pixly_tos_consent_' + u)); }, o.clearLocal || []);
   try { await fn(); } finally {
-    await page.evaluate(() => { try { window.pixlyTos.hide(); } catch (e) {} });
+    await page.evaluate(() => { try { window.pixlyTos.hide(); } catch (e) {} try { window.pixlyAge.hide(); } catch (e) {} });
     await page.evaluate(uninstallPixlyMockFirestore).catch(() => {});
     await page.evaluate((users) => {
-      users.forEach((u) => localStorage.setItem('pixly_tos_consent_' + u, JSON.stringify({ tosAcceptedAt: 1764000000000, tosVersion: '2026-11-23' })));
+      users.forEach((u) => {
+        localStorage.setItem('pixly_tos_consent_' + u, JSON.stringify({ tosAcceptedAt: 1764000000000, tosVersion: '2026-11-23' }));
+        localStorage.setItem('pixly_age_confirm_' + u, JSON.stringify({ confirmedAt: 1764000000000, kind: '13+', version: '13+' }));
+      });
       document.querySelectorAll('[inert]').forEach((el) => el.removeAttribute('inert'));
       document.body.style.overflow = '';
     }, FIXTURES);

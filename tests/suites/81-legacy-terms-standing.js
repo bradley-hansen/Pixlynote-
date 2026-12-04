@@ -51,6 +51,7 @@ async function prep(page, account, seed) {
   await page.evaluate(() => {
     try { window.pixlyTos.hideHold(); } catch (e) {}
     try { window.pixlyTos.hide(); } catch (e) {}
+    try { window.pixlyAge.hide(); } catch (e) {}
     const t = document.getElementById('toast-text'); if (t) t.textContent = '';
   });
   await page.evaluate(installPixlyMockFirestore, seed);
@@ -66,8 +67,10 @@ async function cleanup(page, h, account) {
   await page.evaluate((u) => {
     try { window.pixlyTos.hideHold(); } catch (e) {}
     try { window.pixlyTos.hide(); } catch (e) {}
+    try { window.pixlyAge.hide(); } catch (e) {}
     try { if (typeof cancelAccountDeactivation === 'function') cancelAccountDeactivation(u); } catch (e) {}
     localStorage.setItem('pixly_tos_consent_' + u, JSON.stringify({ tosAcceptedAt: 1764000000000, tosVersion: '2026-11-23' }));
+        localStorage.setItem('pixly_age_confirm_' + u, JSON.stringify({ confirmedAt: 1764000000000, kind: '13+', version: '13+' }));
     document.querySelectorAll('[inert]').forEach((el) => el.removeAttribute('inert'));
     if (window.__t81origRecordLastLoginAt) window.recordLastLoginAt = window.__t81origRecordLastLoginAt;
   }, account.username);
@@ -512,7 +515,10 @@ module.exports = {
             ['users/' + u]: { username: u, accountType: 'personal', tosAcceptedAt: Date.UTC(2026, 10, 28, 16, 0), tosVersion: '2026-11-28' },
             ['users/' + u + '/private/account']: { lastLoginAt: lastLogin }
           });
-          await page.evaluate((u) => localStorage.setItem('pixly_tos_consent_' + u, JSON.stringify({ tosAcceptedAt: 1, tosVersion: 'x' })), u);
+          await page.evaluate((u) => {
+            localStorage.setItem('pixly_tos_consent_' + u, JSON.stringify({ tosAcceptedAt: 1, tosVersion: 'x' }));
+            localStorage.setItem('pixly_age_confirm_' + u, JSON.stringify({ confirmedAt: 1, kind: '13+', version: '13+' }));
+          }, u);
           await page.evaluate(() => { window.recordLastLoginAt = () => Promise.resolve(true); });
           await login(page, account);
           // Hold reads to observe the loading state.
@@ -587,7 +593,10 @@ module.exports = {
             ['users/' + u]: { username: u, accountType: 'personal', tosAcceptedAt: 1764000000000 },
             ['users/' + u + '/private/account']: { lastLoginAt: Date.now() }
           });
-          await page.evaluate((u) => localStorage.setItem('pixly_tos_consent_' + u, JSON.stringify({ tosAcceptedAt: 1, tosVersion: 'x' })), u);
+          await page.evaluate((u) => {
+            localStorage.setItem('pixly_tos_consent_' + u, JSON.stringify({ tosAcceptedAt: 1, tosVersion: 'x' }));
+            localStorage.setItem('pixly_age_confirm_' + u, JSON.stringify({ confirmedAt: 1, kind: '13+', version: '13+' }));
+          }, u);
           await page.evaluate(() => { window.recordLastLoginAt = () => Promise.resolve(true); });
           await login(page, account);
           await page.evaluate(() => {

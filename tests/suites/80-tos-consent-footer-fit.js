@@ -60,13 +60,14 @@ async function openLegacyModal(page, account) {
 
 async function cleanup(page, account) {
   await page.evaluate(() => {
-    try { window.pixlyTos.hide(); } catch (e) {}
+    try { window.pixlyTos.hide(); } catch (e) {} try { window.pixlyAge.hide(); } catch (e) {}
     try { delete window.__pixlyTosVisibleBox; } catch (e) {}
   });
   await page.evaluate(uninstallPixlyMockFirestore);
   await page.evaluate((me) => {
     ['reg_personal', 'reg_business', 'reg_empty', 'pixlynote'].forEach((u) => {
       localStorage.setItem('pixly_tos_consent_' + u, JSON.stringify({ tosAcceptedAt: 1764000000000, tosVersion: '2026-11-23' }));
+        localStorage.setItem('pixly_age_confirm_' + u, JSON.stringify({ confirmedAt: 1764000000000, kind: '13+', version: '13+' }));
     });
     localStorage.removeItem('pixly_tos_consent_' + me);
     document.querySelectorAll('[inert]').forEach((el) => el.removeAttribute('inert'));
@@ -319,7 +320,7 @@ module.exports = {
             const info = await footerFit(page, vp.h - TOOLBAR);
             assertFooterInView(a, info, tag + ' after failed save', { requireError: true });
             a.ok(!(await page.evaluate(() => document.getElementById('btn-tos-consent-agree').disabled)), tag + ': Agree is available to retry');
-            await page.evaluate(() => { try { window.pixlyTos.hide(); } catch (e) {} });
+            await page.evaluate(() => { try { window.pixlyTos.hide(); } catch (e) {} try { window.pixlyAge.hide(); } catch (e) {} });
           }
         } finally {
           await cleanup(page, account);

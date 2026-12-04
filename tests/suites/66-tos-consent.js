@@ -51,12 +51,13 @@ async function scenario(ctx, opts, fn) {
     if (version) window.PIXLY_TOS_VERSION = version;
   }, { me, local: !!o.local, version: o.version || '' });
   try { await fn(); } finally {
-    await page.evaluate(() => { try { window.pixlyTos.hide(); } catch (e) {} });
+    await page.evaluate(() => { try { window.pixlyTos.hide(); } catch (e) {} try { window.pixlyAge.hide(); } catch (e) {} });
     await page.evaluate(uninstallPixlyMockFirestore);
     await page.evaluate((me) => {
       if (window.__tosSnap) window.PIXLY_TOS_VERSION = window.__tosSnap.version;
       ['reg_personal', 'reg_business', 'reg_empty', 'pixlynote'].forEach((u) => {
         localStorage.setItem('pixly_tos_consent_' + u, JSON.stringify({ tosAcceptedAt: 1764000000000, tosVersion: '2026-11-23' }));
+        localStorage.setItem('pixly_age_confirm_' + u, JSON.stringify({ confirmedAt: 1764000000000, kind: '13+', version: '13+' }));
       });
       document.querySelectorAll('[inert]').forEach((el) => el.removeAttribute('inert'));
     }, me);

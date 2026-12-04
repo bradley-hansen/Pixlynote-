@@ -40,6 +40,7 @@ async function prep(page, account, seed) {
   await page.evaluate(installPixlyMockFirestore, seed);
   await page.evaluate((u) => {
     localStorage.setItem('pixly_tos_consent_' + u, JSON.stringify({ tosAcceptedAt: 1764000000000, tosVersion: '2026-11-28' }));
+    localStorage.setItem('pixly_age_confirm_' + u, JSON.stringify({ confirmedAt: 1764000000000, kind: '13+', version: '13+' }));
     window._pixlyLastLoginWrite = {};
     window.__t86toasts = [];
     if (!window.__t86origToast) window.__t86origToast = window.showToast;

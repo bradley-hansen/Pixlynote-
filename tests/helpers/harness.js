@@ -347,6 +347,7 @@ async function seedAccountsStore(page) {
         localStorage.setItem('pixly_user_password_' + a.username.toLowerCase(), a.password);
         // These fixture accounts have already agreed to the Terms of Service (no consent modal after login).
         localStorage.setItem('pixly_tos_consent_' + a.username.toLowerCase(), JSON.stringify({ tosAcceptedAt: 1764000000000, tosVersion: '2026-11-23' }));
+        localStorage.setItem('pixly_age_confirm_' + a.username.toLowerCase(), JSON.stringify({ confirmedAt: 1764000000000, kind: '13+', version: '13+' }));
       } catch (e) {}
     }
     try { localStorage.setItem('pixly_accounts', JSON.stringify(map)); } catch (e) {}

@@ -36241,6 +36241,7 @@ function syncLikedStateToPosts() {
 
     function performLogout() {
       try { if (window.pixlyTos) { if (window.pixlyTos.hideHold) window.pixlyTos.hideHold(); window.pixlyTos.hide(); } } catch (eTos) {}
+      try { if (window.pixlyAge) window.pixlyAge.hide(); } catch (eAge) {}
       if (typeof clearPrivilegedReadOnlySession === 'function') clearPrivilegedReadOnlySession();
       if (window.pixlyOwnerSessions && typeof window.pixlyOwnerSessions.clearAll === 'function') {
         try { window.pixlyOwnerSessions.clearAll().catch(function () {}); } catch (e) {}
@@ -39378,6 +39379,7 @@ function syncLikedStateToPosts() {
 
           state.signupVerify = { email: '', emailVerified: false, phone: '', phoneVerified: false };
           if (window.pixlyTos) window.pixlyTos.rememberLocal(u.toLowerCase(), tosAcceptedAt, tosVersion);
+          if (window.pixlyAge) window.pixlyAge.rememberLocal(u.toLowerCase(), ageConfirmedAt, String(window.PIXLY_AGE_VERSION || '13+'));
           if (window.pixlySignupTos) window.pixlySignupTos.reset();
           if (window.pixlySignupAge) window.pixlySignupAge.reset();
           window._lastLocalProfileWriteTs = Date.now();
@@ -48418,7 +48420,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
         row-gap: 0.4rem;
       }
       #tos-consent-hint { grid-area: hint; }
-      #tos-consent-footer > label { grid-area: check; margin: 0; }
+      #tos-consent-checks { grid-area: check; margin: 0; }
       #tos-consent-error { grid-area: error; }
       #tos-consent-footer .tos-consent-btns { grid-area: btns; }
       #tos-consent-footer .tos-consent-decline { grid-area: decline; justify-self: end; font-size: 10px; line-height: 15px; }
@@ -48426,9 +48428,41 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       #tos-consent-decline-confirm { grid-row: 2; grid-column: 1 / -1; }
     }
     /* While the decline confirmation is open it replaces the checkbox and Agree/Log out rows. */
-    #tos-consent-footer.tos-declining > label,
+    #tos-consent-footer.tos-declining > #tos-consent-checks,
     #tos-consent-footer.tos-declining .tos-consent-btns,
     #tos-consent-footer.tos-declining .tos-consent-decline { display: none !important; }
+
+    /* Age-only confirmation (Terms already accepted). Compact card, same viewport fitting. */
+    #age-consent-modal {
+      position: fixed;
+      inset: 0;
+      box-sizing: border-box;
+      height: 100vh;
+      max-height: 100vh;
+      height: 100dvh;
+      max-height: 100dvh;
+      height: var(--tos-vvh, 100dvh);
+      max-height: var(--tos-vvh, 100dvh);
+      padding: 12px;
+      padding-top: calc(20px + env(safe-area-inset-top, 0px));
+    }
+    #age-consent-card {
+      box-sizing: border-box;
+      min-height: 0;
+      width: 100%;
+      max-width: 28rem;
+      max-height: calc(var(--tos-vvh, 100dvh) - 32px - env(safe-area-inset-top, 0px));
+      max-height: 100%;
+    }
+    #age-consent-head { flex-shrink: 0; padding: 1rem; }
+    #age-consent-footer {
+      flex-shrink: 0;
+      padding: 1rem;
+      padding-bottom: max(1rem, env(safe-area-inset-bottom, 0px));
+      display: flex;
+      flex-direction: column;
+      gap: 0.625rem;
+    }
   </style>
   <!-- Day 30-60 hold for legacy accounts that did not accept the updated Terms: same Account Deactivated screen + countdown. -->
   <div id="terms-hold-screen" role="dialog" aria-modal="true" aria-labelledby="terms-hold-title" style="z-index: 999; display: none;" class="hidden fixed inset-0 bg-neutral-100 overflow-y-auto">
@@ -48462,10 +48496,16 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       <div id="tos-consent-panel" tabindex="0" role="region" aria-label="Terms of Service" class="flex-1 min-h-0 overflow-y-auto text-[11px] leading-relaxed text-neutral-600 space-y-3 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-violet-300"></div>
       <div id="tos-consent-footer">
         <p id="tos-consent-hint" class="text-[10px] text-neutral-400">Scroll to the end of the Terms to turn on the checkbox.</p>
+        <div id="tos-consent-checks" class="space-y-1.5">
         <label for="tos-consent-checkbox" class="flex items-start space-x-2 text-xs text-neutral-800">
           <input type="checkbox" id="tos-consent-checkbox" disabled class="mt-0.5 w-4 h-4 rounded border-neutral-300 accent-violet-600 disabled:opacity-40">
           <span>I agree to the Terms of Service</span>
         </label>
+        <label id="tos-consent-age-wrap" for="tos-consent-age-checkbox" class="hidden flex items-start space-x-2 text-xs text-neutral-800">
+          <input type="checkbox" id="tos-consent-age-checkbox" class="mt-0.5 w-4 h-4 rounded border-neutral-300 accent-violet-600">
+          <span>I confirm I'm 13 or older. <button type="button" id="tos-consent-age-terms-link" class="font-semibold text-violet-600 hover:text-violet-700 underline underline-offset-2 cursor-pointer">Terms</button></span>
+        </label>
+        </div>
         <p id="tos-consent-error" role="alert" class="hidden text-[11px] font-semibold text-rose-600"></p>
         <div class="tos-consent-btns flex items-center space-x-2">
           <button type="button" id="btn-tos-consent-logout" class="px-4 py-2.5 text-xs font-semibold text-neutral-600 bg-neutral-100 hover:bg-neutral-200 rounded-xl transition cursor-pointer">Log out</button>
@@ -48478,6 +48518,29 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
             <button type="button" id="btn-tos-consent-decline-cancel" class="px-3 py-2 text-[11px] font-semibold text-neutral-700 bg-white border border-neutral-200 hover:bg-neutral-50 rounded-lg cursor-pointer">Keep my account</button>
             <button type="button" id="btn-tos-consent-decline-confirm" class="flex-1 py-2 px-3 text-[11px] font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-lg cursor-pointer">Yes, delete my account</button>
           </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <style id="pixly-age-consent-css">
+  #modal-terms-policies[data-raised-for-consent="1"] { z-index: 1100 !important; }
+</style>
+  <div id="age-consent-modal" role="dialog" aria-modal="true" aria-labelledby="age-consent-title" style="z-index: 1000; display: none;" class="hidden fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center">
+    <div id="age-consent-card" class="relative bg-white rounded-3xl border border-neutral-200 shadow-2xl w-full max-w-md flex flex-col overflow-hidden min-h-0">
+      <div id="age-consent-head" class="border-b border-neutral-200 bg-neutral-50/90">
+        <h2 id="age-consent-title" class="text-base font-black text-neutral-900">Confirm your age</h2>
+        <p class="text-[11px] text-neutral-500 mt-0.5">Please confirm you're 13 or older to continue using Pixlynote.</p>
+      </div>
+      <div id="age-consent-footer">
+        <label id="age-consent-block" for="age-consent-checkbox" class="flex items-start space-x-2 text-xs text-neutral-800">
+          <input type="checkbox" id="age-consent-checkbox" class="mt-0.5 w-4 h-4 rounded border-neutral-300 accent-violet-600">
+          <span>I confirm I'm 13 or older. <button type="button" id="age-consent-terms-link" class="font-semibold text-violet-600 hover:text-violet-700 underline underline-offset-2 cursor-pointer">Terms</button></span>
+        </label>
+        <p id="age-consent-error" role="alert" class="hidden text-[11px] font-semibold text-rose-600"></p>
+        <div class="age-consent-btns flex items-center space-x-2">
+          <button type="button" id="btn-age-consent-logout" class="px-4 py-2.5 text-xs font-semibold text-neutral-600 bg-neutral-100 hover:bg-neutral-200 rounded-xl transition cursor-pointer">Log out</button>
+          <button type="button" id="btn-age-consent-agree" disabled class="flex-1 py-2.5 px-4 text-white font-bold text-xs rounded-xl story-gradient transition shadow-md shadow-pink-500/25 opacity-50 cursor-not-allowed">Agree</button>
         </div>
       </div>
     </div>
@@ -48552,28 +48615,28 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
         focus: function () { try { suPanel.scrollIntoView({ block: 'center' }); suPanel.focus({ preventScroll: true }); } catch (e) {} }
       };
     }
-    var ageCb = $('signup-age-checkbox');
-    var ageLink = $('signup-age-terms-link');
-    if (ageCb) {
+    var suAgeCb = $('signup-age-checkbox');
+    var suAgeLink = $('signup-age-terms-link');
+    if (suAgeCb) {
       window.pixlySignupAge = {
-        isAccepted: function () { return !!ageCb.checked; },
-        reset: function () { ageCb.checked = false; },
+        isAccepted: function () { return !!suAgeCb.checked; },
+        reset: function () { suAgeCb.checked = false; },
         focus: function () {
           try {
-            var block = $('signup-age-block') || ageCb;
+            var block = $('signup-age-block') || suAgeCb;
             block.scrollIntoView({ block: 'center' });
-            ageCb.focus({ preventScroll: true });
+            suAgeCb.focus({ preventScroll: true });
           } catch (e) {}
         }
       };
     }
-    if (ageLink) {
+    if (suAgeLink) {
       function openSignupAgeTerms(ev) {
         if (ev) { ev.preventDefault(); ev.stopPropagation(); }
         if (typeof openTermsPoliciesModal === 'function') openTermsPoliciesModal('tos');
       }
-      ageLink.addEventListener('click', openSignupAgeTerms);
-      ageLink.addEventListener('mousedown', function (ev) { ev.preventDefault(); ev.stopPropagation(); });
+      suAgeLink.addEventListener('click', openSignupAgeTerms);
+      suAgeLink.addEventListener('mousedown', function (ev) { ev.preventDefault(); ev.stopPropagation(); });
     }
 
     // ---- Local proof (only used when the cloud doc can't be read) ----
@@ -48585,6 +48648,17 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
     }
     function forgetLocal(u) { try { localStorage.removeItem(LOCAL_PREFIX + normU(u)); } catch (e) {} }
 
+    window.PIXLY_AGE_VERSION = '13+';
+    var AGE_LOCAL_PREFIX = 'pixly_age_confirm_';
+    function hasAgeRecord(d) { return !!(d && typeof d === 'object' && Number(d.confirmedAt) > 0 && d.kind === '13+'); }
+    function readAgeLocal(u) {
+      try { var d = JSON.parse(localStorage.getItem(AGE_LOCAL_PREFIX + normU(u)) || 'null'); return hasAgeRecord(d) ? d : null; } catch (e) { return null; }
+    }
+    function rememberAgeLocal(u, at, ver) {
+      try { localStorage.setItem(AGE_LOCAL_PREFIX + normU(u), JSON.stringify({ confirmedAt: at, kind: '13+', version: ver || '13+' })); } catch (e) {}
+    }
+    function forgetAgeLocal(u) { try { localStorage.removeItem(AGE_LOCAL_PREFIX + normU(u)); } catch (e) {} }
+
     // ---- Existing accounts: one-time blocking modal ----
     var modal = $('tos-consent-modal'), mPanel = $('tos-consent-panel'), mCb = $('tos-consent-checkbox');
     var mAgree = $('btn-tos-consent-agree'), mLogout = $('btn-tos-consent-logout'), mErr = $('tos-consent-error');
@@ -48594,11 +48668,21 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
     var mDeclineYes = $('btn-tos-consent-decline-confirm'), mDeclineNo = $('btn-tos-consent-decline-cancel');
     var mFooter = $('tos-consent-footer'), declining = false;
     var DAY_MS = 24 * 60 * 60 * 1000, HOLD_WINDOW_MS = 30 * DAY_MS;
+    var ageModal = $('age-consent-modal'), ageOnlyCb = $('age-consent-checkbox'), ageAgree = $('btn-age-consent-agree');
+    var ageLogout = $('btn-age-consent-logout'), ageErr = $('age-consent-error'), ageUser = '', ageSaving = false;
+    var termsModal = $('modal-terms-policies');
     function modalOpen() { return !!(modal && modal.style.display !== 'none' && !modal.classList.contains('hidden')); }
+    function ageOpen() { return !!(ageModal && ageModal.style.display !== 'none' && !ageModal.classList.contains('hidden')); }
     function holdOpen() { return !!(holdEl && holdEl.style.display !== 'none' && !holdEl.classList.contains('hidden')); }
 
+    function tosAgeStillNeeded() {
+      var wrap = $('tos-consent-age-wrap');
+      var cb = $('tos-consent-age-checkbox');
+      if (!wrap || wrap.classList.contains('hidden')) return false;
+      return !(cb && cb.checked);
+    }
     function syncAgree() {
-      var ok = !!(mGate && mGate.reached && mCb.checked && !saving);
+      var ok = !!(mGate && mGate.reached && mCb.checked && !saving && !tosAgeStillNeeded());
       mAgree.disabled = !ok;
       mAgree.classList.toggle('opacity-50', !ok);
       mAgree.classList.toggle('cursor-not-allowed', !ok);
@@ -48608,6 +48692,8 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
     if (modal && mPanel && mCb) {
       mGate = attachGate(mPanel, mCb, $('tos-consent-hint'), function () { if (mErr) mErr.classList.add('hidden'); syncAgree(); });
     }
+    var tosAgeCbEl = $('tos-consent-age-checkbox');
+    if (tosAgeCbEl) tosAgeCbEl.addEventListener('change', function () { if (mErr) mErr.classList.add('hidden'); syncAgree(); });
 
     // Everything behind the modal (the app, the welcome screen, every other modal, drawers, menus) is made inert, so it can't be
     // clicked, tabbed to, or read by a screen reader. New elements added behind it while it is open are locked too.
@@ -48621,17 +48707,21 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       }
       return { height: window.innerHeight, top: 0 };
     }
-    function syncModalViewport() {
-      if (!modal) return;
+    function applyViewportBox(el) {
+      if (!el) return;
       var box = readVisibleBox();
-      modal.style.setProperty('--tos-vvh', box.height + 'px');
-      modal.style.top = box.top + 'px';
-      modal.style.height = box.height + 'px';
-      modal.style.maxHeight = box.height + 'px';
-      modal.style.bottom = 'auto';
+      el.style.setProperty('--tos-vvh', box.height + 'px');
+      el.style.top = box.top + 'px';
+      el.style.height = box.height + 'px';
+      el.style.maxHeight = box.height + 'px';
+      el.style.bottom = 'auto';
+    }
+    function syncModalViewport() {
+      if (modalOpen()) applyViewportBox(modal);
+      if (ageOpen()) applyViewportBox(ageModal);
     }
     function onViewportChange() {
-      if (modal && modal.style.display !== 'none' && !modal.classList.contains('hidden')) syncModalViewport();
+      if (modalOpen() || ageOpen()) syncModalViewport();
     }
     var watchingViewport = false;
     function startViewportWatch() {
@@ -48657,7 +48747,11 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
     var lockedEls = [], lockObserver = null, prevBodyOverflow = '';
     function lockNewChildren() {
       Array.prototype.slice.call(document.body.children).forEach(function (el) {
-        if (el === modal || (el === holdEl && !modalOpen()) || el.tagName === 'SCRIPT' || el.tagName === 'STYLE' || el.id === 'toast' || el.hasAttribute('inert')) return;
+        if (el === modal) return;
+        if (el === ageModal && ageOpen()) return;
+        if ((el === termsModal || (el && el.id === 'modal-terms-policies')) && termsModalOpen()) return;
+        if (el === holdEl && !modalOpen() && !ageOpen()) return;
+        if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE' || el.id === 'toast' || el.hasAttribute('inert')) return;
         el.setAttribute('inert', '');
         lockedEls.push(el);
       });
@@ -48679,8 +48773,13 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       }
     }
     // While the modal is open, keyboard shortcuts and swipe gestures never reach the app behind it (Escape does nothing).
+    function termsModalOpen() {
+      var el = (typeof termsEl === 'function' && termsEl()) || termsModal || $('modal-terms-policies');
+      return !!(el && el.style.display !== 'none' && !el.classList.contains('hidden'));
+    }
     function swallow(e) {
-      if (!(modal && modal.style.display !== 'none' && !modal.classList.contains('hidden'))) return;
+      if (!(modalOpen() || ageOpen())) return;
+      if (termsModalOpen()) return;
       if (e.type === 'keydown' && e.key === 'Escape') e.preventDefault();
       e.stopPropagation();
     }
@@ -48690,9 +48789,10 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       mUser = '';
       saving = false;
       setDeclineOpen(false);
-      stopViewportWatch();
       if (modal) { modal.classList.add('hidden'); modal.style.display = 'none'; }
       if (holdOpen()) { holdEl.removeAttribute('inert'); return; }
+      if (ageOpen()) return;
+      stopViewportWatch();
       setBackgroundInert(false);
     }
     function show(u) {
@@ -48711,8 +48811,13 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       setDeclineOpen(false);
       var holdNote = $('tos-consent-hold-note');
       if (holdNote) holdNote.classList.toggle('hidden', !holdInfo[mUser]);
+      var ageWrap = $('tos-consent-age-wrap'), tosAgeCb = $('tos-consent-age-checkbox');
+      var needAgeOnTos = !readAgeLocal(mUser);
+      if (ageWrap) { ageWrap.classList.toggle('hidden', !needAgeOnTos); ageWrap.style.display = needAgeOnTos ? 'flex' : 'none'; }
+      if (tosAgeCb) tosAgeCb.checked = false;
       modal.classList.remove('hidden');
       modal.style.display = 'flex';
+      if (ageOpen()) hideAge();
       startViewportWatch();
       setBackgroundInert(true);
       if (holdOpen()) holdEl.setAttribute('inert', '');
@@ -48749,9 +48854,17 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       }
       await fb.setDoc(fb.doc(fb.db, 'users', u), data, { merge: true });
     }
+    async function saveAge(u, at, ver) {
+      var fb = fbOrThrow();
+      await fb.setDoc(fb.doc(fb.db, 'users', u, 'private', 'ageConfirmation'), {
+        confirmedAt: at,
+        kind: '13+',
+        version: ver || '13+'
+      }, { merge: true });
+    }
 
     async function agree() {
-      if (saving || !mGate || !mGate.reached || !mCb.checked || !mUser) return;
+      if (saving || !mGate || !mGate.reached || !mCb.checked || !mUser || tosAgeStillNeeded()) return;
       var u = mUser, at = Date.now(), ver = String(window.PIXLY_TOS_VERSION || '');
       saving = true;
       mErr.classList.add('hidden');
@@ -48759,6 +48872,11 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       syncAgree();
       try {
         await save(u, at, ver);
+        if (tosAgeStillNeeded() || ($('tos-consent-age-wrap') && !$('tos-consent-age-wrap').classList.contains('hidden'))) {
+          var ageVer = String(window.PIXLY_AGE_VERSION || '13+');
+          await saveAge(u, at, ageVer);
+          rememberAgeLocal(u, at, ageVer);
+        }
       } catch (e) {
         if (mUser !== u) return;
         saving = false;
@@ -48912,6 +49030,120 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
     if (mAgree) mAgree.addEventListener('click', agree);
     if (mLogout) mLogout.addEventListener('click', function () {
       hide();
+      hideAge();
+      if (typeof performLogout === 'function') performLogout();
+    });
+
+    function termsEl() { return $('modal-terms-policies') || termsModal; }
+    function raiseTermsModal() {
+      var el = termsEl();
+      if (!el) return;
+      termsModal = el;
+      el.dataset.raisedForConsent = '1';
+      el.style.setProperty('z-index', '1100', 'important');
+      el.removeAttribute('inert');
+    }
+    function restoreTermsModal() {
+      var el = termsEl();
+      if (!el) return;
+      if (el.dataset.raisedForConsent) {
+        el.style.removeProperty('z-index');
+        delete el.dataset.raisedForConsent;
+      }
+      if ((modalOpen() || ageOpen()) && !termsModalOpen()) {
+        el.setAttribute('inert', '');
+        if (lockedEls.indexOf(el) === -1) lockedEls.push(el);
+      }
+    }
+    if (typeof closeTermsPoliciesModal === 'function' && !window.__pixlyAgeTermsCloseWrapped) {
+      window.__pixlyAgeTermsCloseWrapped = true;
+      var _closeTermsPoliciesModal = closeTermsPoliciesModal;
+      closeTermsPoliciesModal = function () { _closeTermsPoliciesModal(); restoreTermsModal(); };
+      window.closeTermsPoliciesModal = closeTermsPoliciesModal;
+    }
+    function openTermsFromConsent(ev) {
+      if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+      if (typeof openTermsPoliciesModal === 'function') openTermsPoliciesModal('tos');
+      raiseTermsModal();
+      setTimeout(raiseTermsModal, 0);
+    }
+    ['tos-consent-age-terms-link', 'age-consent-terms-link'].forEach(function (id) {
+      var el = $(id);
+      if (!el) return;
+      el.addEventListener('click', openTermsFromConsent);
+      el.addEventListener('mousedown', function (ev) { ev.preventDefault(); ev.stopPropagation(); });
+    });
+    var termsClose = $('btn-close-terms-policies') || (termsModal && termsModal.querySelector('[onclick*="closeTermsPoliciesModal"], #btn-terms-policies-close, #btn-close-terms'));
+    document.addEventListener('click', function (ev) {
+      var t = ev.target;
+      if (!t || !termsModal) return;
+      if (t.id === 'modal-terms-policies' || (t.closest && t.closest('#modal-terms-policies') && (t.id === 'btn-close-terms-policies' || t.id === 'btn-terms-close' || (t.textContent || '').indexOf('Close Terms') !== -1))) {
+        setTimeout(restoreTermsModal, 0);
+      }
+    });
+
+    function syncAgeAgree() {
+      var ok = !!(ageOnlyCb && ageOnlyCb.checked && !ageSaving);
+      if (!ageAgree) return;
+      ageAgree.disabled = !ok;
+      ageAgree.classList.toggle('opacity-50', !ok);
+      ageAgree.classList.toggle('cursor-not-allowed', !ok);
+      ageAgree.classList.toggle('cursor-pointer', ok);
+      ageAgree.classList.toggle('hover:opacity-95', ok);
+    }
+    function hideAge() {
+      ageUser = '';
+      ageSaving = false;
+      if (ageModal) { ageModal.classList.add('hidden'); ageModal.style.display = 'none'; }
+      if (ageOnlyCb) ageOnlyCb.checked = false;
+      if (ageErr) { ageErr.classList.add('hidden'); ageErr.textContent = ''; }
+      if (ageAgree) ageAgree.textContent = 'Agree';
+      syncAgeAgree();
+      if (modalOpen() || holdOpen()) return;
+      stopViewportWatch();
+      setBackgroundInert(false);
+    }
+    function showAge(u) {
+      if (!ageModal) return;
+      if (modalOpen()) hide();
+      ageUser = normU(u);
+      ageSaving = false;
+      if (ageOnlyCb) ageOnlyCb.checked = false;
+      if (ageErr) { ageErr.classList.add('hidden'); ageErr.textContent = ''; }
+      if (ageAgree) ageAgree.textContent = 'Agree';
+      syncAgeAgree();
+      ageModal.classList.remove('hidden');
+      ageModal.style.display = 'flex';
+      startViewportWatch();
+      setBackgroundInert(true);
+    }
+    async function agreeAge() {
+      if (ageSaving || !ageOnlyCb || !ageOnlyCb.checked || !ageUser) return;
+      var u = ageUser, at = Date.now(), ver = String(window.PIXLY_AGE_VERSION || '13+');
+      ageSaving = true;
+      if (ageErr) { ageErr.classList.add('hidden'); ageErr.textContent = ''; }
+      if (ageAgree) ageAgree.textContent = 'Saving\u2026';
+      syncAgeAgree();
+      try {
+        await saveAge(u, at, ver);
+      } catch (e) {
+        if (ageUser !== u) return;
+        ageSaving = false;
+        if (ageAgree) ageAgree.textContent = 'Agree';
+        if (ageErr) { ageErr.textContent = errorMessage(e); ageErr.classList.remove('hidden'); }
+        syncAgeAgree();
+        return;
+      }
+      if (ageUser !== u) return;
+      rememberAgeLocal(u, at, ver);
+      hideAge();
+      if (typeof showToast === 'function') showToast("Thanks, you have confirmed you're 13 or older \u2713");
+    }
+    if (ageOnlyCb) ageOnlyCb.addEventListener('change', function () { if (ageErr) ageErr.classList.add('hidden'); syncAgeAgree(); });
+    if (ageAgree) ageAgree.addEventListener('click', agreeAge);
+    if (ageLogout) ageLogout.addEventListener('click', function () {
+      hideAge();
+      hide();
       if (typeof performLogout === 'function') performLogout();
     });
 
@@ -48926,6 +49158,21 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
     }
 
     // true = must ask, false = leave alone. A cloud read that errors or never loads does not block anyone.
+    async function needsAge(u) {
+      if (readAgeLocal(u)) return false;
+      var ready = await waitFirebaseReady(READY_WAIT_MS);
+      if (!ready) return false;
+      try {
+        var fb = window.firebase;
+        var snap = await fb.getDoc(fb.doc(fb.db, 'users', u, 'private', 'ageConfirmation'));
+        if (snap && snap.exists() && hasAgeRecord(snap.data() || {})) {
+          var d = snap.data() || {};
+          rememberAgeLocal(u, d.confirmedAt, d.version || d.kind || '13+');
+          return false;
+        }
+        return true;
+      } catch (e) { return false; }
+    }
     async function needsConsent(u) {
       if (readLocal(u)) return false;
       var ready = await waitFirebaseReady(READY_WAIT_MS);
@@ -48964,13 +49211,15 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       checkGen = gen;
       if (!u) return Promise.resolve(false);
       if (privilegedView(loginOpts)) return Promise.resolve(false);
-      return needsConsent(u).then(function (need) {
+      if (ageOpen() && ageUser === u) return Promise.resolve(true);
+      return Promise.all([needsConsent(u), needsAge(u)]).then(function (pair) {
+        var needTos = pair[0], needAgeAsk = pair[1];
         if (gen !== checkGen) return false;
-        if (!need) return false;
         var cur = (window.state && state.currentUser && state.isLoggedIn) ? normU(state.currentUser.username) : '';
         if (cur !== u || privilegedView(null)) return false;
-        if (holdInfo[u]) showHold(u); else show(u);
-        return true;
+        if (needTos) { if (holdInfo[u]) showHold(u); else show(u); return true; }
+        if (needAgeAsk) { showAge(u); return true; }
+        return false;
       });
     }
 
@@ -48981,6 +49230,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
         if (!(window.state && state.isLoggedIn && state.currentUser && state.currentUser.username)) return Promise.resolve(false);
         if (privilegedView(null)) return Promise.resolve(false);
         if (window.pixlyTos && window.pixlyTos.isOpen()) return Promise.resolve(true);
+        if (ageOpen()) return Promise.resolve(true);
         if (holdOpen()) return Promise.resolve(true);
         var now = Date.now();
         if (!force && now - lastRecheck < 3000) return Promise.resolve(false);
@@ -49005,6 +49255,16 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       rememberLocal: rememberLocal,
       forgetLocal: forgetLocal,
       readLocal: readLocal
+    };
+    window.pixlyAge = {
+      version: function () { return String(window.PIXLY_AGE_VERSION || '13+'); },
+      checkAfterLogin: checkAfterLogin,
+      show: showAge,
+      hide: hideAge,
+      isOpen: ageOpen,
+      rememberLocal: rememberAgeLocal,
+      forgetLocal: forgetAgeLocal,
+      readLocal: readAgeLocal
     };
   })();
   </script>
