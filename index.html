@@ -3043,6 +3043,8 @@
               <span class="px-3 py-1.5 bg-white/90 text-neutral-900 font-semibold text-xs rounded-lg shadow-sm">Tap to change</span>
             </div>
           </div>
+          <!-- AI check result for the chosen photo (post tab only). Informational: it never blocks posting. -->
+          <div id="create-ai-precheck" hidden role="status" aria-live="polite" data-state="" class="rounded-lg border px-3 py-2 text-xs"></div>
 
           <!-- Dedicated Upload Button for Phone Library -->
           <div>
@@ -10805,6 +10807,8 @@ function syncLikedStateToPosts() {
         previewBox.classList.remove('border-neutral-300');
         previewBox.classList.add('border-sky-500', 'ring-2', 'ring-sky-200');
       }
+      // A draft photo has no original file header; the post will not send one either, so the check matches.
+      if (typeof pixlyAiPrecheckStart === 'function') pixlyAiPrecheckStart(img, '');
       return true;
     }
     async function openDraftById(id) {
@@ -11135,35 +11139,131 @@ function syncLikedStateToPosts() {
     // The first 256 KB of the original file the person picked (before the app re-encodes it to a small JPEG, which drops its metadata).
     // Sent to the Worker for the metadata check only. Tied to the final photo so a different photo can never inherit it.
     window._pixlyAiHead = null;
+    var _pixlyAiCapSeq = 0;
     function pixlyCaptureAiHead(file, finalDataUrl) {
       window._pixlyAiHead = null;
+      var my = ++_pixlyAiCapSeq;
+      // Once the header is known (or cannot be read), start the pre-posting check with exactly what the post will send later.
+      var go = function (b64) {
+        if (my !== _pixlyAiCapSeq) return;
+        if (b64) window._pixlyAiHead = { dataUrl: finalDataUrl, b64: b64 };
+        if (typeof pixlyAiPrecheckStart === 'function') pixlyAiPrecheckStart(finalDataUrl, b64 || '');
+      };
       try {
-        if (!file || typeof file.slice !== 'function' || typeof file.arrayBuffer !== 'function') return;
+        if (!file || typeof file.slice !== 'function' || typeof file.arrayBuffer !== 'function') { go(''); return; }
         file.slice(0, PIXLY_AI_HEAD_BYTES).arrayBuffer().then(function (buf) {
           var bytes = new Uint8Array(buf), bin = '';
           for (var i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
-          window._pixlyAiHead = { dataUrl: finalDataUrl, b64: btoa(bin) };
-        }).catch(function () {});
-      } catch (e) {}
+          return btoa(bin);
+        }).then(go, function () { go(''); });
+      } catch (e) { try { go(''); } catch (e2) {} }
     }
     function pixlyTakeAiHeadFor(imageUrl) {
       var h = window._pixlyAiHead; window._pixlyAiHead = null;
       return (h && imageUrl && h.dataUrl === imageUrl) ? h.b64 : '';
     }
+    async function pixlyAiIdToken() {
+      var idToken = '';
+      try {
+        var fb = window.firebase, cu = fb && fb.auth && fb.auth.currentUser;
+        if (cu && typeof cu.getIdToken === 'function') idToken = await cu.getIdToken();
+      } catch (e) { idToken = ''; }
+      if (!idToken && window.__PIXLY_REGRESSION === true && typeof window.__pixlyPromoteIdToken === 'function') {
+        try { idToken = await window.__pixlyPromoteIdToken(); } catch (e) { idToken = ''; }
+      }
+      return idToken || '';
+    }
+    // ---- AI check BEFORE posting (Create post wizard, Post tab) ----
+    // Asks the Worker (/ai/check-image) the same question the after-posting scan asks: file metadata first, then one vision check, same
+    // threshold. Nothing is stored. The result is shown under the photo so the person can double check; it never blocks or delays posting,
+    // and the label that counts is still decided by the Worker after the post is saved. Stories and highlights are not labeled, so the
+    // result is only shown on the Post tab.
+    var PIXLY_AI_PRE_MAX_URL = 1230000;
+    window._pixlyAiPre = null;            // { url, state: 'checking'|'clear'|'ai'|'likely'|'unavailable' }
+    var _pixlyAiPreSeq = 0, _pixlyAiPreCache = window._pixlyAiPreCache = []; // newest 4 decided answers, keyed by photo + header (so re-picking the same photo does not ask again)
+    function pixlyAiPreTexts(st) {
+      if (st === 'checking') return { head: 'Checking this photo for AI\u2026', sub: '' };
+      if (st === 'clear') return { head: 'No AI detected', sub: 'Checked automatically. It is checked again after you post.' };
+      if (st === 'ai') return { head: 'This photo will be labeled AI-generated (metadata)', sub: 'Its file data says it was made or edited with AI. The label is applied automatically when you post.' };
+      if (st === 'likely') return { head: 'Likely AI-generated: this photo will be labeled', sub: 'An automatic check thinks it may be AI-made. It can be wrong. The label is applied automatically when you post.' };
+      return { head: 'Couldn\u2019t check, it will be checked after posting', sub: 'You can still post.' };
+    }
+    function pixlyRenderAiPrecheck() {
+      var el = document.getElementById('create-ai-precheck');
+      if (!el) return;
+      var img = document.getElementById('create-preview-img');
+      var cur = img ? (img.getAttribute('src') || '') : '';
+      var p = window._pixlyAiPre;
+      var mode = (state && state.createWizardMode) || 'post';
+      if (!p || mode !== 'post' || p.url !== cur) {
+        if (!el.hidden) { el.hidden = true; el.innerHTML = ''; }
+        el.setAttribute('data-state', '');
+        return;
+      }
+      if (el.getAttribute('data-state') === p.state && !el.hidden) return;
+      var t = pixlyAiPreTexts(p.state);
+      var tone = p.state === 'ai' || p.state === 'likely' ? 'border-neutral-300 bg-neutral-100 text-neutral-900'
+        : p.state === 'clear' ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+        : p.state === 'checking' ? 'border-neutral-200 bg-neutral-50 text-neutral-600' : 'border-amber-200 bg-amber-50 text-amber-800';
+      var icon = p.state === 'checking' ? '<span class="inline-block w-3.5 h-3.5 rounded-full border-2 border-neutral-300 border-t-neutral-600 flex-shrink-0 mt-0.5 animate-spin"></span>'
+        : p.state === 'clear' ? '<span class="flex-shrink-0 font-bold">\u2713</span>'
+        : (p.state === 'ai' || p.state === 'likely') ? '<span class="flex-shrink-0" aria-hidden="true">\u2728</span>' : '<span class="flex-shrink-0 font-bold">!</span>';
+      el.className = 'rounded-lg border px-3 py-2 text-xs ' + tone;
+      el.setAttribute('data-state', p.state);
+      el.innerHTML = '<div class="flex items-start gap-2">' + icon + '<div class="min-w-0"><div class="font-semibold" data-ai-pre-head></div>'
+        + (t.sub ? '<div class="mt-0.5 opacity-80" data-ai-pre-sub></div>' : '') + '</div></div>';
+      el.querySelector('[data-ai-pre-head]').textContent = t.head;
+      var sub = el.querySelector('[data-ai-pre-sub]'); if (sub) sub.textContent = t.sub;
+      el.hidden = false;
+    }
+    function pixlyAiPreSet(url, st) { window._pixlyAiPre = { url: url, state: st }; pixlyRenderAiPrecheck(); }
+    async function pixlyAiPrecheckStart(dataUrl, headB64) {
+      var seq = ++_pixlyAiPreSeq;
+      try {
+        if (typeof dataUrl !== 'string' || !/^data:image\/(jpeg|png|webp);base64,/.test(dataUrl)) { window._pixlyAiPre = null; pixlyRenderAiPrecheck(); return; }
+        var hit = _pixlyAiPreCache.filter(function (c) { return c.url === dataUrl && c.head === (headB64 || ''); })[0];
+        if (hit) { pixlyAiPreSet(dataUrl, hit.state); return; }
+        if (dataUrl.length > PIXLY_AI_PRE_MAX_URL) { pixlyAiPreSet(dataUrl, 'unavailable'); return; }
+        pixlyAiPreSet(dataUrl, 'checking');
+        var idToken = await pixlyAiIdToken();
+        if (seq !== _pixlyAiPreSeq) return;
+        if (!idToken) { pixlyAiPreSet(dataUrl, 'unavailable'); return; }
+        var body = { idToken: idToken, image: dataUrl };
+        if (headB64) body.head = headB64;
+        var ctl = (typeof AbortController === 'function') ? new AbortController() : null;
+        var timer = ctl ? setTimeout(function () { try { ctl.abort(); } catch (e) {} }, 25000) : 0;
+        var data = null;
+        try {
+          var res = await fetch(PIXLYNOTE_API_ENDPOINT + '/ai/check-image', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctl ? ctl.signal : undefined });
+          data = await res.json().catch(function () { return null; });
+        } catch (e) { data = null; } finally { if (timer) clearTimeout(timer); }
+        if (seq !== _pixlyAiPreSeq) return;
+        var st = 'unavailable';
+        if (data && data.ok === true && data.checked === true) st = data.label === 'ai' ? 'ai' : (data.label === 'likely' ? 'likely' : 'clear');
+        if (st !== 'unavailable') { _pixlyAiPreCache.push({ url: dataUrl, head: headB64 || '', state: st }); if (_pixlyAiPreCache.length > 4) _pixlyAiPreCache.shift(); }
+        pixlyAiPreSet(dataUrl, st);
+      } catch (e) {
+        if (seq === _pixlyAiPreSeq) { try { pixlyAiPreSet(dataUrl, 'unavailable'); } catch (e2) {} }
+      }
+    }
+    window.pixlyAiPrecheckStart = pixlyAiPrecheckStart;
+    window.pixlyRenderAiPrecheck = pixlyRenderAiPrecheck;
+    (function bindAiPrecheck() {
+      function bind() {
+        var img = document.getElementById('create-preview-img');
+        if (!img || img.__pixlyAiPreBound) return;
+        img.__pixlyAiPreBound = true;
+        try { new MutationObserver(function () { pixlyRenderAiPrecheck(); }).observe(img, { attributes: true, attributeFilter: ['src'] }); } catch (e) {}
+      }
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind); else bind();
+    })();
     // After the post is saved: ask the Worker to check the photo. Fire and forget. A failure here never blocks, delays or undoes the
     // post and never shows a label; the Worker's own catch-up scan covers posts this call never reached.
     async function pixlyRequestAiScan(post, persisted, headB64) {
       try {
         if (!post || typeof post.image !== 'string' || !/^data:image\/(jpeg|png|webp);base64,/.test(post.image)) return; // preset pictures are SVG, not uploads
         if ((await persisted) !== true) return;
-        var idToken = '';
-        try {
-          var fb = window.firebase, cu = fb && fb.auth && fb.auth.currentUser;
-          if (cu && typeof cu.getIdToken === 'function') idToken = await cu.getIdToken();
-        } catch (e) { idToken = ''; }
-        if (!idToken && window.__PIXLY_REGRESSION === true && typeof window.__pixlyPromoteIdToken === 'function') {
-          try { idToken = await window.__pixlyPromoteIdToken(); } catch (e) { idToken = ''; }
-        }
+        var idToken = await pixlyAiIdToken();
         if (!idToken) return;
         var body = { postId: String(post.id), idToken: idToken };
         if (headB64) body.head = headB64;
@@ -22678,6 +22778,7 @@ function syncLikedStateToPosts() {
         if (postStoryButtons) postStoryButtons.classList.remove('hidden');
         if (highlightButton) highlightButton.classList.add('hidden');
       }
+      if (typeof pixlyRenderAiPrecheck === 'function') pixlyRenderAiPrecheck();
     }
     window.setCreateWizardMode = setCreateWizardMode;
 
