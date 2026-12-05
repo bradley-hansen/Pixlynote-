@@ -6948,7 +6948,12 @@
         var code = String((e && e.code) || '').trim();
         var msg = String((e && (e.message || e.errorMessage || e.error)) || '').trim();
         var raw = '';
-        if (/^auth\/[a-z0-9-]+$/i.test(code)) raw = code;
+        if (/^auth\/pixly-native-google-failed$/i.test(code)) {
+          // Android app: the wrapper hides the plugin's own message (e.g. "[16] Account reauth failed"); show it.
+          var cause = e && e.nativeCause;
+          var cmsg = String((cause && (cause.message || cause.errorMessage || cause.error || cause.code)) || msg || '').replace(/^Google Sign-In failed:\s*/i, '').trim();
+          raw = code + (cmsg ? ' ' + cmsg : '');
+        } else if (/^auth\/[a-z0-9-]+$/i.test(code)) raw = code;
         else if (code && !/@/.test(code) && !/(token|bearer|ya29\.|eyJ)/i.test(code)) raw = code.slice(0, 80);
         else if (msg) raw = msg;
         raw = String(raw).replace(/[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}/ig, '[redacted]');
