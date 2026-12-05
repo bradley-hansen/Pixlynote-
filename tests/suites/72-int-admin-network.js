@@ -236,8 +236,12 @@ module.exports = {
           a.ok(!t.btn, 'Tiers: Save is enabled again');
 
           await nf.tap(page, 'btn-drawer-admin-promote-exempt', 250);
-          await nf.setValue(page, 'admin-promote-exempt-input', 'sunny_days');
-          await nf.tap(page, 'btn-admin-promote-exempt-add', 250);
+          // Add stays off until a matching account is picked from the typeahead (COS-100).
+          await page.fill('#admin-promote-exempt-input', 'sunny_days');
+          await page.waitForFunction(() => !!document.querySelector('#admin-promote-exempt-user-list .admin-promote-user-row[data-username="sunny_days"]'), null, { timeout: 5000 });
+          await page.click('#admin-promote-exempt-user-list .admin-promote-user-row[data-username="sunny_days"]');
+          await page.click('#btn-admin-promote-exempt-add');
+          await page.waitForTimeout(250);
           const add = await page.evaluate(() => ({ msg: document.getElementById('admin-promote-exempt-msg').textContent, rows: Array.from(document.querySelectorAll('#admin-promote-exempt-list .admin-promote-exempt-row')).map((r) => r.getAttribute('data-username')), stored: window.__pfs.docs['promoteSettings/exempt'].usernames.join() }));
           a.ok(/nothing changed/i.test(add.msg) && !/now promotes for free/i.test(add.msg), 'Free list add: says Nothing changed: ' + add.msg);
           a.ok(add.rows.join() === 'kiln_and_co' && add.stored === 'kiln_and_co', 'Free list add: the list on screen and in storage is unchanged');
