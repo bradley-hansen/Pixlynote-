@@ -3,7 +3,8 @@
 /**
  * Post viewer header on narrow phones: Promote, Edit and Delete stay fully
  * visible (the actions wrap onto a second line at full size when they cannot
- * share a row with a long username and badges). Desktop/wide is unchanged.
+ * share a row with a long username and badges). At desktop widths the right
+ * panel also wraps or pads so Promote/Edit/Delete stay clear of the close button.
  */
 
 const WIDTHS = [360, 375, 390, 412];
@@ -201,7 +202,7 @@ module.exports = {
       }
     },
     {
-      name: 'Post viewer header: desktop 1280px keeps a single unwrapped row and the full username',
+      name: 'Post viewer header: desktop 1280px keeps the full username and shows Promote, Edit and Delete',
       accounts: ['personal'],
       covers: [],
       async run(ctx) {
@@ -217,8 +218,11 @@ module.exports = {
           const m = await headerMeasures(page);
           a.equal(m.name, 'bradley_hansen', 'desktop username is kept in full');
           a.ok(!m.nameTruncated, 'desktop username is not truncated');
-          a.ok(m.wrap === 'nowrap' || m.wrap === '', 'desktop header does not wrap (got ' + m.wrap + ')');
-          a.ok(m.promote.visible && m.edit.visible && m.del.visible, 'desktop still shows Promote, Edit and Delete');
+          a.ok(m.promote.visible && m.promote.fullyVisible, 'desktop Promote is fully visible');
+          a.ok(m.edit.visible && m.edit.fullyVisible, 'desktop Edit is fully visible');
+          a.ok(m.del.visible && m.del.fullyVisible, 'desktop Delete is fully visible');
+          a.equal(m.edit.text, 'Edit', 'desktop Edit label is not clipped');
+          a.equal(m.del.text, 'Delete', 'desktop Delete label is not clipped');
         } finally {
           await restorePersonal(page, h, port);
         }
