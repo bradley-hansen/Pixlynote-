@@ -37097,8 +37097,39 @@ function syncLikedStateToPosts() {
         }
         window.triggerRefreshRoutine = triggerRefreshRoutine;
 
+        // Pull-to-refresh belongs to the page behind everything. It must never start from, or fire while, an overlay is open
+        // (Create post, photo sheet/review, any dialog): those scroll inside themselves while window scrollTop stays 0, so a
+        // downward drag there looked like a pull and fired 'Refreshed!' (also after the system photo picker returned).
+        const PULL_BLOCK_SELECTOR = '#pixly-native-photo-sheet,[role="dialog"],[aria-modal="true"],[id^="modal-"]';
+        function pullRefreshBlocked(target) {
+          try {
+            if (document.hidden) return true;
+            if (target && target.closest && target.closest(PULL_BLOCK_SELECTOR)) return true;
+            const open = document.querySelectorAll(PULL_BLOCK_SELECTOR);
+            for (let i = 0; i < open.length; i++) {
+              const el = open[i];
+              if (el.classList.contains('hidden')) continue;
+              const cs = getComputedStyle(el);
+              if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity === 0) continue;
+              if (cs.position !== 'fixed' && cs.position !== 'absolute') continue;
+              const r = el.getBoundingClientRect();
+              if (r.width > 0 && r.height > 0) return true;
+            }
+          } catch (err) {}
+          return false;
+        }
+        window.pullRefreshBlocked = pullRefreshBlocked;
+        function cancelPull() {
+          isPulling = false;
+          pullDistance = 0;
+          if (!isRefreshing && refreshIndicator) refreshIndicator.classList.add('hidden');
+        }
+        document.addEventListener('visibilitychange', () => { if (document.hidden) cancelPull(); });
+        window.addEventListener('pagehide', cancelPull);
+
         function handlePullStart(e) {
           if (isRefreshing) return;
+          if (pullRefreshBlocked(e && e.target)) { cancelPull(); return; }
           const y = e.touches ? e.touches[0].clientY : e.clientY;
           const x = e.touches ? e.touches[0].clientX : e.clientX;
           if (getScrollTop() <= 15) {
@@ -37113,6 +37144,7 @@ function syncLikedStateToPosts() {
 
         function handlePullMove(e) {
           if (!isPulling || isRefreshing) return;
+          if (pullRefreshBlocked(e && e.target)) { cancelPull(); return; }
           const y = e.touches ? e.touches[0].clientY : e.clientY;
           const x = e.touches ? e.touches[0].clientX : e.clientX;
           const diffY = y - touchStartY;
@@ -37136,7 +37168,7 @@ function syncLikedStateToPosts() {
         }
 
         function handlePullEnd() {
-          if (isPulling && pullDistance >= 40 && !isRefreshing) {
+          if (isPulling && pullDistance >= 40 && !isRefreshing && !pullRefreshBlocked()) {
             triggerRefreshRoutine();
           } else if (!isRefreshing && refreshIndicator) {
             refreshIndicator.classList.add('hidden');
