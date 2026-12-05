@@ -542,7 +542,7 @@ async function handleTfaDisable(req, env, cors, body) {
 function pkRp(env) {
   return {
     id: String(env.PASSKEY_RP_ID || "pixlynote.com"),
-    origins: String(env.PASSKEY_ORIGINS || "https://pixlynote.com,https://www.pixlynote.com").split(",").map(s => s.trim()).filter(Boolean),
+    origins: String(env.PASSKEY_ORIGINS || "https://pixlynote.com,https://www.pixlynote.com,android:apk-key-hash:oj5FRzFSqlVMEiTUjFflRykeO272Kibb6oTkszXQ1bA,android:apk-key-hash:lKF34VYaRb3a_Pv3zKQniO1PlQExCaVJCgOw2lTodSg,android:apk-key-hash:NI9o06KcSaK9Qy9ecIUsIwA8m_nFMO42fIu35ALiDNE").split(",").map(s => s.trim()).filter(Boolean),
   };
 }
 // Minimal CBOR (RFC 8949) reader for attestation objects and COSE keys. Returns [value, nextOffset].
@@ -692,18 +692,24 @@ async function handlePasskeyLoginOptions(req, env, cors, body) {
   return json({ ok: true, options: { challenge, rpId: pkRp(env).id, timeout: 60000, userVerification: "required", allowCredentials: list.map(k => ({ type: "public-key", id: k.id, transports: k.transports || [] })) } }, 200, cors);
 }
 async function handlePasskeyLoginVerify(req, env, cors, body) {
+  const pkVerifyFail = (reason) => {
+    try { console.log("passkey_verify_failed", reason || "unknown"); } catch (e) {}
+    const body = { ok: false, error: "passkey_failed" };
+    if (reason) body.reason = reason;
+    return json(body, 400, cors);
+  };
   if (!tfaAdminReady(env)) return json({ ok: false, error: "two_factor_unavailable" }, 503, cors);
   const acct = await pkAccount(env, body.username);
-  if (!acct) return json({ ok: false, error: "passkey_failed" }, 400, cors);
+  if (!acct) return pkVerifyFail();
   if (!(await tfaLimit(env, req, acct.uid, "pklogin"))) return json({ ok: false, error: "rate_limited" }, 429, cors);
   const { f, updateTime } = await afGet(env, acct.uid);
   const cred = body.credential && typeof body.credential === "object" ? body.credential : {};
   if (!f.loginChallenge || Number(f.loginChallengeExp || 0) < Date.now()) return json({ ok: false, error: "challenge_expired" }, 410, cors);
   const list = afList(f, "passkeys");
   const pk = list.find(k => k.id === cred.id);
-  if (!pk) return json({ ok: false, error: "passkey_failed" }, 400, cors);
+  if (!pk) return pkVerifyFail();
   const cdErr = await pkClientData(env, cred.clientDataJSON, "webauthn.get", f.loginChallenge);
-  if (cdErr) return json({ ok: false, error: "passkey_failed", reason: cdErr }, 400, cors);
+  if (cdErr) return pkVerifyFail(cdErr);
   let ad, good = false;
   try {
     const adBytes = tfaB64uDecode(cred.authenticatorData);
@@ -716,11 +722,11 @@ async function handlePasskeyLoginVerify(req, env, cors, body) {
       ? await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, pkDerToRaw(sig), signed)
       : await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, sig, signed);
   } catch (e) { good = false; }
-  if (!good) return json({ ok: false, error: "passkey_failed", reason: "bad_signature" }, 400, cors);
-  if (!(await pkRpHashOk(env, ad.rpIdHash))) return json({ ok: false, error: "passkey_failed", reason: "bad_rp" }, 400, cors);
-  if (!(ad.flags & 1) || !(ad.flags & 4)) return json({ ok: false, error: "passkey_failed", reason: "user_not_verified" }, 400, cors);
-  if (cred.userHandle && cred.userHandle !== b64url(new TextEncoder().encode(acct.uid))) return json({ ok: false, error: "passkey_failed", reason: "bad_user" }, 400, cors);
-  if ((ad.signCount || pk.signCount) && ad.signCount <= Number(pk.signCount || 0)) return json({ ok: false, error: "passkey_failed", reason: "sign_count" }, 400, cors);
+  if (!good) return pkVerifyFail("bad_signature");
+  if (!(await pkRpHashOk(env, ad.rpIdHash))) return pkVerifyFail("bad_rp");
+  if (!(ad.flags & 1) || !(ad.flags & 4)) return pkVerifyFail("user_not_verified");
+  if (cred.userHandle && cred.userHandle !== b64url(new TextEncoder().encode(acct.uid))) return pkVerifyFail("bad_user");
+  if ((ad.signCount || pk.signCount) && ad.signCount <= Number(pk.signCount || 0)) return pkVerifyFail("sign_count");
   const customToken = await tfaCustomToken(env, acct.uid);
   pk.signCount = ad.signCount; pk.lastUsedAt = Date.now();
   if (!(await afWrite(env, acct.uid, { passkeys: JSON.stringify(list), updatedAt: Date.now() }, ["loginChallenge", "loginChallengeExp"], updateTime))) return json({ ok: false, error: "try_again" }, 409, cors);

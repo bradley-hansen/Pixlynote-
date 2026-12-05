@@ -6939,6 +6939,25 @@
       function googleErrorCode(e) {
         return String((e && (e.code || e.message)) || '');
       }
+      function googleFailureDiagnostic(e) {
+        var code = String((e && e.code) || '').trim();
+        var msg = String((e && (e.message || e.errorMessage || e.error)) || '').trim();
+        var raw = '';
+        if (/^auth\/[a-z0-9-]+$/i.test(code)) raw = code;
+        else if (code && !/@/.test(code) && !/(token|bearer|ya29\.|eyJ)/i.test(code)) raw = code.slice(0, 80);
+        else if (msg) raw = msg;
+        raw = String(raw).replace(/[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}/ig, '[redacted]');
+        raw = raw.replace(/ya29\.[A-Za-z0-9._\-~]+/g, '[redacted]');
+        raw = raw.replace(/eyJ[A-Za-z0-9._\-=]+/g, '[redacted]');
+        raw = raw.replace(/\b(?:id_?token|access_?token|refresh_?token|bearer)\s*[:=]\s*\S+/ig, '[redacted]');
+        raw = raw.replace(/\s+/g, ' ').trim().slice(0, 160);
+        if (!raw) return '';
+        return '(' + raw + ')';
+      }
+      function withGoogleDiagnostic(message, e) {
+        var d = googleFailureDiagnostic(e);
+        return d ? (String(message || '') + ' ' + d) : message;
+      }
       function classifyGoogleError(e) {
         var c = googleErrorCode(e);
         if (/popup-closed-by-user|cancelled-popup-request|user-cancelled/i.test(c)) return 'canceled';
@@ -7081,7 +7100,7 @@
           result = await fb.signInWithPopup(fb.auth, provider);
         } catch (e) {
           var code = classifyGoogleError(e);
-          return { ok: false, code: code, message: GOOGLE_ERR[code] || GOOGLE_ERR.failed };
+          return { ok: false, code: code, message: withGoogleDiagnostic(GOOGLE_ERR[code] || GOOGLE_ERR.failed, e) };
         }
         var user = result && result.user;
         if (!user || user.isAnonymous) {
@@ -40200,7 +40219,7 @@ function syncLikedStateToPosts() {
             }
             showToast((r && r.message) || "Couldn't sign in with Google. Please try again.");
           } catch (e) {
-            showToast("Couldn't sign in with Google. Please try again.");
+            showToast(withGoogleDiagnostic("Couldn't sign in with Google. Please try again.", e));
           } finally {
             window._pixlyGoogleBusy = false;
             btns.forEach((b) => { b.dataset.busy = ''; b.disabled = false; });
