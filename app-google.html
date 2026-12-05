@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Pixlynote - Google sign-in for the app</title>
+  <style>
+    html, body { margin: 0; min-height: 100%; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    body { background: linear-gradient(135deg, #8b5cf6 0%, #ec6fb8 55%, #22d3ee 100%); min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; }
+    .card { background: #fff; color: #1f2937; border-radius: 20px; padding: 28px 24px; max-width: 380px; width: 100%; box-shadow: 0 20px 50px rgba(0,0,0,.18); text-align: center; }
+    h1 { font-size: 20px; margin: 0 0 8px; }
+    p { font-size: 15px; line-height: 1.45; margin: 0 0 18px; color: #4b5563; }
+    button, a.btn { display: block; width: 100%; box-sizing: border-box; border: 0; border-radius: 999px; padding: 14px 18px; font-size: 16px; font-weight: 600; cursor: pointer; text-decoration: none; margin-top: 10px; }
+    .primary { background: #111827; color: #fff; }
+    .secondary { background: #f3f4f6; color: #111827; }
+    .hidden { display: none !important; }
+    .err { color: #b91c1c; font-size: 13px; margin-top: 12px; word-break: break-word; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1 id="title">Sign in with Google</h1>
+    <p id="text">Google sign-in didn't finish inside the Pixlynote app, so finish it here. You'll go straight back to the app.</p>
+    <button id="go" class="primary" type="button">Continue with Google</button>
+    <a id="back" class="btn primary hidden" href="#">Open Pixlynote</a>
+    <a id="cancel" class="btn secondary" href="#">Back to the app</a>
+    <div id="err" class="err hidden"></div>
+  </main>
+  <script type="module">
+    // Pixlynote Android app only. The app opens this page in the phone's browser when its own Google sheet fails.
+    // Signs in with Google exactly like the website (Firebase signInWithPopup), in a separate in-memory Firebase app so
+    // the website session in this browser is not touched, then hands the Google ID token back to the app with a
+    // package-pinned intent:// link (package=com.pixlynote.app): only the Pixlynote app can receive it, and the app
+    // only accepts it with the random state it created for this attempt.
+    const $ = (id) => document.getElementById(id);
+    const q = new URLSearchParams(location.search);
+    const state = q.get('state') || '';
+    const validState = /^[A-Za-z0-9_-]{16,64}$/.test(state);
+    // Keep the token out of history: drop the query from the address bar (the state alone is not secret anyway).
+    try { history.replaceState(null, '', location.pathname); } catch (e) {}
+
+    function appLink(params) {
+      const sp = new URLSearchParams(Object.assign({ state }, params));
+      return 'intent://google-auth?' + sp.toString() + '#Intent;scheme=com.pixlynote.app;package=com.pixlynote.app;end';
+    }
+    function showError(msg, code) {
+      const el = $('err');
+      el.textContent = msg + (code ? ' (' + code + ')' : '');
+      el.classList.remove('hidden');
+    }
+    function setCancel(code) { $('cancel').href = appLink({ error: code }); }
+
+    if (!validState) {
+      $('title').textContent = 'Open this from the Pixlynote app';
+      $('text').textContent = 'This page only finishes Google sign-in for the Pixlynote Android app. On a computer, sign in at pixlynote.com.';
+      $('go').classList.add('hidden');
+      $('cancel').href = 'https://pixlynote.com/';
+      $('cancel').textContent = 'Go to pixlynote.com';
+    } else {
+      setCancel('auth/popup-closed-by-user');
+    }
+
+    let fbp = null;
+    function loadFirebase() {
+      if (!fbp) {
+        fbp = Promise.all([
+          import('https://www.gstatic.com/firebasejs/13.2.0/firebase-app.js'),
+          import('https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js')
+        ]).then(([appMod, authMod]) => {
+          const app = appMod.initializeApp({
+            apiKey: 'AIzaSyBK8y0OJE3BNTDnvdfe9IbnOHpxswG-ag4',
+            authDomain: 'pixlynote.firebaseapp.com',
+            projectId: 'pixlynote',
+            messagingSenderId: '323043964005',
+            appId: '1:323043964005:web:e234bf695af43b8ff9428c'
+          }, 'pixly-app-google-bridge');
+          const auth = authMod.initializeAuth(app, {
+            persistence: authMod.inMemoryPersistence,
+            popupRedirectResolver: authMod.browserPopupRedirectResolver
+          });
+          return { auth, authMod };
+        });
+        fbp.catch(() => { fbp = null; });
+      }
+      return fbp;
+    }
+    if (validState) loadFirebase().catch(() => {});
+
+    $('go').addEventListener('click', async () => {
+      if (!validState) return;
+      $('err').classList.add('hidden');
+      $('go').disabled = true;
+      let fb;
+      try { fb = await loadFirebase(); } catch (e) {
+        $('go').disabled = false;
+        showError("Couldn't load Google sign-in. Check your connection and try again.", 'auth/network-request-failed');
+        setCancel('auth/network-request-failed');
+        return;
+      }
+      const { auth, authMod } = fb;
+      try {
+        const provider = new authMod.GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: 'select_account' });
+        const result = await authMod.signInWithPopup(auth, provider);
+        const cred = authMod.GoogleAuthProvider.credentialFromResult(result);
+        const idToken = cred && cred.idToken;
+        try { await authMod.signOut(auth); } catch (e) {}
+        if (!idToken) throw Object.assign(new Error('no token'), { code: 'auth/pixly-bridge-no-token' });
+        const href = appLink({ id_token: idToken });
+        $('title').textContent = 'Signed in';
+        $('text').textContent = 'Going back to Pixlynote\u2026 If nothing happens, tap Open Pixlynote.';
+        $('go').classList.add('hidden');
+        $('cancel').classList.add('hidden');
+        const back = $('back');
+        back.href = href;
+        back.classList.remove('hidden');
+        location.href = href;
+        // Clear the token from the page after a while; the app accepts it only once anyway.
+        setTimeout(() => { back.href = appLink({ error: 'auth/pixly-bridge-expired' }); }, 5 * 60 * 1000);
+      } catch (e) {
+        $('go').disabled = false;
+        const code = String((e && e.code) || 'auth/pixly-bridge-failed').replace(/[^a-z0-9\/_-]/gi, '').slice(0, 60);
+        if (/popup-closed-by-user|cancelled-popup-request|user-cancelled/.test(code)) {
+          showError('Google sign-in was canceled. Try again, or go back to the app.', '');
+          setCancel('auth/popup-closed-by-user');
+        } else if (/popup-blocked/.test(code)) {
+          showError('Your browser blocked the Google window. Allow pop-ups for pixlynote.com and try again.', code);
+          setCancel(code);
+        } else {
+          showError("Couldn't sign in with Google.", code);
+          setCancel(code);
+        }
+      }
+    });
+  </script>
+</body>
+</html>

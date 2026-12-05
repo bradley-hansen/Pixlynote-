@@ -22,6 +22,15 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- Google sign-in fallback: pixlynote.com/app-google.html hands the result back with a package-pinned
+                 intent:// link (package=com.pixlynote.app), so no other app can receive it. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="com.pixlynote.app" android:host="google-auth" />
+            </intent-filter>
+
         </activity>
 
         <!-- Push notifications (FCM): small status-bar icon, accent color, and the channel Pixlynote creates on first use. -->

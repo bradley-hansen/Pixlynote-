@@ -304,6 +304,8 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         // Must run before super.onCreate: swaps the launch theme for the app theme and fades the system splash into the overlay.
         SplashScreen splash = SplashScreen.installSplashScreen(this);
+        // Google sign-in fallback through the phone's browser (see PixlyGoogleBrowserPlugin).
+        registerPlugin(PixlyGoogleBrowserPlugin.class);
         splash.setOnExitAnimationListener(view -> view.getView().animate().alpha(0f).setDuration(160).withEndAction(view::remove).start());
         super.onCreate(savedInstanceState);
         showBoot();

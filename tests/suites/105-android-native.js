@@ -75,6 +75,7 @@ function capacitorMock() {
           if (cfg.google === 'cancel') return fail('USER_CANCELLED', 'Google Sign-In cancelled by user');
           if (cfg.google === 'network') return fail('', 'Google Sign-In failed: 7: NETWORK_ERROR');
           if (cfg.google === 'error') return fail('', 'Google Sign-In failed: [28444] Developer console is not set up correctly.');
+          if (cfg.google === 'reauth') return fail('', 'Google Sign-In failed: [16] Account reauth failed. The plugin cleared Credential Manager credential-selection state and retried once. See Logcat tag GoogleProvider for package, signingSha1, and webClientId.');
           if (cfg.google === 'notoken') return { provider: 'google', result: { responseType: 'online', idToken: null, accessToken: null, profile: {} } };
           return { provider: 'google', result: { responseType: 'online', idToken: cfg.googleIdToken, accessToken: null, profile: { email: 'g@example.com' } } };
         },
@@ -1307,7 +1308,286 @@ const PUSH_TRIGGER_TESTS = [
   }
 ];
 
+
+// ---------------------------------------------------------------- Google browser fallback (Android 1.0.2)
+// When the Android sheet fails (e.g. "[16] Account reauth failed" on the Play-signed app) the app opens
+// https://pixlynote.com/app-google.html in the browser and gets the Google ID token back on
+// com.pixlynote.app://google-auth?state=...&id_token=... (appUrlOpen). Fake PixlyGoogleBrowser plugin records open().
+async function installBrowserPlugin(p2, opts) {
+  await p2.evaluate((opts) => {
+    window.__browserOpens = [];
+    window.Capacitor.Plugins.PixlyGoogleBrowser = {
+      open: async (o) => {
+        window.__browserOpens.push(o.url);
+        if (opts.openFail) throw Object.assign(new Error('No browser on this phone.'), { code: 'no_browser' });
+        // The app goes to the background while the browser is up.
+        setTimeout(() => { const f = window.__capListeners['app:pause']; if (f) f({}); }, 10);
+      },
+      signing: async () => (opts.cert === 'bad' ? { certs: 1, registered: 0, allRegistered: false } : { certs: 1, registered: 1, allRegistered: true })
+    };
+  }, opts || {});
+}
+async function browserState(p2) {
+  return p2.evaluate(() => {
+    const u = (window.__browserOpens || [])[0] || '';
+    const m = /[?&]state=([A-Za-z0-9_-]+)/.exec(u);
+    return { url: u, state: m ? m[1] : '' };
+  });
+}
+async function sendReturn(p2, query, resume) {
+  await p2.evaluate(({ query, resume }) => {
+    if (resume) { const r = window.__capListeners['app:resume']; if (r) r({}); }
+    const f = window.__capListeners['app:appUrlOpen'];
+    if (f) f({ url: 'com.pixlynote.app://google-auth?' + query });
+  }, { query, resume: !!resume });
+}
+async function waitOpen(p2) {
+  await p2.waitForFunction(() => (window.__browserOpens || []).length > 0, null, { timeout: 8000 });
+}
+
+const GOOGLE_BROWSER_TESTS = [
+  {
+    name: 'Android app Google: [16] reauth failure finishes in the browser and signs in with the same Firebase credential',
+    accounts: ['signed-out'],
+    covers: ['handler:handleGoogleSignIn'],
+    async run({ page, h, a }) {
+      const p2 = await openNativePage(page);
+      try {
+        await h.seedAccountsStore(p2);
+        await h.installAppStubs(p2);
+        await h.openLoginForm(p2);
+        await installNativeGoogleFirebase(p2, { uid: 'google-uid-linked', email: 'reg.personal@example.test', uidIndex: 'reg_personal' });
+        await installBrowserPlugin(p2, {});
+        await p2.evaluate(() => { window.__nativeCfg.google = 'reauth'; });
+        await clearToast(p2);
+        await p2.click('#btn-login-google');
+        await waitOpen(p2);
+        const b = await browserState(p2);
+        a.ok(/^https:\/\/pixlynote\.com\/app-google\.html\?state=[A-Za-z0-9_-]{30,}&mode=signin$/.test(b.url), 'opens the bridge page: ' + b.url);
+        a.match(await toastText(p2), /Finishing Google sign-in in your browser.*code 16.*cert registered/i, 'tells the person what is happening (+ short diagnostic)');
+        const pending = await p2.evaluate(() => JSON.parse(localStorage.getItem('pixly_google_browser_pending') || 'null'));
+        a.ok(pending && pending.state === b.state, 'state saved for this attempt');
+        // A result with the wrong state is ignored.
+        await sendReturn(p2, 'state=' + 'x'.repeat(32) + '&id_token=aaa.bbb.ccc');
+        await tick(p2, 200);
+        a.equal(await p2.evaluate(() => !!(window.state && state.isLoggedIn)), false, 'wrong state ignored');
+        // The real result.
+        await sendReturn(p2, 'state=' + b.state + '&id_token=browser.id.token', true);
+        await p2.waitForFunction(() => window.state && state.isLoggedIn, null, { timeout: 8000 }).catch(() => {});
+        await tick(p2, 300);
+        const st = await p2.evaluate(() => ({ loggedIn: !!state.isLoggedIn, username: (state.currentUser && state.currentUser.username) || '' }));
+        a.ok(st.loggedIn, 'signed in');
+        a.equal(String(st.username).toLowerCase(), 'reg_personal', 'same linked Pixlynote account');
+        const log = await gLog(p2);
+        a.ok(log.includes('signInWithCredential:browser.id.token'), 'Firebase signInWithCredential with the token from the browser');
+        a.ok(!log.includes('POPUP'), 'no popup inside the app');
+        a.equal(await p2.evaluate(() => localStorage.getItem('pixly_google_browser_pending')), null, 'state used once');
+        const last = await p2.evaluate(() => window.pixlyNative.google.lastNativeError());
+        a.ok(last && /\[16\] Account reauth failed/.test(last.message) && last.cert === 'cert registered', 'native failure kept for diagnosis');
+        // Replaying the same result later does nothing.
+        a.equal(await p2.evaluate((s) => window.pixlyNative.google._browser.handleReturnUrl('com.pixlynote.app://google-auth?state=' + s + '&id_token=x.y.z'), b.state), false, 'replay refused');
+        a.equal((p2._errors || []).length, 0, 'no page errors: ' + (p2._errors || []).join(' | '));
+      } finally { await p2.close(); }
+    }
+  },
+  {
+    name: 'Android app Google: browser fallback cancel, error, timeout-free resume, open failure, and when it must not open',
+    accounts: ['signed-out'],
+    covers: [],
+    async run({ page, a }) {
+      const p2 = await openNativePage(page);
+      try {
+        // 1) Came back without finishing (browser closed): canceled, quietly.
+        await installNativeGoogleFirebase(p2, { uidIndex: 'reg_personal' });
+        await installBrowserPlugin(p2, { cert: 'bad' });
+        await p2.evaluate(() => { window.__nativeCfg.google = 'reauth'; });
+        let rp = p2.evaluate(() => window.pixlyGuard.signInWithGoogle());
+        await waitOpen(p2);
+        a.match(await toastText(p2), /cert not registered 0\/1/, 'cert mismatch shown in the short hint');
+        await tick(p2, 50);
+        await p2.evaluate(() => { const r = window.__capListeners['app:resume']; if (r) r({}); });
+        let r = await rp;
+        a.equal(r.code, 'canceled', 'back without a result = canceled');
+        a.equal(await p2.evaluate(() => !!window.firebase.auth.currentUser), false, 'nobody signed in');
+
+        // 2) The bridge page reports an error: failed, with browser code + plugin message in the diagnostic.
+        await installBrowserPlugin(p2, {});
+        rp = p2.evaluate(() => window.pixlyGuard.signInWithGoogle());
+        await waitOpen(p2);
+        let b = await browserState(p2);
+        await sendReturn(p2, 'state=' + b.state + '&error=auth/internal-error', true);
+        r = await rp;
+        a.equal(r.code, 'failed', 'bridge error = failed');
+        a.match(r.message, /Couldn't sign in with Google\. Please try again\. \(auth\/pixly-native-google-failed browser internal-error; cert registered; \[16\] Account reauth failed/, 'diagnostic keeps both errors: ' + r.message);
+        a.ok(!/eyJ|id_token/.test(r.message), 'no token in the message');
+
+        // 3) Bridge reports a cancel.
+        await installBrowserPlugin(p2, {});
+        rp = p2.evaluate(() => window.pixlyGuard.signInWithGoogle());
+        await waitOpen(p2);
+        b = await browserState(p2);
+        await sendReturn(p2, 'state=' + b.state + '&error=auth/popup-closed-by-user');
+        r = await rp;
+        a.equal(r.code, 'canceled', 'bridge cancel = canceled');
+
+        // 4) No browser on the phone.
+        await installBrowserPlugin(p2, { openFail: true });
+        r = await p2.evaluate(() => window.pixlyGuard.signInWithGoogle());
+        a.equal(r.code, 'failed', 'no browser = failed');
+        a.match(r.message, /browser no_browser/, 'diagnostic says why: ' + r.message);
+        a.equal(await p2.evaluate(() => localStorage.getItem('pixly_google_browser_pending')), null, 'no stale state');
+
+        // 5) A canceled sheet or no network does not open the browser.
+        for (const g of ['cancel', 'network']) {
+          await installBrowserPlugin(p2, {});
+          await p2.evaluate((g) => { window.__nativeCfg.google = g; }, g);
+          r = await p2.evaluate(() => window.pixlyGuard.signInWithGoogle());
+          a.equal((await browserState(p2)).url, '', g + ': browser not opened');
+          a.equal(r.code, g === 'cancel' ? 'canceled' : 'network', g + ': code unchanged');
+        }
+        // 6) Success on the sheet never opens the browser.
+        await installBrowserPlugin(p2, {});
+        await installNativeGoogleFirebase(p2, { uidIndex: 'reg_personal' });
+        await p2.evaluate(() => { window.__nativeCfg.google = 'ok'; window.__nativeCfg.googleIdToken = 'google-native-id-token'; });
+        r = await p2.evaluate(async () => { try { const c = await window.pixlyNative.google.credential(window.firebase, 'signin'); return c.idToken; } catch (e) { return 'ERR ' + e.code; } });
+        a.equal(r, 'google-native-id-token', 'sheet token used');
+        a.equal((await browserState(p2)).url, '', 'browser not opened');
+        a.equal((p2._errors || []).length, 0, 'no page errors: ' + (p2._errors || []).join(' | '));
+      } finally { await p2.close(); }
+    }
+  },
+  {
+    name: 'Android app Google: browser fallback for Account Info link, and result after an app restart',
+    accounts: ['signed-out'],
+    covers: [],
+    async run({ page, a }) {
+      const p2 = await openNativePage(page);
+      try {
+        await installNativeGoogleFirebase(p2, {});
+        await installBrowserPlugin(p2, {});
+        await p2.evaluate(() => { window.__nativeCfg.google = 'reauth'; window.firebase.auth.currentUser = { uid: 'uid-link', isAnonymous: false, providerData: [] }; });
+        const lp = p2.evaluate(async () => { try { const r = await window.pixlyNative.google.link(window.firebase, window.firebase.auth.currentUser); return !!(r && r.user); } catch (e) { return 'ERR ' + e.code; } });
+        await waitOpen(p2);
+        const b = await browserState(p2);
+        a.ok(/&mode=link$/.test(b.url), 'link mode in the bridge URL');
+        await sendReturn(p2, 'state=' + b.state + '&id_token=link.id.token', true);
+        a.equal(await lp, true, 'link resolves');
+        a.ok((await gLog(p2)).includes('linkWithCredential:uid-link:link.id.token'), 'linkWithCredential with the browser token');
+
+        // App restarted while the browser was open: result kept in memory, used on the next tap without the sheet.
+        await p2.evaluate(() => { localStorage.setItem('pixly_google_browser_pending', JSON.stringify({ state: 'restartstate_0123456789', at: Date.now() })); });
+        const ok = await p2.evaluate(() => window.pixlyNative.google._browser.handleReturnUrl('com.pixlynote.app://google-auth?state=restartstate_0123456789&id_token=cold.start.token'));
+        a.equal(ok, true, 'cold-start result accepted');
+        a.match(await toastText(p2), /Tap .Continue with Google. once more/, 'asks for one more tap');
+        await p2.evaluate(() => { window.__capCalls.length = 0; window.__nativeCfg.google = 'reauth'; });
+        const tok = await p2.evaluate(async () => (await window.pixlyNative.google.credential(window.firebase, 'signin')).idToken);
+        a.equal(tok, 'cold.start.token', 'stashed browser token used');
+        a.ok(!(await calls(p2)).some((x) => x.startsWith('google.login')), 'sheet not shown again');
+        // Malformed / foreign return URLs are refused.
+        const bad = await p2.evaluate(() => {
+          const f = window.pixlyNative.google._browser.parseReturn;
+          return [f('https://evil.com/google-auth?state=aaaaaaaaaaaaaaaaaaaa&id_token=a.b.c'), f('com.pixlynote.app://other?state=aaaaaaaaaaaaaaaaaaaa&id_token=a.b.c'),
+            f('com.pixlynote.app://google-auth?state=short&id_token=a.b.c'), f('com.pixlynote.app://google-auth?state=aaaaaaaaaaaaaaaaaaaa&id_token=not a jwt'),
+            f('com.pixlynote.app://google-auth?state=aaaaaaaaaaaaaaaaaaaa')];
+        });
+        a.ok(bad.every((x) => x === null), 'foreign or malformed returns refused');
+        a.equal((p2._errors || []).length, 0, 'no page errors: ' + (p2._errors || []).join(' | '));
+      } finally { await p2.close(); }
+    }
+  },
+  {
+    name: 'Android app Google: bridge page app-google.html (fake Firebase) hands the token back package-pinned',
+    accounts: ['signed-out'],
+    covers: [],
+    async run({ page, a }) {
+      const ctx = page.context();
+      const p3 = await ctx.newPage();
+      p3._errors = [];
+      p3.on('pageerror', (err) => p3._errors.push(String(err)));
+      const mode = { auth: 'ok' };
+      const appJs = 'export function initializeApp(c, n){ window.__bridgeInit = { c, n }; return { name: n }; }';
+      const authJs = [
+        'export const inMemoryPersistence = { type: "NONE" };',
+        'export const browserPopupRedirectResolver = {};',
+        'export function initializeAuth(app, o){ window.__bridgeAuthOpts = { persistence: o.persistence && o.persistence.type, app: app.name }; return { app }; }',
+        'export function GoogleAuthProvider(){ this.params = null; this.setCustomParameters = (p) => { this.params = p; }; }',
+        'GoogleAuthProvider.credentialFromResult = (r) => r && r._cred;',
+        'export async function signInWithPopup(auth, p){ window.__bridgePopup = p.params; const m = window.__bridgeMode || "ok";',
+        '  if (m === "cancel") throw Object.assign(new Error("closed"), { code: "auth/popup-closed-by-user" });',
+        '  if (m === "error") throw Object.assign(new Error("x"), { code: "auth/internal-error" });',
+        '  return { _cred: { idToken: "hdr.payload.sig" } }; }',
+        'export async function signOut(){ window.__bridgeSignedOut = true; }'
+      ].join('\n');
+      await p3.route(/gstatic\.com\/firebasejs\/13\.2\.0\/firebase-app\.js/, (r) => r.fulfill({ status: 200, contentType: 'text/javascript', headers: { 'Access-Control-Allow-Origin': '*' }, body: appJs }));
+      await p3.route(/gstatic\.com\/firebasejs\/13\.2\.0\/firebase-auth\.js/, (r) => r.fulfill({ status: 200, contentType: 'text/javascript', headers: { 'Access-Control-Allow-Origin': '*' }, body: authJs }));
+      // The intent:// navigation itself only works on Android; record it instead.
+      await p3.addInitScript(() => {
+        window.__navs = [];
+        const d = Object.getOwnPropertyDescriptor(Location.prototype, 'href');
+        try { Object.defineProperty(window.location, 'href', { set(v) { window.__navs.push(String(v)); }, get() { return d.get.call(window.location); } }); } catch (e) { window.__hrefPatchFailed = String(e); }
+      });
+      try {
+        const base = new URL('app-google.html', page.url()).toString().split('?')[0];
+        // Without a state: explains, no Google button.
+        await p3.goto(base, { waitUntil: 'domcontentloaded' });
+        a.equal(await p3.evaluate(() => document.getElementById('go').classList.contains('hidden')), true, 'no button without state');
+        // With a state: sign in, token goes into a package-pinned intent link.
+        const state = 'teststate_ABCDEFGHIJKLMNOP';
+        await p3.goto(base + '?state=' + state + '&mode=signin', { waitUntil: 'domcontentloaded' });
+        a.equal(await p3.evaluate(() => location.search), '', 'query removed from the address bar');
+        await p3.click('#go');
+        await p3.waitForFunction(() => !document.getElementById('back').classList.contains('hidden'), null, { timeout: 8000 });
+        const out = await p3.evaluate(() => ({ href: document.getElementById('back').getAttribute('href'), navs: window.__navs, init: window.__bridgeInit, opts: window.__bridgeAuthOpts, popup: window.__bridgePopup, so: !!window.__bridgeSignedOut, patch: window.__hrefPatchFailed || '' }));
+        a.equal(out.href, 'intent://google-auth?state=' + state + '&id_token=hdr.payload.sig#Intent;scheme=com.pixlynote.app;package=com.pixlynote.app;end', 'package-pinned return link');
+        if (!out.patch) a.ok(out.navs.includes(out.href), 'tries to return automatically');
+        a.equal(out.init.n, 'pixly-app-google-bridge', 'separate Firebase app (website session untouched)');
+        a.equal(out.init.c.authDomain, 'pixlynote.firebaseapp.com', 'same auth domain as the website');
+        a.equal(out.opts.persistence, 'NONE', 'in-memory persistence');
+        a.equal(out.popup && out.popup.prompt, 'select_account', 'asks which account');
+        a.ok(out.so, 'signed out of the bridge app afterwards');
+        // Cancel and error keep the page usable and give a "Back to the app" link with the code.
+        for (const m of ['cancel', 'error']) {
+          await p3.goto(base + '?state=' + state, { waitUntil: 'domcontentloaded' });
+          await p3.evaluate((m) => { window.__bridgeMode = m; }, m);
+          // Playwright's own click is swallowed after the earlier (aborted) intent:// navigation; a DOM click is the same tap.
+          await p3.evaluate(() => document.getElementById('go').click());
+          await p3.waitForFunction(() => !document.getElementById('err').classList.contains('hidden'), null, { timeout: 8000 });
+          const s = await p3.evaluate(() => ({ cancel: document.getElementById('cancel').getAttribute('href'), err: document.getElementById('err').textContent, disabled: document.getElementById('go').disabled }));
+          const want = m === 'cancel' ? 'auth%2Fpopup-closed-by-user' : 'auth%2Finternal-error';
+          a.equal(s.cancel, 'intent://google-auth?state=' + state + '&error=' + want + '#Intent;scheme=com.pixlynote.app;package=com.pixlynote.app;end', m + ': back link carries the code');
+          a.equal(s.disabled, false, m + ': can try again');
+          a.ok(!/hdr\.payload/.test(s.cancel), m + ': no token');
+        }
+        const html = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'app-google.html'), 'utf8');
+        a.ok(/<meta name="robots" content="noindex, nofollow">/.test(html), 'not indexed');
+        a.ok(!/console\.(log|info|warn)\([^)]*idToken/.test(html), 'token never logged');
+        a.equal((p3._errors || []).length, 0, 'no page errors: ' + (p3._errors || []).join(' | '));
+      } finally { await p3.close(); }
+    }
+  },
+  {
+    name: 'Android app Google: native fallback wiring (plugin allow-list, manifest filter, version 1.0.2)',
+    accounts: ['signed-out'],
+    covers: [],
+    async run({ a }) {
+      const fs = require('fs'), path = require('path');
+      const root = path.join(__dirname, '..', '..', 'native-app', 'android', 'app');
+      const java = fs.readFileSync(path.join(root, 'src/main/java/com/pixlynote/app/PixlyGoogleBrowserPlugin.java'), 'utf8');
+      const main = fs.readFileSync(path.join(root, 'src/main/java/com/pixlynote/app/MainActivity.java'), 'utf8');
+      const man = fs.readFileSync(path.join(root, 'src/main/AndroidManifest.xml'), 'utf8');
+      const gradle = fs.readFileSync(path.join(root, 'build.gradle'), 'utf8');
+      a.ok(/@CapacitorPlugin\(name = "PixlyGoogleBrowser"\)/.test(java), 'plugin name');
+      a.ok(/BRIDGE_ORIGIN = "https:\/\/pixlynote\.com"/.test(java) && /BRIDGE_PATH = "\/app-google\.html"/.test(java), 'opens only the bridge page');
+      a.ok(!/([0-9A-F]{2}:){19}[0-9A-F]{2}/i.test(java) && !/\b[0-9A-F]{40}\b/i.test(java), 'no SHA-1 fingerprints in source (hashes only)');
+      a.ok(/registerPlugin\(PixlyGoogleBrowserPlugin\.class\);[\s\S]{0,200}super\.onCreate/.test(main), 'registered before super.onCreate');
+      a.ok(/android:scheme="com\.pixlynote\.app" android:host="google-auth"/.test(man), 'return link filter');
+      a.ok(!/android:autoVerify|android:scheme="https"/.test(man), 'no https app link claimed (pixlynote.com still opens in the browser)');
+      a.ok(/versionCode 3\b/.test(gradle) && /versionName "1\.0\.2"/.test(gradle), 'versionCode 3 / 1.0.2');
+    }
+  }
+];
+
 module.exports = {
   name: 'Android app native pieces',
-  tests: [].concat(PUSH_TESTS, CAMERA_TESTS, GOOGLE_TESTS, PUSH_TRIGGER_TESTS)
+  tests: [].concat(PUSH_TESTS, CAMERA_TESTS, GOOGLE_TESTS, GOOGLE_BROWSER_TESTS, PUSH_TRIGGER_TESTS)
 };

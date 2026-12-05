@@ -50723,6 +50723,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
     var U = window.pixlyNative && window.pixlyNative._u;
     if (!U) return;
     var cap = U.cap, isNative = U.isNative, plugin = U.plugin, errText = U.errText, authError = U.authError, toast = U.toast;
+    var readJson = U.readJson, writeJson = U.writeJson;
     var GOOGLE_WEB_CLIENT_ID = '323043964005-imf5djhijui664kdpko0r4121vjimr32.apps.googleusercontent.com';
     // ---------------------------------------------------------------- Google sign-in
     var googleInit = null;
@@ -50737,12 +50738,167 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
     }
     function mapGoogleError(e) {
       var t = errText(e);
+      // Credential Manager reports "[16] Account reauth failed" as a cancellation type; it is a failure, not the person canceling.
+      if (/\[16\]|reauth failed/i.test(t)) return authError('auth/pixly-native-google-failed', 'Google sign-in did not finish on this phone.', e);
       if (/USER_CANCELLED|cancel/i.test(t)) return authError('auth/popup-closed-by-user', 'Google sign-in was canceled.', e);
       if (/network|offline|timed? ?out|unreachable|NETWORK_ERROR/i.test(t)) return authError('auth/network-request-failed', 'Could not reach Google.', e);
       return authError('auth/pixly-native-google-failed', 'Google sign-in did not finish on this phone.', e);
     }
+    // ---------------------------------------------------------------- Browser fallback
+    // When Android's Google sheet fails (e.g. "[16] Account reauth failed" on the Play-signed app), finish in the phone's
+    // browser: https://pixlynote.com/app-google.html signs in with Google like the website and hands the Google ID token
+    // back with a package-pinned link (com.pixlynote.app://google-auth?state=...). Same Firebase signInWithCredential, so
+    // it is the same Pixlynote account. The state is random per attempt and must match, so nothing else can inject a result.
+    var BRIDGE_URL = 'https://pixlynote.com/app-google.html';
+    var PENDING_KEY = 'pixly_google_browser_pending';
+    var PENDING_MAX_MS = 15 * 60 * 1000;
+    var browserWait = null;     // { state, resolve, reject, timer }
+    var browserStash = null;    // { idToken, at } when the app was restarted while the browser was open (memory only)
+    var lastNative = null;      // { message, cert } of the last native failure (for window.pixlyNative.google.lastNativeError)
+    var appListening = false;
+    function randomState() {
+      var a = new Uint8Array(24);
+      (window.crypto || window.msCrypto).getRandomValues(a);
+      var s = '';
+      for (var i = 0; i < a.length; i++) s += String.fromCharCode(a[i]);
+      return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+    function parseReturn(url) {
+      try {
+        var u = new URL(String(url || ''));
+        if (u.protocol !== 'com.pixlynote.app:' || u.hostname !== 'google-auth') return null;
+        var state = u.searchParams.get('state') || '';
+        if (!/^[A-Za-z0-9_-]{16,64}$/.test(state)) return null;
+        var idToken = u.searchParams.get('id_token') || '';
+        var error = u.searchParams.get('error') || '';
+        if (idToken && !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(idToken)) return null;
+        if (!idToken && !error) return null;
+        return { state: state, idToken: idToken, error: error.replace(/[^a-z0-9\/_-]/gi, '').slice(0, 60) };
+      } catch (e) { return null; }
+    }
+    function handleReturnUrl(url) {
+      var r = parseReturn(url);
+      if (!r) return false;
+      var pending = readJson(PENDING_KEY);
+      if (!pending || pending.state !== r.state || !(Date.now() - (pending.at || 0) < PENDING_MAX_MS)) return false;
+      writeJson(PENDING_KEY, null);
+      if (browserWait && browserWait.state === r.state) {
+        var w = browserWait; browserWait = null; clearTimeout(w.timer);
+        if (w.cancelTimer) clearTimeout(w.cancelTimer);
+        if (r.idToken) w.resolve(r.idToken); else w.reject(r.error || 'auth/pixly-browser-google-failed');
+        return true;
+      }
+      // The app was restarted while the browser was open: keep the result for the next tap (memory only, 10 minutes).
+      if (r.idToken) {
+        browserStash = { idToken: r.idToken, at: Date.now() };
+        toast('Google sign-in finished in your browser. Tap \u201cContinue with Google\u201d once more.');
+      }
+      return true;
+    }
+    function listenForReturn() {
+      if (appListening) return;
+      var a = plugin('App');
+      if (!a || typeof a.addListener !== 'function') return;
+      appListening = true;
+      try { var r = a.addListener('appUrlOpen', function (ev) { handleReturnUrl(ev && ev.url); }); if (r && typeof r.catch === 'function') r.catch(function () {}); } catch (e) {}
+      try {
+        // The app went to the background after the browser opened...
+        var r3 = a.addListener('pause', function () {
+          var w = browserWait;
+          if (!w || !w.opened) return;
+          w.paused = true;
+          if (w.cancelTimer) { clearTimeout(w.cancelTimer); w.cancelTimer = null; }
+        });
+        if (r3 && typeof r3.catch === 'function') r3.catch(function () {});
+        // ...and came back without a result (browser closed / Back): canceled, after a short grace for appUrlOpen.
+        var r2 = a.addListener('resume', function () {
+          var w = browserWait;
+          if (!w || !w.paused) return;
+          if (w.cancelTimer) clearTimeout(w.cancelTimer);
+          w.cancelTimer = setTimeout(function () {
+            if (browserWait === w) { browserWait = null; clearTimeout(w.timer); w.reject('auth/popup-closed-by-user'); }
+          }, 4000);
+        });
+        if (r2 && typeof r2.catch === 'function') r2.catch(function () {});
+      } catch (e) {}
+      try {
+        if (typeof a.getLaunchUrl === 'function') Promise.resolve(a.getLaunchUrl()).then(function (v) { if (v && v.url) handleReturnUrl(v.url); }, function () {});
+      } catch (e) {}
+    }
+    async function certStatus() {
+      try {
+        var b = plugin('PixlyGoogleBrowser');
+        if (!b || typeof b.signing !== 'function') return '';
+        var s = await b.signing();
+        if (!s || typeof s.certs !== 'number' || s.certs < 1) return '';
+        return s.allRegistered ? 'cert registered' : ('cert not registered ' + (s.registered || 0) + '/' + s.certs);
+      } catch (e) { return ''; }
+    }
+    function nativeMessage(e) {
+      var c = e && e.nativeCause;
+      return String((c && (c.message || c.errorMessage || c.code)) || (e && e.message) || '').replace(/^Google Sign-In failed:\s*/i, '').trim();
+    }
+    async function browserGoogleCredential(fb, mode, nativeErr) {
+      var b = plugin('PixlyGoogleBrowser');
+      var a = plugin('App');
+      if (!b || typeof b.open !== 'function' || !a) throw nativeErr;
+      listenForReturn();
+      var cert = await certStatus();
+      var nmsg = nativeMessage(nativeErr);
+      lastNative = { message: nmsg, cert: cert };
+      try { console.warn('[pixly google] native sign-in failed; using the browser.', nmsg, cert); } catch (e) {}
+      var short = (/\[(\d+)\]/.exec(nmsg) || [])[1];
+      var hint = [short ? 'code ' + short : '', cert].filter(Boolean).join(', ');
+      if (browserWait) { var old = browserWait; browserWait = null; clearTimeout(old.timer); old.reject('auth/cancelled-popup-request'); }
+      var state = randomState();
+      writeJson(PENDING_KEY, { state: state, at: Date.now() });
+      var wait = new Promise(function (resolve, reject) {
+        browserWait = { state: state, resolve: resolve, reject: reject, timer: setTimeout(function () {
+          if (browserWait && browserWait.state === state) { if (browserWait.cancelTimer) clearTimeout(browserWait.cancelTimer); browserWait = null; reject('auth/pixly-browser-google-timeout'); }
+        }, PENDING_MAX_MS) };
+      });
+      toast('Finishing Google sign-in in your browser\u2026' + (hint ? ' (' + hint + ')' : ''));
+      try {
+        if (browserWait && browserWait.state === state) browserWait.opened = true;
+        await b.open({ url: BRIDGE_URL + '?state=' + state + '&mode=' + (mode === 'link' ? 'link' : 'signin') });
+      } catch (e) {
+        if (browserWait && browserWait.state === state) { clearTimeout(browserWait.timer); browserWait = null; }
+        writeJson(PENDING_KEY, null);
+        wait.catch(function () {});
+        throw authError('auth/pixly-native-google-failed', 'Google sign-in did not finish on this phone.',
+          { message: 'browser ' + errText(e).trim().slice(0, 40) + '; ' + (cert ? cert + '; ' : '') + nmsg });
+      }
+      var idToken;
+      try {
+        idToken = await wait;
+      } catch (code) {
+        code = String(code || '');
+        if (/popup-closed-by-user|cancelled-popup-request|user-cancelled/i.test(code)) throw authError('auth/popup-closed-by-user', 'Google sign-in was canceled.');
+        if (/network-request-failed/i.test(code)) throw authError('auth/network-request-failed', 'Could not reach Google.');
+        throw authError('auth/pixly-native-google-failed', 'Google sign-in did not finish.',
+          { message: 'browser ' + code.replace(/^auth\//, '') + '; ' + (cert ? cert + '; ' : '') + nmsg });
+      }
+      return fb.GoogleAuthProvider.credential(idToken, null);
+    }
+
     // Shows Android's Google account sheet and returns a Firebase Google credential (ID token only).
-    async function nativeGoogleCredential(fb) {
+    // If the sheet fails (not canceled, not offline), finishes in the browser instead (see above).
+    async function nativeGoogleCredential(fb, mode) {
+      if (browserStash && Date.now() - browserStash.at < 10 * 60 * 1000 && fb && fb.GoogleAuthProvider) {
+        var st = browserStash; browserStash = null;
+        return fb.GoogleAuthProvider.credential(st.idToken, null);
+      }
+      browserStash = null;
+      try {
+        return await sheetGoogleCredential(fb);
+      } catch (e) {
+        if (e && e.code === 'auth/pixly-native-google-failed' && e.nativeCause && plugin('PixlyGoogleBrowser')) {
+          return browserGoogleCredential(fb, mode, e);
+        }
+        throw e;
+      }
+    }
+    async function sheetGoogleCredential(fb) {
       var p = plugin('SocialLogin');
       if (!p) throw authError('auth/operation-not-supported-in-this-environment', 'Native Google sign-in is not available.');
       if (!fb || !fb.GoogleAuthProvider || typeof fb.GoogleAuthProvider.credential !== 'function') {
@@ -50763,7 +50919,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
     }
     // Same contract as fb.signInWithPopup(auth, provider): resolves to a UserCredential, rejects with an auth/* code.
     async function googleSignIn(fb) {
-      var cred = await nativeGoogleCredential(fb);
+      var cred = await nativeGoogleCredential(fb, 'signin');
       if (typeof fb.signInWithCredential !== 'function') throw authError('auth/pixly-native-google-failed', 'Google sign-in is not ready.');
       var result = await fb.signInWithCredential(fb.auth, cred);
       try { Object.defineProperty(result, '_pixlyNativeCredential', { value: cred, enumerable: false }); } catch (e) {}
@@ -50771,12 +50927,17 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
     }
     // Same contract as fb.linkWithPopup(user, provider).
     async function googleLink(fb, user) {
-      var cred = await nativeGoogleCredential(fb);
+      var cred = await nativeGoogleCredential(fb, 'link');
       if (typeof fb.linkWithCredential !== 'function') throw authError('auth/pixly-native-google-failed', 'Google sign-in is not ready.');
       return fb.linkWithCredential(user, cred);
     }
 
-    window.pixlyNative.google = { active: googleActive, signIn: googleSignIn, link: googleLink, credential: nativeGoogleCredential };
+    window.pixlyNative.google = {
+      active: googleActive, signIn: googleSignIn, link: googleLink, credential: nativeGoogleCredential,
+      lastNativeError: function () { return lastNative; },
+      _browser: { parseReturn: parseReturn, handleReturnUrl: handleReturnUrl, pendingKey: PENDING_KEY }
+    };
+    if (isNative()) listenForReturn();
   })();
   </script>
 
