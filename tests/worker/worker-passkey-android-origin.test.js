@@ -1,7 +1,8 @@
 'use strict';
 // Passkeys in the Android app (WebView passkey mode): Credential Manager puts android:apk-key-hash:<base64url SHA-256 of the
 // signing cert> in clientDataJSON.origin. The Worker's DEFAULT origins (no PASSKEY_ORIGINS variable) must accept the website,
-// www, and exactly the debug + upload cert origins listed in assetlinks.json; any other android origin or site is bad_origin.
+// www, and exactly the debug + upload + Play app-signing cert origins listed in assetlinks.json; any other android origin or site is bad_origin.
+// When PK_BUILT is unset, these tests skip so `npm run test:rules` can run without a built Worker script.
 // Local Firestore + Auth emulators only; real WebAuthn crypto from a software authenticator.
 const { test, before } = require('node:test');
 const assert = require('node:assert');
@@ -13,6 +14,7 @@ const { DatabaseSync } = require('node:sqlite');
 
 const REPO = path.resolve(__dirname, '..', '..');
 const BUILT = process.env.PK_BUILT || '';
+const HAS_BUILT = !!(BUILT && fs.existsSync(BUILT));
 const PROJECT = 'demo-pixlynote-rules';
 const FS = 'http://' + (process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8085');
 const AUTH = 'http://' + (process.env.FIREBASE_AUTH_EMULATOR_HOST || '127.0.0.1:9099');
@@ -75,7 +77,7 @@ function assertion(a, challenge, uid, origin) {
 }
 
 before(async () => {
-  assert.ok(BUILT && fs.existsSync(BUILT), 'PK_BUILT=<built Worker script>');
+  if (!HAS_BUILT) return;
   const out = path.join(os.tmpdir(), 'worker-pk-origin-' + process.pid + '.mjs');
   fs.writeFileSync(out, fs.readFileSync(BUILT, 'utf8').replace(/import\s*\{\s*DurableObject\s*\}\s*from\s*["']cloudflare:workers["'];?/, 'class DurableObject { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }'));
   mod = await import('file://' + out);
@@ -86,14 +88,16 @@ before(async () => {
   freshGuard();
 });
 
-test('assetlinks origins: two certs (debug + upload), derived from the raw SHA-256 (base64url, unpadded)', () => {
-  assert.equal(APP_ORIGINS.length, 2);
+test('assetlinks origins: three certs (debug + upload + Play app-signing), derived from the raw SHA-256 (base64url, unpadded)', () => {
+  assert.equal(APP_ORIGINS.length, 3);
   assert.ok(APP_ORIGINS.includes('android:apk-key-hash:oj5FRzFSqlVMEiTUjFflRykeO272Kibb6oTkszXQ1bA'), 'debug');
   assert.ok(APP_ORIGINS.includes('android:apk-key-hash:lKF34VYaRb3a_Pv3zKQniO1PlQExCaVJCgOw2lTodSg'), 'upload');
+  const play = originOf(FPS.find((fp) => originOf(fp) !== 'android:apk-key-hash:oj5FRzFSqlVMEiTUjFflRykeO272Kibb6oTkszXQ1bA' && originOf(fp) !== 'android:apk-key-hash:lKF34VYaRb3a_Pv3zKQniO1PlQExCaVJCgOw2lTodSg'));
+  assert.ok(play && APP_ORIGINS.includes(play), 'play app-signing');
   assert.ok(APP_ORIGINS.every((o) => !o.endsWith('=')));
 });
 
-test('Passkey login with default origins: website, www and the two app cert origins sign in; unknown android origin, other site and a replayed/other-user case stay refused', async () => {
+test('Passkey login with default origins: website, www and the three app cert origins sign in; unknown android origin, other site and a replayed/other-user case stay refused', { skip: !HAS_BUILT }, async () => {
   freshGuard();
   const name = 'pk_android';
   const email = name + '.0123456789ab@users.pixlynote.app', pw = 'pixlynote_v1:pw-' + name;
@@ -119,10 +123,12 @@ test('Passkey login with default origins: website, www and the two app cert orig
     const r = await login(bad);
     assert.deepEqual([r.status, r.body.error, r.body.reason], [400, 'passkey_failed', 'bad_origin'], bad);
   }
-  // Accepted: website, www, debug cert, upload cert.
+  // Accepted: website, www, debug cert, upload cert, Play app-signing cert.
+  // Reset the per-uid/IP login limiter; three app origins plus the two website origins would otherwise trip it.
+  freshGuard();
   for (const good of ['https://pixlynote.com', 'https://www.pixlynote.com', ...APP_ORIGINS]) {
     const r = await login(good);
-    assert.equal(r.status, 200, good + ' ' + JSON.stringify(r.body));
+    assert.equal(r.status, 200, 'accepted origin failed: ' + JSON.stringify(r.body));
     assert.ok(r.body.customToken && r.body.uid === uid, good);
   }
   // A passkey registered from the app (Credential Manager origin) is accepted too.
