@@ -1,6 +1,6 @@
 'use strict';
 // Promote Post Worker (branch grokbot/showcase-promote): /promote/checkout, /stripe/webhook, /promote/impression,
-// /promote/stats. Firestore + Auth emulators only; Stripe is a fake in this file (no network, no real keys).
+// /promote/stats, /promote/eligibility. Firestore + Auth emulators only; Stripe is a fake in this file (no network, no real keys).
 const { test, before, beforeEach } = require('node:test');
 const assert = require('node:assert');
 const crypto = require('crypto');
@@ -583,4 +583,18 @@ t('exempt: an account not on the list (or removed from it) pays through Stripe',
   stripeCalls.length = 0;
   const r2 = await post('/promote/checkout', coBody({ amount: 5 }));
   assert.ok(!r2.body.free); assert.strictEqual(stripeCalls.length, 1);
+});
+
+t('eligibility: free-list accounts get {free:true}; others {free:false}; nothing is started', async () => {
+  await fsPut('promoteSettings/exempt', { usernames: ['alice'], updatedAt: 1, updatedBy: 'pixlynote' });
+  const yes = await post('/promote/eligibility', { username: 'alice', idToken: tokens.alice.idToken });
+  assert.strictEqual(yes.status, 200, JSON.stringify(yes.body));
+  assert.deepStrictEqual({ ok: yes.body.ok, free: yes.body.free }, { ok: true, free: true });
+  assert.strictEqual(stripeCalls.length, 0);
+  await notPromoted('posts/p1');
+  const no = await post('/promote/eligibility', { username: 'bob', idToken: tokens.bob.idToken });
+  assert.deepStrictEqual({ ok: no.body.ok, free: no.body.free }, { ok: true, free: false });
+  assert.strictEqual((await post('/promote/eligibility', { username: 'alice', idToken: 'x'.repeat(40) })).status, 401);
+  assert.strictEqual((await post('/promote/eligibility', { username: 'alice', idToken: tokens.bob.idToken })).body.error, 'not_owner');
+  await notPromoted('posts/p1');
 });

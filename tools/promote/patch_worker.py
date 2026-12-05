@@ -17,6 +17,9 @@ Routes added
 - POST /promote/impression {key, sid}  counts one view per browser session per promotion, with per-IP caps.
     The count lives in the Guard Durable Object and is written to Firestore every 10 views and at the end.
 - GET  /promote/stats?key= live {count, target, until, active} for the Insights drawer.
+- POST /promote/eligibility {username, idToken}
+    Same owner/delegate check as checkout, then promoteIsExempt. Returns {ok, free} and never starts a
+    promotion or contacts Stripe. The app uses this to show free wording on the Promote modal.
 
 Admin Promote Settings (t1044u)
 - Tiers: promoteSettings/tiers {tiers: [{price, hours, views} x4]} (public read, admin-only write). Checkout computes the
@@ -517,6 +520,28 @@ async function handlePromoteImpression(req, env, cors, body) {
   }
   return json({ ok: true, counted: true, count: h.count }, 200, cors);
 }
+async function handlePromoteFreeStatus(req, env, cors, body) {
+  if (!env.FIREBASE_SA_JSON && !env.AUTH_EMULATOR_BASE) return json({ ok: false, error: "auth_admin_unavailable" }, 503, cors);
+  const ip = req.headers.get("CF-Connecting-IP") || "unknown";
+  const rl = await env.GUARD.get(env.GUARD.idFromName("global")).hit([{ k: `promo:elig:ip:${ip}`, limit: 60, win: HOUR }]);
+  if (!rl.ok) return json({ ok: false, error: "rate_limited" }, 429, cors);
+  const username = normStripeUser(body && body.username);
+  if (!USER_RE.test(username)) return json({ ok: false, error: "invalid_username" }, 400, cors);
+  const uid = await verifyFirebaseIdToken(env, body && body.idToken);
+  if (!uid) return json({ ok: false, error: "sign_in_required" }, 401, cors);
+  let user;
+  try { user = await fsGetDocAdmin(env, "users/" + encodeURIComponent(username)); } catch (e) { return json({ ok: false, error: "lookup_failed" }, 502, cors); }
+  if (!user) return json({ ok: false, error: "no_account" }, 404, cors);
+  const ownerUid = fsVal(user.uid) || "";
+  if (!ownerUid || ownerUid !== uid) {
+    let delegatedBy = "";
+    try { delegatedBy = await promoteDelegateAllowed(env, username, uid); } catch (e) { return json({ ok: false, error: "lookup_failed" }, 502, cors); }
+    if (!delegatedBy) return json({ ok: false, error: "not_owner" }, 403, cors);
+  }
+  let exempt;
+  try { exempt = await promoteIsExempt(env, username); } catch (e) { return json({ ok: false, error: "lookup_failed" }, 502, cors); }
+  return json({ ok: true, free: !!exempt }, 200, cors);
+}
 async function handlePromoteStats(req, env, cors, url) {
   const key = String(url.searchParams.get("key") || "");
   if (!PROMOTE_KEY_RE.test(key)) return json({ ok: false, error: "invalid" }, 400, cors);
@@ -549,6 +574,7 @@ rep('      if (req.method !== "POST") return json({ error: "Method not allowed" 
 rep('      if (path === "/sync-subscription") return handleSyncSubscription(req, env, cors, body);',
     '      if (path === "/sync-subscription") return handleSyncSubscription(req, env, cors, body);\n'
     '      if (path === "/promote/checkout") return handlePromoteCheckout(req, env, cors, body);\n'
+    '      if (path === "/promote/eligibility") return handlePromoteFreeStatus(req, env, cors, body);\n'
     '      if (path === "/promote/impression") return handlePromoteImpression(req, env, cors, body);')
 
 # Guard: promotion counters (same SQLite Durable Object, free plan)
