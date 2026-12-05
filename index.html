@@ -7695,6 +7695,8 @@
               window.attachMyFollowersListener(state.currentUser.username);
             }
             try { if (window.pixlyTos) window.pixlyTos.recheck(true); } catch (eTos) {}
+            // Auth is verified now: (re)load the private birthday so the 18+ AI button and caption button are right at startup.
+            try { if (typeof refreshGeminiCaptionAccess === 'function') refreshGeminiCaptionAccess(); } catch (eBd) {}
             if (typeof loadExploreUserDirectory === 'function' && !window._exploreUserDir) {
               window._exploreUserDirLastFail = 0;
               loadExploreUserDirectory().catch(() => {});
@@ -23231,21 +23233,38 @@ function syncLikedStateToPosts() {
       try { updatePixlynoteAiVisibility(); } catch (eAi) {}
       return ok;
     }
+    // Loads the private birthday for the signed-in account so the 18+ AI button and the Gemini caption
+    // button are right straight after startup (not only after Edit profile is opened). On a cold start the
+    // session is restored before Firebase is ready, so this waits for Firebase and runs again then; it also
+    // runs again when Firebase Auth reports the signed-in user. While the birthday is unknown both stay
+    // hidden (never shown to someone who may be under 18). A failed read keeps them hidden and claims nothing.
+    window._pixlyBirthdayRefreshSeq = window._pixlyBirthdayRefreshSeq || 0;
     async function refreshGeminiCaptionAccess() {
-      window._pixlyBirthdayDocReadFailed = false;
-      const u = (state.isLoggedIn && state.currentUser && state.currentUser.username)
+      const seq = ++window._pixlyBirthdayRefreshSeq;
+      const nameNow = () => (state.isLoggedIn && state.currentUser && state.currentUser.username)
         ? (typeof normalizeUsername === 'function' ? normalizeUsername(state.currentUser.username) : String(state.currentUser.username).toLowerCase())
         : '';
-      if (u && window.firebaseReady && window.firebase && typeof window.firebase.getDoc === 'function' && typeof birthdayDocRef === 'function') {
+      const u = nameNow();
+      if (u && !(window.firebaseReady && window.firebase && typeof window.firebase.getDoc === 'function')) {
+        // Firebase is not up yet (cold start). Keep hidden for now and read as soon as it is ready.
+        window._pixlyBirthdayDocReadFailed = false;
+        updateGeminiCaptionButtonVisibility();
+        if (typeof window.whenFirebaseReady === 'function') {
+          window.whenFirebaseReady(function () {
+            if (seq === window._pixlyBirthdayRefreshSeq) refreshGeminiCaptionAccess();
+          });
+        }
+        return;
+      }
+      window._pixlyBirthdayDocReadFailed = false;
+      if (u && typeof birthdayDocRef === 'function') {
         const ref = birthdayDocRef(u);
         if (ref) {
           try {
             const snap = await window.firebase.getDoc(ref);
-            const cur = (state.isLoggedIn && state.currentUser && state.currentUser.username)
-              ? (typeof normalizeUsername === 'function' ? normalizeUsername(state.currentUser.username) : String(state.currentUser.username).toLowerCase())
-              : '';
-            if (cur !== u) {
-              updateGeminiCaptionButtonVisibility();
+            // A newer refresh or an account switch owns the result now.
+            if (seq !== window._pixlyBirthdayRefreshSeq || nameNow() !== u) {
+              if (nameNow() !== u) updateGeminiCaptionButtonVisibility();
               return;
             }
             const data = (snap && snap.exists && snap.exists()) ? (snap.data() || {}) : {};
@@ -23256,6 +23275,10 @@ function syncLikedStateToPosts() {
             }
             window._pixlyBirthdayDocReadFailed = false;
           } catch (e) {
+            if (seq !== window._pixlyBirthdayRefreshSeq || nameNow() !== u) {
+              if (nameNow() !== u) updateGeminiCaptionButtonVisibility();
+              return;
+            }
             window._pixlyBirthdayDocReadFailed = true;
           }
         }
