@@ -2869,7 +2869,7 @@
 
   <!-- MODAL 1: POST DETAIL / FULL PICTURE VIEW -->
   <div id="modal-post-detail" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm items-center justify-center p-2 sm:p-4" style="display: none;">
-    <div class="relative bg-white rounded-2xl overflow-y-auto max-w-4xl w-full max-h-[90vh] flex flex-col md:flex-row shadow-2xl" style="max-height: 90vh !important; overflow-y: auto !important; -webkit-overflow-scrolling: touch !important;">
+    <div id="post-detail-card" class="relative bg-white rounded-2xl overflow-y-auto max-w-4xl w-full max-h-[90vh] flex flex-col md:flex-row shadow-2xl" style="max-height: 90vh !important; overflow-y: auto !important; -webkit-overflow-scrolling: touch !important;">
       
       <!-- Close Button -->
       <button type="button" id="btn-close-post-modal" class="absolute top-3 right-3 z-20 bg-black/60 hover:bg-black text-white p-1.5 rounded-full transition">
@@ -2877,7 +2877,7 @@
       </button>
 
       <!-- Left Media Container -->
-      <div class="md:w-3/5 bg-black flex items-center justify-center relative select-none">
+      <div id="post-detail-media" class="md:w-3/5 bg-black flex items-center justify-center relative select-none">
         <img id="modal-post-img" src="" alt="Post media" class="w-full h-full max-h-[40vh] md:max-h-[85vh] object-contain">
         <!-- Floating double-click heart inside modal -->
         <div id="modal-heart-overlay" class="absolute inset-0 flex items-center justify-center pointer-events-none opacity-0">
@@ -2886,7 +2886,7 @@
       </div>
 
       <!-- Right Comments & Meta Sidebar -->
-      <div class="md:w-2/5 flex flex-col bg-white h-auto max-h-[50vh] md:max-h-[85vh] divide-y divide-neutral-100">
+      <div id="post-detail-sidebar" class="md:w-2/5 flex flex-col bg-white h-auto max-h-[50vh] md:max-h-[85vh] divide-y divide-neutral-100">
         
         <!-- Header -->
         <div id="post-detail-header" class="p-3.5 flex items-center justify-between">
@@ -2927,7 +2927,7 @@
         </div>
 
         <!-- Action Bar in Modal -->
-        <div class="p-3 bg-neutral-50/50 space-y-2">
+        <div id="post-detail-action-bar" class="p-3 bg-neutral-50/50 space-y-2">
           <div class="flex items-center justify-between">
             <div class="flex items-center space-x-3">
               <button type="button" id="btn-modal-like" class="text-neutral-700 hover:text-rose-600 transition">
@@ -41600,18 +41600,24 @@ function syncLikedStateToPosts() {
               notifyMentionsInText(text, { kind: 'comment', postId: post.id, postImage: post.image });
               window._lastLocalCommentsWriteTs = Date.now();
               window._commentsDirty = true;
+              var commentSavePending = false;
               if (typeof post.id === 'number' && post.id > 1000 && !String(post.id).startsWith('20') && window.firebaseReady && window.firebase) {
                 try {
                   const { db, doc, setDoc } = window.firebase;
-                  setDoc(doc(db, 'posts', String(post.id)), { comments: post.comments }, { merge: true }).catch(() => {});
-                } catch(e) {}
+                  commentSavePending = true;
+                  setDoc(doc(db, 'posts', String(post.id)), { comments: post.comments }, { merge: true })
+                    .then(function () { showToast('Comment posted!'); })
+                    .catch(function () { showToast("Couldn't post the comment. Try again."); });
+                } catch(e) {
+                  showToast("Couldn't post the comment. Try again.");
+                }
               }
               if (input) input.value = '';
               openPostDetailModal(post.id);
               renderFeed();
               if (typeof renderReplies === 'function') renderReplies();
               persistState();
-              showToast('Comment posted!');
+              if (!commentSavePending) showToast('Comment posted!');
             }
           });
         }
@@ -49179,6 +49185,59 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
     </div>
   </div>
 
+
+  <style id="post-detail-desktop-comments-css">
+    /* Desktop/laptop: photo left, comments right.
+       The offline utility sheet's .flex-col { flex-direction: column !important }
+       beats Tailwind's md:flex-row, so these rules are scoped and use !important.
+       Breakpoint matches the site's desktop layout (desk-columns at 1024px).
+       Phones, tablets under 1024px, and the Android app stay stacked. */
+    #modal-post-img { object-fit: contain !important; }
+    @media (min-width: 1024px) {
+      #post-detail-card {
+        flex-direction: row !important;
+        overflow: hidden !important;
+        max-height: 90vh !important;
+        align-items: stretch !important;
+      }
+      #post-detail-media {
+        width: 60% !important;
+        flex: 0 0 60% !important;
+        max-width: 60% !important;
+        min-width: 0 !important;
+        min-height: 0 !important;
+        max-height: 85vh !important;
+      }
+      #modal-post-img {
+        max-height: 85vh !important;
+        width: 100% !important;
+        height: 100% !important;
+        object-fit: contain !important;
+      }
+      #post-detail-sidebar {
+        width: 40% !important;
+        flex: 0 0 40% !important;
+        max-width: 40% !important;
+        min-width: 0 !important;
+        min-height: 0 !important;
+        max-height: 85vh !important;
+        height: auto !important;
+        display: flex !important;
+        flex-direction: column !important;
+      }
+      #post-detail-header,
+      #modal-ai-label-slot,
+      #post-detail-action-bar,
+      #modal-comment-form {
+        flex-shrink: 0 !important;
+      }
+      #modal-comments-list {
+        flex: 1 1 auto !important;
+        overflow-y: auto !important;
+        min-height: 0 !important;
+      }
+    }
+  </style>
   <style id="post-viewer-header-fit-css">
     /* Phone post viewer: if avatar + name + badges + Promote/Edit/Delete cannot
        share one row, wrap the actions onto the next line at full size.
