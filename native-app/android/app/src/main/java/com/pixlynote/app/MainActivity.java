@@ -222,6 +222,32 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    // ---- Picked / captured photos (Camera plugin) in shell mode ------------------------------------------------------
+    // The page runs at https://pixlynote.com, but Capacitor's own app origin is https://localhost, so the Camera plugin
+    // returns webPath = https://localhost/_capacitor_file_/... . Reading that from the page (fetch) is a cross-origin
+    // request and Capacitor's file route sends no Access-Control-Allow-Origin, so Chromium rejected it and a picked photo
+    // never reached the post composer. Grant exactly the page's own origin, on exactly that route, nothing else.
+    static final String FILE_ROUTE_APP_HOST = "localhost";
+    static final String FILE_ROUTE_PATH = "/_capacitor_file_/";
+    static final String FILE_ROUTE_CORS_ORIGIN = "https://" + SHELL_APP_HOST;
+
+    /** True for https://localhost/_capacitor_file_/... (Capacitor's local file proxy route). */
+    static boolean isFileRoute(String scheme, String host, String path) {
+        return "https".equalsIgnoreCase(scheme) && FILE_ROUTE_APP_HOST.equalsIgnoreCase(host)
+            && path != null && path.startsWith(FILE_ROUTE_PATH);
+    }
+
+    /** Adds the CORS grant for the page origin to a file-route response; every other response is returned untouched. */
+    static WebResourceResponse withFileRouteCors(Uri u, WebResourceResponse r) {
+        if (r == null || u == null || !isFileRoute(u.getScheme(), u.getHost(), u.getPath())) return r;
+        Map<String, String> h = new HashMap<>();
+        if (r.getResponseHeaders() != null) h.putAll(r.getResponseHeaders());
+        h.put("Access-Control-Allow-Origin", FILE_ROUTE_CORS_ORIGIN);
+        h.put("Vary", "Origin");
+        r.setResponseHeaders(h);
+        return r;
+    }
+
     private final class ShellWebViewClient extends BridgeWebViewClient {
         ShellWebViewClient(Bridge bridge) { super(bridge); }
 
@@ -231,7 +257,7 @@ public class MainActivity extends BridgeActivity {
             if (u != null && SHELL_APP_HOST.equalsIgnoreCase(u.getHost()) && u.getPath() != null && u.getPath().startsWith(BUNDLED_PREFIX)) {
                 return bundledResponse(u);
             }
-            return super.shouldInterceptRequest(view, request);
+            return withFileRouteCors(u, super.shouldInterceptRequest(view, request));
         }
 
         @Override
