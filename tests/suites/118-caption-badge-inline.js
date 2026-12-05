@@ -293,6 +293,7 @@ module.exports = {
       accounts: ['personal'],
       covers: ['handler:creatorStatusBadgesHtml', 'handler:authorStatusBadgesHtml'],
       async run({ page, h, a }) {
+        try {
         await seedBadgeFeed(page);
         for (const width of WIDTHS) {
           await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
@@ -323,6 +324,10 @@ module.exports = {
           assertLong(longBoth.modalComment, width + ' modal comment (long)');
 
           await closePost(page);
+        }
+        } finally {
+          try { await closePost(page); } catch (e) {}
+          try { await page.setViewportSize({ width: 390, height: 844 }); } catch (e) {}
         }
       }
     }
