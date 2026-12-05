@@ -457,6 +457,26 @@
     img { max-width: 100%; height: auto; display: block; object-cover: cover; }
     button { background: transparent; cursor: pointer; border: none; font-family: inherit; }
 
+    /* Username + verified check + associated-business logo stay on one inline row
+       in captions and comments. Tailwind preflight sets svg { display: block } and
+       the offline sheet sets img { display: block }, which otherwise puts each badge
+       on its own line in normal-flow text. Post headers already use flex rows. */
+    .author-status-badges {
+      display: inline-flex !important;
+      flex-direction: row !important;
+      align-items: center !important;
+      vertical-align: middle;
+      gap: 0.125rem;
+      flex-shrink: 0;
+    }
+    .author-status-badges svg,
+    .author-status-badges img {
+      width: 0.875rem !important;
+      height: 0.875rem !important;
+      max-width: none !important;
+      flex-shrink: 0;
+    }
+
     /* Bulletproof hiding and animation reset */
     #auth-view.hidden,
     #main-view.hidden,
@@ -27041,7 +27061,9 @@ function syncLikedStateToPosts() {
     }
     function creatorStatusBadgesHtml(creator) {
       const sc = (typeof showcaseBadgeHtmlFor === 'function') ? showcaseBadgeHtmlFor(creator) : '';
-      return creatorStatusBadgesHtmlBase(creator) + sc;
+      const inner = creatorStatusBadgesHtmlBase(creator) + sc;
+      if (!inner) return '';
+      return '<span class="author-status-badges inline-flex items-center align-middle gap-0.5 flex-shrink-0">' + inner + '</span>';
     }
     // Live photo of the associated business. Never COMMUNITY_IMAGES, the invitee's photo, or the grey silhouette.
     function isAssociatedBusinessAvatarUsable(a) {
