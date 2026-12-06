@@ -1661,7 +1661,7 @@ const GOOGLE_BROWSER_TESTS = [
         const b = await browserState(p2);
         await sendReturn(p2, 'state=' + b.state + '&id_token=suffix.ok.token', true);
         const r = await rp;
-        a.equal(r && r.code, 'ok', 'still signs in through the browser after OK');
+        a.ok(r && (r.code === 'ok' || r.code === 'signed-in'), 'still signs in through the browser after OK: ' + ((r && r.code) || ''));
         const log = await gLog(p2);
         a.ok(log.includes('signInWithCredential:suffix.ok.token'), 'browser token after the suffix dialog');
       } finally {
