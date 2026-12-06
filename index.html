@@ -3980,6 +3980,40 @@
     <button type="button" id="btn-menu-block" class="w-full text-left px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 cursor-pointer" role="menuitem">Block</button>
     <button type="button" id="btn-menu-mute" class="w-full text-left px-3 py-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-50 cursor-pointer" role="menuitem">Mute</button>
     <button type="button" id="btn-menu-info-about" class="w-full text-left px-3 py-2 text-xs font-semibold text-neutral-800 hover:bg-violet-50 cursor-pointer border-t border-neutral-100 mt-0.5" role="menuitem">Info &amp; About</button>
+    <button type="button" id="btn-menu-report" class="w-full text-left px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 cursor-pointer border-t border-neutral-100 mt-0.5" role="menuitem">Report</button>
+  </div>
+
+  <div id="modal-report-profile" role="dialog" aria-modal="true" aria-labelledby="report-profile-title" class="hidden fixed inset-0 bg-black/60 backdrop-blur-sm items-center justify-center p-4" style="display: none; z-index: 75;" onclick="if (event.target === this) closeReportProfileModal()">
+    <form id="form-report-profile" novalidate onsubmit="event.preventDefault(); submitProfileReport();" class="bg-white rounded-2xl max-w-sm w-full p-5 space-y-3 shadow-2xl border border-neutral-200">
+      <div class="flex items-center justify-between">
+        <h4 id="report-profile-title" class="text-sm font-bold text-neutral-900">Report account</h4>
+        <button type="button" id="btn-report-close" onclick="closeReportProfileModal()" class="p-1 text-neutral-400 hover:text-neutral-700 rounded-lg cursor-pointer" aria-label="Close">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <p id="report-profile-context" class="text-[11px] text-neutral-500">Tell us why you are reporting this account. Pixlynote support will review it.</p>
+      <label class="block text-[11px] font-semibold text-neutral-700">Reason
+        <select id="report-profile-reason" class="mt-1 w-full border border-neutral-200 rounded-lg px-2.5 py-2 text-xs bg-white focus:outline-none focus:border-violet-500">
+          <option value="">Choose a reason</option>
+          <option value="spam">Spam</option>
+          <option value="harassment">Harassment or hate</option>
+          <option value="impersonation">Impersonation</option>
+          <option value="underage">Under 13</option>
+          <option value="inappropriate">Inappropriate content</option>
+          <option value="other">Other</option>
+        </select>
+      </label>
+      <label class="block text-[11px] font-semibold text-neutral-700">Details (optional)
+        <textarea id="report-profile-details" rows="3" maxlength="2000" placeholder="Anything else we should know..." class="mt-1 w-full border border-neutral-200 rounded-lg px-2.5 py-2 text-xs focus:outline-none focus:border-violet-500 resize-none"></textarea>
+      </label>
+      <p id="report-profile-status" class="text-[11px] min-h-[1rem]" aria-live="polite"></p>
+      <a id="report-profile-mailto-link" href="mailto:support@pixlynote.com" class="hidden text-[11px] font-semibold text-violet-700 underline">Email support@pixlynote.com instead</a>
+      <div class="flex space-x-2 pt-1">
+        <button type="button" id="btn-report-cancel" onclick="closeReportProfileModal()" class="flex-1 py-2 text-xs font-semibold text-neutral-700 bg-neutral-100 hover:bg-neutral-200 rounded-lg transition cursor-pointer">Cancel</button>
+        <button type="submit" id="btn-report-send" class="flex-1 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition cursor-pointer disabled:opacity-50">Send report</button>
+      </div>
+      <p class="text-[10px] text-neutral-400">Sent to support@pixlynote.com with your @username. This does not block the account.</p>
+    </form>
   </div>
 
     <!-- PIXAI BOTTOM POPUP CHAT SHEET (PIXLYNOTE PIXAI) -->
@@ -14048,6 +14082,8 @@ function syncLikedStateToPosts() {
         if (m && !m.classList.contains('hidden')) closePostOptionsMenu();
         const f = document.getElementById('modal-submit-feedback');
         if (f && !f.classList.contains('hidden')) closeSubmitFeedbackModal();
+        const rp = document.getElementById('modal-report-profile');
+        if (rp && !rp.classList.contains('hidden') && typeof closeReportProfileModal === 'function') closeReportProfileModal();
         const d = document.getElementById('modal-delete-confirm');
         if (d && !d.classList.contains('hidden') && typeof cancelDeletePostConfirm === 'function') cancelDeletePostConfirm();
         const dn = document.getElementById('modal-delete-note-confirm');
@@ -16492,6 +16528,147 @@ function syncLikedStateToPosts() {
       });
     }
 
+    var PIXLY_REPORT_REASONS = {
+      spam: 'Spam',
+      harassment: 'Harassment or hate',
+      impersonation: 'Impersonation',
+      underage: 'Under 13',
+      inappropriate: 'Inappropriate content',
+      other: 'Other'
+    };
+    function reportProfileTarget() {
+      return viewedProfileUsername();
+    }
+    function closeReportProfileModal() {
+      const m = document.getElementById('modal-report-profile');
+      if (!m) return;
+      m.classList.add('hidden');
+      m.style.display = 'none';
+      const st = document.getElementById('report-profile-status');
+      if (st) { st.textContent = ''; st.className = 'text-[11px] min-h-[1rem]'; }
+      const link = document.getElementById('report-profile-mailto-link');
+      if (link) link.classList.add('hidden');
+      const send = document.getElementById('btn-report-send');
+      if (send) send.disabled = false;
+    }
+    function openReportProfileModal(username) {
+      const n = (typeof normalizeUsername === 'function')
+        ? normalizeUsername(username || reportProfileTarget() || '')
+        : String(username || reportProfileTarget() || '').replace(/^@/, '').toLowerCase();
+      const me = (typeof privacyOwner === 'function')
+        ? privacyOwner()
+        : (state.currentUser && state.currentUser.username ? String(state.currentUser.username).toLowerCase().replace(/^@/, '') : '');
+      const m = document.getElementById('modal-report-profile');
+      if (!m || !n) return false;
+      if (me && n === me) {
+        if (typeof showToast === 'function') showToast('You cannot report your own account.');
+        return false;
+      }
+      hideProfileMenus();
+      window._reportProfileUsername = n;
+      const ctx = document.getElementById('report-profile-context');
+      if (ctx) ctx.textContent = 'Tell us why you are reporting @' + n + '. Pixlynote support will review it.';
+      const reason = document.getElementById('report-profile-reason');
+      if (reason) reason.value = '';
+      const details = document.getElementById('report-profile-details');
+      if (details) details.value = '';
+      const st = document.getElementById('report-profile-status');
+      if (st) { st.textContent = ''; st.className = 'text-[11px] min-h-[1rem]'; }
+      const link = document.getElementById('report-profile-mailto-link');
+      if (link) link.classList.add('hidden');
+      const send = document.getElementById('btn-report-send');
+      if (send) send.disabled = false;
+      m.classList.remove('hidden');
+      m.style.display = 'flex';
+      return true;
+    }
+    function onMenuReportClick(e) {
+      if (e) { e.preventDefault(); e.stopPropagation(); }
+      const n = reportProfileTarget();
+      if (!n) return;
+      openReportProfileModal(n);
+    }
+    async function submitProfileReport() {
+      const n = (typeof normalizeUsername === 'function')
+        ? normalizeUsername(window._reportProfileUsername || reportProfileTarget() || '')
+        : String(window._reportProfileUsername || reportProfileTarget() || '').replace(/^@/, '').toLowerCase();
+      const me = (typeof privacyOwner === 'function')
+        ? privacyOwner()
+        : (state.currentUser && state.currentUser.username ? String(state.currentUser.username).toLowerCase().replace(/^@/, '') : '');
+      const st = document.getElementById('report-profile-status');
+      const send = document.getElementById('btn-report-send');
+      const link = document.getElementById('report-profile-mailto-link');
+      const reasonEl = document.getElementById('report-profile-reason');
+      const detailsEl = document.getElementById('report-profile-details');
+      const reason = String(reasonEl && reasonEl.value || '').trim();
+      const reasonLabel = PIXLY_REPORT_REASONS[reason] || '';
+      const details = String(detailsEl && detailsEl.value || '').trim().slice(0, 2000);
+      if (!n || (me && n === me)) {
+        if (st) { st.textContent = 'You cannot report this account.'; st.className = 'text-[11px] min-h-[1rem] text-rose-600'; }
+        return { ok: false, reason: 'self' };
+      }
+      if (!reason || !reasonLabel) {
+        if (st) { st.textContent = 'Please choose a reason.'; st.className = 'text-[11px] min-h-[1rem] text-rose-600'; }
+        return { ok: false, reason: 'no_reason' };
+      }
+      const profileUrl = (typeof buildProfileShareUrl === 'function') ? buildProfileShareUrl(n) : ('https://pixlynote.com/@' + encodeURIComponent(n));
+      const reporter = (typeof pixlyCurrentUserKey === 'function') ? pixlyCurrentUserKey() : (me || '');
+      let replyTo = '';
+      if (typeof feedbackAccountEmail === 'function') {
+        try { replyTo = feedbackAccountEmail() || ''; } catch (e) { replyTo = ''; }
+      }
+      const message = [
+        'Profile report: @' + n,
+        'Reason: ' + reasonLabel,
+        details ? ('Details: ' + details) : '',
+        'Profile: ' + profileUrl
+      ].filter(Boolean).join('\n');
+      const payload = {
+        to: PIXLY_SUPPORT_EMAIL,
+        category: 'safety',
+        message: message,
+        username: reporter,
+        postId: '',
+        postAuthor: n,
+        url: profileUrl
+      };
+      if (replyTo) payload.replyTo = replyTo;
+      if (send) send.disabled = true;
+      if (st) { st.textContent = 'Sending...'; st.className = 'text-[11px] min-h-[1rem] text-neutral-500'; }
+      let sent = false;
+      try {
+        if (typeof PIXLYNOTE_API_ENDPOINT === 'string' && PIXLYNOTE_API_ENDPOINT) {
+          const ctl = (typeof AbortController === 'function') ? new AbortController() : null;
+          const timer = ctl ? setTimeout(function () { ctl.abort(); }, 8000) : null;
+          const res = await fetch(PIXLYNOTE_API_ENDPOINT + '/support/feedback', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+            signal: ctl ? ctl.signal : undefined
+          });
+          if (timer) clearTimeout(timer);
+          const data = await res.json().catch(function () { return {}; });
+          sent = !!(res.ok && data && data.ok);
+        }
+      } catch (e) { sent = false; }
+      if (send) send.disabled = false;
+      if (sent) {
+        closeReportProfileModal();
+        if (typeof showToast === 'function') showToast('Thanks. We received your report of @' + n + '.');
+        return { ok: true, via: 'worker' };
+      }
+      const href = (typeof buildFeedbackMailto === 'function') ? buildFeedbackMailto(payload) : ('mailto:' + PIXLY_SUPPORT_EMAIL);
+      window._pixlyLastReportMailto = href;
+      if (link) { link.href = href; link.classList.remove('hidden'); }
+      if (st) { st.textContent = 'Opening your email app to send this to ' + PIXLY_SUPPORT_EMAIL + '.'; st.className = 'text-[11px] min-h-[1rem] text-amber-700'; }
+      if (typeof openMailtoFallback === 'function') openMailtoFallback(href);
+      return { ok: true, via: 'mailto' };
+    }
+    window.openReportProfileModal = openReportProfileModal;
+    window.closeReportProfileModal = closeReportProfileModal;
+    window.submitProfileReport = submitProfileReport;
+    window.onMenuReportClick = onMenuReportClick;
+
     function findContentByKindId(kind, id) {
       const sid = String(id);
       if (kind === 'note') {
@@ -16685,6 +16862,8 @@ function syncLikedStateToPosts() {
         if (e) { e.preventDefault(); e.stopPropagation(); }
         if (typeof openProfileInfoAbout === 'function') openProfileInfoAbout();
       });
+      const rpt = document.getElementById('btn-menu-report');
+      if (rpt) rpt.addEventListener('click', onMenuReportClick);
       document.addEventListener('click', function () { hideProfileMenus(); });
       window.addEventListener('resize', hideProfileMenus);
       const cfSearch = document.getElementById('ac-cf-search');
