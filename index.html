@@ -50881,22 +50881,68 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       return fb.GoogleAuthProvider.credential(idToken, null);
     }
 
-    // Shows Android's Google account sheet and returns a Firebase Google credential (ID token only).
-    // If the sheet fails (not canceled, not offline), finishes in the browser instead (see above).
+    // ---------------------------------------------------------------- Native Google sign-in screen (Android 1.0.3)
+    // Credential Manager's sheet runs an "AccountReauth" flow for accounts that already used this app (earlier
+    // debug/upload builds); on the Play-signed install that fails with "[16] Account reauth failed". Google's own
+    // sign-in screen (PixlyGoogleNative, play-services-auth) does not use that flow and returns an ID token for the same
+    // web client, so Firebase signInWithCredential gives the same account. After a [16] it is used directly for 30 days.
+    var CM_SKIP_KEY = 'pixly_google_cm_skip';
+    var CM_SKIP_MS = 30 * 24 * 60 * 60 * 1000;
+    function cmSkipped() {
+      var s = readJson(CM_SKIP_KEY);
+      return !!(s && typeof s.at === 'number' && Date.now() - s.at < CM_SKIP_MS);
+    }
+    async function interactiveGoogleCredential(fb) {
+      var g = plugin('PixlyGoogleNative');
+      var res;
+      try {
+        res = await g.signIn({ webClientId: GOOGLE_WEB_CLIENT_ID });
+      } catch (e) {
+        var code = String((e && e.code) || '').trim();
+        if (code === 'canceled') throw authError('auth/popup-closed-by-user', 'Google sign-in was canceled.', e);
+        if (code === 'network') throw authError('auth/network-request-failed', 'Could not reach Google.', e);
+        throw authError('auth/pixly-native-google-failed', 'Google sign-in did not finish on this phone.',
+          { message: 'gsi ' + (code || 'failed').replace(/[^a-z0-9_]/gi, '').slice(0, 30) });
+      }
+      if (!res || !res.idToken) throw authError('auth/pixly-native-google-failed', 'Google did not return a sign-in token.', { message: 'gsi no_token' });
+      return fb.GoogleAuthProvider.credential(res.idToken, null);
+    }
+    function joinCause(a, b) {
+      return { message: [nativeMessage(a), nativeMessage(b)].filter(Boolean).join('; ') };
+    }
+
+    // Returns a Firebase Google credential (ID token only). Order: Android's Google sheet (Credential Manager) ->
+    // Google's native sign-in screen -> the browser (last resort). Cancel or offline stops right there.
     async function nativeGoogleCredential(fb, mode) {
       if (browserStash && Date.now() - browserStash.at < 10 * 60 * 1000 && fb && fb.GoogleAuthProvider) {
         var st = browserStash; browserStash = null;
         return fb.GoogleAuthProvider.credential(st.idToken, null);
       }
       browserStash = null;
-      try {
-        return await sheetGoogleCredential(fb);
-      } catch (e) {
-        if (e && e.code === 'auth/pixly-native-google-failed' && e.nativeCause && plugin('PixlyGoogleBrowser')) {
-          return browserGoogleCredential(fb, mode, e);
+      var hasNative = !!plugin('PixlyGoogleNative');
+      var skipSheet = hasNative && cmSkipped();
+      var failure = null;
+      if (!skipSheet) {
+        try {
+          return await sheetGoogleCredential(fb);
+        } catch (e) {
+          if (!(e && e.code === 'auth/pixly-native-google-failed' && e.nativeCause)) throw e;
+          failure = e;
         }
-        throw e;
       }
+      if (hasNative) {
+        try {
+          var cred = await interactiveGoogleCredential(fb);
+          if (failure && /\[16\]|reauth failed/i.test(nativeMessage(failure))) writeJson(CM_SKIP_KEY, { at: Date.now(), why: '16' });
+          return cred;
+        } catch (e2) {
+          if (!(e2 && e2.code === 'auth/pixly-native-google-failed')) throw e2;
+          if (skipSheet) writeJson(CM_SKIP_KEY, null); // next time try the sheet again
+          failure = authError('auth/pixly-native-google-failed', 'Google sign-in did not finish on this phone.', joinCause(e2, failure));
+        }
+      }
+      if (failure && failure.nativeCause && plugin('PixlyGoogleBrowser')) return browserGoogleCredential(fb, mode, failure);
+      throw failure || authError('auth/pixly-native-google-failed', 'Google sign-in did not finish on this phone.');
     }
     async function sheetGoogleCredential(fb) {
       var p = plugin('SocialLogin');
@@ -50935,6 +50981,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
     window.pixlyNative.google = {
       active: googleActive, signIn: googleSignIn, link: googleLink, credential: nativeGoogleCredential,
       lastNativeError: function () { return lastNative; },
+      _cmSkipKey: CM_SKIP_KEY,
       _browser: { parseReturn: parseReturn, handleReturnUrl: handleReturnUrl, pendingKey: PENDING_KEY }
     };
     if (isNative()) listenForReturn();

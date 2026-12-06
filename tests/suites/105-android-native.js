@@ -1566,7 +1566,7 @@ const GOOGLE_BROWSER_TESTS = [
     }
   },
   {
-    name: 'Android app Google: native fallback wiring (plugin allow-list, manifest filter, version 1.0.2)',
+    name: 'Android app Google: native fallback wiring (plugin allow-list, manifest filter, version 1.0.3)',
     accounts: ['signed-out'],
     covers: [],
     async run({ a }) {
@@ -1582,12 +1582,169 @@ const GOOGLE_BROWSER_TESTS = [
       a.ok(/registerPlugin\(PixlyGoogleBrowserPlugin\.class\);[\s\S]{0,200}super\.onCreate/.test(main), 'registered before super.onCreate');
       a.ok(/android:scheme="com\.pixlynote\.app" android:host="google-auth"/.test(man), 'return link filter');
       a.ok(!/android:autoVerify|android:scheme="https"/.test(man), 'no https app link claimed (pixlynote.com still opens in the browser)');
-      a.ok(/versionCode 3\b/.test(gradle) && /versionName "1\.0\.2"/.test(gradle), 'versionCode 3 / 1.0.2');
+      a.ok(/versionCode 4\b/.test(gradle) && /versionName "1\.0\.3"/.test(gradle), 'versionCode 4 / 1.0.3');
+    }
+  }
+];
+
+// ---------------------------------------------------------------- Native Google sign-in screen (Android 1.0.3)
+// After Credential Manager's "[16] Account reauth failed", Google's own sign-in screen (PixlyGoogleNative,
+// play-services-auth) runs before the browser. Fake plugin: window.__gsi = { mode, calls }.
+async function installGsiPlugin(p2, mode, token) {
+  await p2.evaluate(({ mode, token }) => {
+    window.__gsi = { mode: mode || 'ok', calls: [] };
+    window.Capacitor.Plugins.PixlyGoogleNative = {
+      signIn: async (o) => {
+        window.__gsi.calls.push(o.webClientId);
+        const m = window.__gsi.mode;
+        const fail = (code, msg) => Promise.reject(Object.assign(new Error(msg), { code }));
+        if (m === 'cancel') return fail('canceled', 'Google sign-in was canceled.');
+        if (m === 'network') return fail('network', 'Google sign-in did not finish (7).');
+        if (m === 'dev10') return fail('developer_error_10', 'Google sign-in did not finish (10).');
+        if (m === 'notoken') return {};
+        return { idToken: token || 'gsi.id.token' };
+      }
+    };
+    try { localStorage.removeItem('pixly_google_cm_skip'); } catch (e) {}
+  }, { mode, token });
+}
+async function gsiCalls(p2) { return p2.evaluate(() => (window.__gsi && window.__gsi.calls.slice()) || []); }
+
+const GOOGLE_NATIVE_SCREEN_TESTS = [
+  {
+    name: 'Android app Google: [16] on the sheet -> Google native sign-in screen signs in directly (no browser), then skips the sheet next time',
+    accounts: ['signed-out'],
+    covers: ['handler:handleGoogleSignIn'],
+    async run({ page, h, a }) {
+      const p2 = await openNativePage(page);
+      try {
+        await h.seedAccountsStore(p2);
+        await h.installAppStubs(p2);
+        await h.openLoginForm(p2);
+        await installNativeGoogleFirebase(p2, { uid: 'google-uid-linked', email: 'reg.personal@example.test', uidIndex: 'reg_personal' });
+        await installBrowserPlugin(p2, {});
+        await installGsiPlugin(p2, 'ok', 'gsi.id.token');
+        await p2.evaluate(() => { window.__nativeCfg.google = 'reauth'; window.__capCalls.length = 0; });
+        await clearToast(p2);
+        await p2.click('#btn-login-google');
+        await p2.waitForFunction(() => window.state && state.isLoggedIn, null, { timeout: 8000 }).catch(() => {});
+        await tick(p2, 300);
+        const st = await p2.evaluate(() => ({ loggedIn: !!state.isLoggedIn, username: (state.currentUser && state.currentUser.username) || '', toast: ((document.getElementById('toast-text') || {}).textContent || '').trim() }));
+        a.ok(st.loggedIn, 'signed in');
+        a.equal(String(st.username).toLowerCase(), 'reg_personal', 'same linked Pixlynote account');
+        a.match(st.toast, /Welcome back, @reg_personal/i, 'normal success toast (no browser message)');
+        a.deepEqual(await gsiCalls(p2), ['323043964005-imf5djhijui664kdpko0r4121vjimr32.apps.googleusercontent.com'], 'native screen with the web client id');
+        a.equal((await browserState(p2)).url, '', 'browser not opened');
+        const log = await gLog(p2);
+        a.ok(log.includes('signInWithCredential:gsi.id.token'), 'Firebase signInWithCredential with the native-screen token');
+        a.ok(!log.includes('POPUP'), 'no popup');
+        const skip = await p2.evaluate(() => JSON.parse(localStorage.getItem('pixly_google_cm_skip') || 'null'));
+        a.ok(skip && skip.why === '16' && typeof skip.at === 'number', 'remembers to skip the failing sheet');
+        // Next sign-in: straight to the native screen, no Credential Manager double picker.
+        await p2.evaluate(() => { window.__capCalls.length = 0; });
+        const tok = await p2.evaluate(async () => (await window.pixlyNative.google.credential(window.firebase, 'signin')).idToken);
+        a.equal(tok, 'gsi.id.token', 'native-screen token');
+        a.ok(!(await calls(p2)).some((x) => x.startsWith('google.login')), 'sheet skipped');
+        a.equal((p2._errors || []).length, 0, 'no page errors: ' + (p2._errors || []).join(' | '));
+      } finally { await p2.close(); }
+    }
+  },
+  {
+    name: 'Android app Google: native screen cancel / offline / refusal, sheet success never uses it, skip expires',
+    accounts: ['signed-out'],
+    covers: [],
+    async run({ page, a }) {
+      const p2 = await openNativePage(page);
+      try {
+        await installNativeGoogleFirebase(p2, { uidIndex: 'reg_personal' });
+        // Cancel on the native screen: canceled, no browser, no skip flag.
+        await installBrowserPlugin(p2, {});
+        await installGsiPlugin(p2, 'cancel');
+        await p2.evaluate(() => { window.__nativeCfg.google = 'reauth'; });
+        let r = await p2.evaluate(() => window.pixlyGuard.signInWithGoogle());
+        a.equal(r.code, 'canceled', 'cancel = canceled');
+        a.equal((await browserState(p2)).url, '', 'cancel: browser not opened');
+        a.equal(await p2.evaluate(() => localStorage.getItem('pixly_google_cm_skip')), null, 'cancel: no skip flag');
+        // Offline.
+        await installBrowserPlugin(p2, {});
+        await installGsiPlugin(p2, 'network');
+        r = await p2.evaluate(() => window.pixlyGuard.signInWithGoogle());
+        a.equal(r.code, 'network', 'network = network');
+        a.equal((await browserState(p2)).url, '', 'network: browser not opened');
+        // Google refuses the app (DEVELOPER_ERROR 10): browser is the last resort, diagnostic carries both errors.
+        await installBrowserPlugin(p2, {});
+        await installGsiPlugin(p2, 'dev10');
+        const rp = p2.evaluate(() => window.pixlyGuard.signInWithGoogle());
+        await waitOpen(p2);
+        a.match(await toastText(p2), /Finishing Google sign-in in your browser.*code 16/, 'browser hint');
+        const b = await browserState(p2);
+        await sendReturn(p2, 'state=' + b.state + '&error=auth/internal-error', true);
+        r = await rp;
+        a.equal(r.code, 'failed', 'all three failed = failed');
+        a.match(r.message, /\(auth\/pixly-native-google-failed browser internal-error; cert registered; gsi developer_error_10; \[16\] Account reauth failed/, 'diagnostic: ' + r.message);
+        // Missing token from the native screen also falls through.
+        await installBrowserPlugin(p2, { openFail: true });
+        await installGsiPlugin(p2, 'notoken');
+        r = await p2.evaluate(() => window.pixlyGuard.signInWithGoogle());
+        a.equal(r.code, 'failed', 'no token = failed');
+        a.match(r.message, /gsi no_token/, 'diagnostic says no_token: ' + r.message);
+        // The sheet works: the native screen is never shown.
+        await installBrowserPlugin(p2, {});
+        await installGsiPlugin(p2, 'ok');
+        await p2.evaluate(() => { window.__nativeCfg.google = 'ok'; window.__nativeCfg.googleIdToken = 'google-native-id-token'; });
+        let tok = await p2.evaluate(async () => (await window.pixlyNative.google.credential(window.firebase, 'signin')).idToken);
+        a.equal(tok, 'google-native-id-token', 'sheet token');
+        a.deepEqual(await gsiCalls(p2), [], 'native screen not used');
+        // A setup error other than [16] (e.g. 28444) also gets the native screen, but no 30-day skip.
+        await p2.evaluate(() => { window.__nativeCfg.google = 'error'; });
+        tok = await p2.evaluate(async () => (await window.pixlyNative.google.credential(window.firebase, 'signin')).idToken);
+        a.equal(tok, 'gsi.id.token', 'native screen after 28444');
+        a.equal(await p2.evaluate(() => localStorage.getItem('pixly_google_cm_skip')), null, 'skip only after [16]');
+        // Skip flag set, native screen now fails: browser used and the flag is cleared (sheet tried again next time).
+        await installBrowserPlugin(p2, { openFail: true });
+        await installGsiPlugin(p2, 'dev10');
+        await p2.evaluate(() => { localStorage.setItem('pixly_google_cm_skip', JSON.stringify({ at: Date.now(), why: '16' })); window.__capCalls.length = 0; });
+        r = await p2.evaluate(() => window.pixlyGuard.signInWithGoogle());
+        a.equal(r.code, 'failed', 'failed');
+        a.ok(!(await calls(p2)).some((x) => x.startsWith('google.login')), 'sheet skipped while flagged');
+        a.equal((await browserState(p2)).url !== undefined, true, 'browser attempted');
+        a.equal(await p2.evaluate(() => localStorage.getItem('pixly_google_cm_skip')), null, 'flag cleared after a native-screen failure');
+        // Old skip flag (over 30 days): sheet is tried again.
+        await installGsiPlugin(p2, 'ok');
+        await p2.evaluate(() => { localStorage.setItem('pixly_google_cm_skip', JSON.stringify({ at: Date.now() - 31 * 864e5, why: '16' })); window.__capCalls.length = 0; window.__nativeCfg.google = 'ok'; });
+        tok = await p2.evaluate(async () => (await window.pixlyNative.google.credential(window.firebase, 'signin')).idToken);
+        a.equal(tok, 'google-native-id-token', 'sheet used again after 30 days');
+        // Account Info link uses the same order.
+        await installGsiPlugin(p2, 'ok', 'gsi.link.token');
+        await p2.evaluate(() => { window.__nativeCfg.google = 'reauth'; window.firebase.auth.currentUser = { uid: 'uid-link2', isAnonymous: false, providerData: [] }; });
+        const linked = await p2.evaluate(async () => { const res = await window.pixlyNative.google.link(window.firebase, window.firebase.auth.currentUser); return !!(res && res.user); });
+        a.ok(linked, 'link resolves');
+        a.ok((await gLog(p2)).includes('linkWithCredential:uid-link2:gsi.link.token'), 'linkWithCredential with the native-screen token');
+        a.equal((p2._errors || []).length, 0, 'no page errors: ' + (p2._errors || []).join(' | '));
+      } finally { await p2.close(); }
+    }
+  },
+  {
+    name: 'Android app Google: native sign-in screen wiring (plugin registered, play-services-auth, no fingerprints)',
+    accounts: ['signed-out'],
+    covers: [],
+    async run({ a }) {
+      const fs = require('fs'), path = require('path');
+      const root = path.join(__dirname, '..', '..', 'native-app', 'android', 'app');
+      const java = fs.readFileSync(path.join(root, 'src/main/java/com/pixlynote/app/PixlyGoogleNativePlugin.java'), 'utf8');
+      const main = fs.readFileSync(path.join(root, 'src/main/java/com/pixlynote/app/MainActivity.java'), 'utf8');
+      const gradle = fs.readFileSync(path.join(root, 'build.gradle'), 'utf8');
+      a.ok(/@CapacitorPlugin\(name = "PixlyGoogleNative"\)/.test(java), 'plugin name');
+      a.ok(/requestIdToken\(clientId\)/.test(java) && /getSignInIntent\(\)/.test(java), 'Google sign-in screen with an ID token for the web client');
+      a.ok(!/revokeAccess/.test(java), 'never revokes the account grant');
+      a.ok(/registerPlugin\(PixlyGoogleNativePlugin\.class\);[\s\S]{0,300}super\.onCreate/.test(main), 'registered before super.onCreate');
+      a.ok(/implementation 'com\.google\.android\.gms:play-services-auth:21\.4\.0'/.test(gradle), 'same play-services-auth as the social-login plugin');
+      a.ok(!/([0-9A-F]{2}:){19}[0-9A-F]{2}/i.test(java), 'no fingerprints');
     }
   }
 ];
 
 module.exports = {
   name: 'Android app native pieces',
-  tests: [].concat(PUSH_TESTS, CAMERA_TESTS, GOOGLE_TESTS, GOOGLE_BROWSER_TESTS, PUSH_TRIGGER_TESTS)
+  tests: [].concat(PUSH_TESTS, CAMERA_TESTS, GOOGLE_TESTS, GOOGLE_BROWSER_TESTS, GOOGLE_NATIVE_SCREEN_TESTS, PUSH_TRIGGER_TESTS)
 };

@@ -306,6 +306,8 @@ public class MainActivity extends BridgeActivity {
         SplashScreen splash = SplashScreen.installSplashScreen(this);
         // Google sign-in fallback through the phone's browser (see PixlyGoogleBrowserPlugin).
         registerPlugin(PixlyGoogleBrowserPlugin.class);
+        // Native Google sign-in screen when Credential Manager fails with [16] (see PixlyGoogleNativePlugin).
+        registerPlugin(PixlyGoogleNativePlugin.class);
         splash.setOnExitAnimationListener(view -> view.getView().animate().alpha(0f).setDuration(160).withEndAction(view::remove).start());
         super.onCreate(savedInstanceState);
         showBoot();
