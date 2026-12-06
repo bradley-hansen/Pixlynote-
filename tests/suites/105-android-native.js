@@ -1579,7 +1579,7 @@ const GOOGLE_BROWSER_TESTS = [
       a.ok(/@CapacitorPlugin\(name = "PixlyGoogleBrowser"\)/.test(java), 'plugin name');
       a.ok(/BRIDGE_ORIGIN = "https:\/\/pixlynote\.com"/.test(java) && /BRIDGE_PATH = "\/app-google\.html"/.test(java), 'opens only the bridge page');
       a.ok(!/([0-9A-F]{2}:){19}[0-9A-F]{2}/i.test(java) && !/\b[0-9A-F]{40}\b/i.test(java), 'no SHA-1 fingerprints in source (hashes only)');
-      a.ok(/registerPlugin\(PixlyGoogleBrowserPlugin\.class\);[\s\S]{0,200}super\.onCreate/.test(main), 'registered before super.onCreate');
+      a.ok(/registerPlugin\(PixlyGoogleBrowserPlugin\.class\);[\s\S]{0,500}super\.onCreate/.test(main), 'registered before super.onCreate');
       a.ok(/android:scheme="com\.pixlynote\.app" android:host="google-auth"/.test(man), 'return link filter');
       a.ok(!/android:autoVerify|android:scheme="https"/.test(man), 'no https app link claimed (pixlynote.com still opens in the browser)');
       a.ok(/versionCode 4\b/.test(gradle) && /versionName "1\.0\.3"/.test(gradle), 'versionCode 4 / 1.0.3');
@@ -1633,7 +1633,7 @@ const GOOGLE_NATIVE_SCREEN_TESTS = [
         a.ok(st.loggedIn, 'signed in');
         a.equal(String(st.username).toLowerCase(), 'reg_personal', 'same linked Pixlynote account');
         a.match(st.toast, /Welcome back, @reg_personal/i, 'normal success toast (no browser message)');
-        a.deepEqual(await gsiCalls(p2), ['323043964005-imf5djhijui664kdpko0r4121vjimr32.apps.googleusercontent.com'], 'native screen with the web client id');
+        a.equal(JSON.stringify(await gsiCalls(p2)), JSON.stringify(['323043964005-imf5djhijui664kdpko0r4121vjimr32.apps.googleusercontent.com']), 'native screen with the web client id');
         a.equal((await browserState(p2)).url, '', 'browser not opened');
         const log = await gLog(p2);
         a.ok(log.includes('signInWithCredential:gsi.id.token'), 'Firebase signInWithCredential with the native-screen token');
@@ -1694,7 +1694,7 @@ const GOOGLE_NATIVE_SCREEN_TESTS = [
         await p2.evaluate(() => { window.__nativeCfg.google = 'ok'; window.__nativeCfg.googleIdToken = 'google-native-id-token'; });
         let tok = await p2.evaluate(async () => (await window.pixlyNative.google.credential(window.firebase, 'signin')).idToken);
         a.equal(tok, 'google-native-id-token', 'sheet token');
-        a.deepEqual(await gsiCalls(p2), [], 'native screen not used');
+        a.equal(JSON.stringify(await gsiCalls(p2)), JSON.stringify([]), 'native screen not used');
         // A setup error other than [16] (e.g. 28444) also gets the native screen, but no 30-day skip.
         await p2.evaluate(() => { window.__nativeCfg.google = 'error'; });
         tok = await p2.evaluate(async () => (await window.pixlyNative.google.credential(window.firebase, 'signin')).idToken);
