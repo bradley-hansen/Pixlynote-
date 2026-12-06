@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+  <base href="/">
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <!-- Disable browser caching on GitHub Pages so updates load instantly -->
@@ -2282,8 +2283,9 @@
         </div>
 
         <div id="user-profile-not-found" class="hidden bg-white border border-neutral-200 rounded-2xl px-6 py-10 text-center shadow-xs">
-          <p class="text-lg font-bold text-neutral-900">Couldn't find this account</p>
+          <p class="text-lg font-bold text-neutral-900" id="user-profile-not-found-title">Couldn't find this account</p>
           <p class="mt-1 text-sm text-neutral-500" id="user-profile-not-found-name"></p>
+          <button type="button" id="user-profile-not-found-retry" class="hidden mt-4 px-4 py-2 text-xs font-bold text-neutral-700 bg-neutral-100 hover:bg-neutral-200 rounded-xl cursor-pointer">Try again</button>
         </div>
 
         <!-- Profile Header Container: Squircle Elevated Geometry -->
@@ -13889,22 +13891,64 @@ function syncLikedStateToPosts() {
         window.history.replaceState(Object.assign({}, (window.history && window.history.state) || {}, { pixlyProfile: '' }), document.title, dest);
       } catch (e2) {}
     }
-    function showUserProfileNotFound(username) {
+    var _profileLookupGen = 0;
+    function profileLookupUsername(username) {
+      return (typeof normalizeUsername === 'function')
+        ? normalizeUsername(username)
+        : String(username || '').replace(/^@/, '').trim().toLowerCase();
+    }
+    function viewerCanSeeDeactivatedProfile() {
+      try {
+        const me = (window.state && state.isLoggedIn && state.currentUser && state.currentUser.username) ? state.currentUser.username : '';
+        const n = profileLookupUsername(me);
+        if (n === 'pixlynote') return true;
+        if (typeof isOfficialAccountUsername === 'function' && isOfficialAccountUsername(n)) return true;
+      } catch (e) {}
+      return false;
+    }
+    function setUserProfileLookupStatus(username, mode) {
       const tab = document.getElementById('tab-user-profile');
       const panel = document.getElementById('user-profile-not-found');
+      const titleEl = document.getElementById('user-profile-not-found-title');
       const nameEl = document.getElementById('user-profile-not-found-name');
+      const retryEl = document.getElementById('user-profile-not-found-retry');
       const header = document.getElementById('user-profile-header-username');
-      const cleanU = (typeof normalizeUsername === 'function') ? normalizeUsername(username) : String(username || '').replace(/^@/, '');
-      if (tab) tab.classList.add('profile-not-found');
+      const cleanU = profileLookupUsername(username);
+      const modes = {
+        loading: { title: 'Looking up this account', sub: cleanU ? ('@' + cleanU) : '', retry: false },
+        missing: { title: "Couldn't find this account", sub: cleanU ? ('@' + cleanU) : '', retry: false },
+        unavailable: { title: "This account isn't available", sub: cleanU ? ('@' + cleanU) : '', retry: false },
+        error: { title: "We couldn't load this profile", sub: 'Check your connection and try again.', retry: true }
+      };
+      const m = modes[mode] || modes.missing;
+      if (tab) {
+        tab.classList.add('profile-not-found');
+        tab.setAttribute('data-profile-lookup', mode || 'missing');
+      }
       if (panel) panel.classList.remove('hidden');
-      if (nameEl) nameEl.textContent = cleanU ? ('@' + cleanU) : '';
+      if (titleEl) titleEl.textContent = m.title;
+      if (nameEl) nameEl.textContent = m.sub;
       if (header) header.textContent = cleanU || 'username';
+      if (retryEl) {
+        retryEl.classList.toggle('hidden', !m.retry);
+        retryEl.onclick = m.retry ? function () {
+          if (typeof viewUserProfile === 'function') viewUserProfile(cleanU, '', { fromUrl: true, replaceUrl: true });
+        } : null;
+      }
+    }
+    function showUserProfileNotFound(username) {
+      setUserProfileLookupStatus(username, 'missing');
     }
     function hideUserProfileNotFound() {
       const tab = document.getElementById('tab-user-profile');
       const panel = document.getElementById('user-profile-not-found');
-      if (tab) tab.classList.remove('profile-not-found');
+      const retryEl = document.getElementById('user-profile-not-found-retry');
+      if (tab) {
+        tab.classList.remove('profile-not-found');
+        tab.removeAttribute('data-profile-lookup');
+      }
       if (panel) panel.classList.add('hidden');
+      if (retryEl) { retryEl.classList.add('hidden'); retryEl.onclick = null; }
     }
     function applyProfileLocation() {
       const u = usernameFromProfilePath();
@@ -28590,41 +28634,71 @@ function syncLikedStateToPosts() {
     }
     function hydrateViewedAccountFromCloud(cleanU, renderCreatorNotes) {
       if (!cleanU) return;
-      const stillViewing = () => state.viewedCreator && normalizeUsername(state.viewedCreator.username) === cleanU;
+      const myGen = ++_profileLookupGen;
+      const stillViewing = () => myGen === _profileLookupGen && state.viewedCreator && normalizeUsername(state.viewedCreator.username) === cleanU;
+      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const mark = (mode) => {
+        if (typeof setUserProfileLookupStatus === 'function') setUserProfileLookupStatus(cleanU, mode);
+        else if (mode === 'missing' && typeof showUserProfileNotFound === 'function') showUserProfileNotFound(cleanU);
+      };
       const run = async () => {
         if (!stillViewing()) return;
-        if (!window.firebase || !window.firebase.db) return;
+        if (!window.firebase || !window.firebase.db || !window.firebase.getDoc || !window.firebase.doc) {
+          mark('error');
+          return;
+        }
         const { db, doc, getDoc, getDocs, collection, query, where } = window.firebase;
         let userData = null;
-        try {
-          if (getDoc && doc) {
+        let resolved = false;
+        let lastErr = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          if (!stillViewing()) return;
+          try {
             const snap = await getDoc(doc(db, 'users', cleanU));
+            lastErr = null;
             if (!stillViewing()) return;
-            if (snap && snap.exists()) {
-              const d = snap.data() || {};
-              userData = d;
-              if (d.deactivated === true) {
-                if (d.scheduledDeletionAt && Date.now() >= d.scheduledDeletionAt) {
-                  permanentlyDeleteAccount(cleanU);
-                  showToast(`@${cleanU} has been permanently deleted.`);
-                  if (typeof closeUserProfileModal === 'function') closeUserProfileModal();
-                  return;
-                }
-                showToast(`@${cleanU}'s account is currently deactivated.`);
-                if (typeof closeUserProfileModal === 'function') closeUserProfileModal();
-                return;
-              }
-              window._remoteUserProfilesCache = window._remoteUserProfilesCache || {};
-              window._remoteUserProfilesCache[cleanU] = d;
-              const wasMissing = !!(document.getElementById('tab-user-profile') && document.getElementById('tab-user-profile').classList.contains('profile-not-found'));
-              if (wasMissing && typeof viewUserProfile === 'function') {
-                viewUserProfile(cleanU, state.previousTab || '');
-                return;
-              }
-              if (typeof applyViewedProfileDoc === 'function') applyViewedProfileDoc(cleanU, d);
+            if (!snap || !snap.exists()) {
+              mark('missing');
+              resolved = true;
+              break;
             }
+            const d = snap.data() || {};
+            userData = d;
+            if (d.deactivated === true) {
+              if (d.scheduledDeletionAt && Date.now() >= d.scheduledDeletionAt) {
+                if (typeof permanentlyDeleteAccount === 'function') permanentlyDeleteAccount(cleanU);
+                if (typeof showToast === 'function') showToast(`@${cleanU} has been permanently deleted.`);
+                mark('unavailable');
+                return;
+              }
+              if (!viewerCanSeeDeactivatedProfile()) {
+                if (typeof showToast === 'function') showToast(`@${cleanU}'s account is currently deactivated.`);
+                mark('unavailable');
+                return;
+              }
+              if (typeof showToast === 'function') showToast(`@${cleanU}'s account is disabled and hidden from the public.`);
+            }
+            window._remoteUserProfilesCache = window._remoteUserProfilesCache || {};
+            window._remoteUserProfilesCache[cleanU] = d;
+            const wasMissing = !!(document.getElementById('tab-user-profile') && document.getElementById('tab-user-profile').classList.contains('profile-not-found'));
+            if (wasMissing && typeof viewUserProfile === 'function') {
+              viewUserProfile(cleanU, state.previousTab || '');
+              return;
+            }
+            if (typeof applyViewedProfileDoc === 'function') applyViewedProfileDoc(cleanU, d);
+            resolved = true;
+            break;
+          } catch (e) {
+            lastErr = e;
+            await wait(400 * (attempt + 1));
           }
-        } catch (e) {}
+        }
+        if (!stillViewing()) return;
+        if (lastErr && !resolved) {
+          mark('error');
+          return;
+        }
+        if (!userData) return;
         let collectionPosts = [];
         try {
           if (getDocs && collection && query && where) {
@@ -28648,10 +28722,17 @@ function syncLikedStateToPosts() {
           renderCreatorNotes(userData && Array.isArray(userData.notes) ? userData.notes : null);
         }
       };
-      if (window.firebaseReady && window.firebase) {
-        run();
+      const start = () => { if (stillViewing()) run(); };
+      if (window.firebaseReady && window.firebase && window.firebase.db) {
+        start();
       } else if (typeof whenFirebaseReady === 'function') {
-        whenFirebaseReady(() => { if (stillViewing()) run(); });
+        whenFirebaseReady(start);
+        setTimeout(function () {
+          if (!stillViewing()) return;
+          if (!(window.firebaseReady && window.firebase && window.firebase.db)) mark('error');
+        }, 12000);
+      } else {
+        mark('error');
       }
     }
 
@@ -28692,7 +28773,8 @@ function syncLikedStateToPosts() {
       if (fromUrl && typeof isLocallyKnownProfileUsername === 'function' && !isLocallyKnownProfileUsername(cleanU)) {
         closeFollowingModal();
         state.viewedCreator = { username: cleanU };
-        if (typeof showUserProfileNotFound === 'function') showUserProfileNotFound(cleanU);
+        if (typeof setUserProfileLookupStatus === 'function') setUserProfileLookupStatus(cleanU, 'loading');
+        else if (typeof showUserProfileNotFound === 'function') showUserProfileNotFound(cleanU);
         if (typeof setOwnerAvatarEditorVisible === 'function') setOwnerAvatarEditorVisible(false);
         switchMainTab('user-profile');
         if (typeof hydrateViewedAccountFromCloud === 'function') {

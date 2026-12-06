@@ -231,16 +231,46 @@ module.exports = {
         await shotWithUrlBar(page, 'desktop-other-profile-url.png', 'other profile');
 
         await loadAppPath(page, h, port, '/@zz_no_such_user_xyz');
+        const loadingOrMissing = await page.evaluate(() => ({
+          path: location.pathname,
+          mode: (document.getElementById('tab-user-profile') || {}).getAttribute('data-profile-lookup') || '',
+          title: (document.getElementById('user-profile-not-found-title') || {}).textContent || '',
+          label: (document.getElementById('user-profile-not-found-name') || {}).textContent || ''
+        }));
+        a.equal(loadingOrMissing.path, '/@zz_no_such_user_xyz', 'Unknown username keeps /@zz_no_such_user_xyz, got ' + loadingOrMissing.path);
+        a.ok(/Looking up this account|Couldn't find this account/.test(loadingOrMissing.title),
+          'Unknown username starts as looking-up or not-found, got ' + JSON.stringify(loadingOrMissing));
+        await page.evaluate(() => {
+          window.firebaseReady = true;
+          window.firebase = window.firebase || {};
+          window.firebase.db = window.firebase.db || { name: 'stub' };
+          window.firebase.doc = function (db, col, id) { return { col: col, id: id }; };
+          window.firebase.getDoc = async function () { return { exists: function () { return false; }, data: function () { return {}; } }; };
+          window.firebase.getDocs = async function () { return { forEach: function () {} }; };
+          window.firebase.collection = function () { return {}; };
+          window.firebase.query = function () { return {}; };
+          window.firebase.where = function () { return {}; };
+          var q = window._onFirebaseReadyQueue || [];
+          window._onFirebaseReadyQueue = [];
+          q.forEach(function (fn) { try { fn(); } catch (e) {} });
+          if (typeof viewUserProfile === 'function') viewUserProfile('zz_no_such_user_xyz', '', { fromUrl: true, replaceUrl: true });
+        });
+        await page.waitForFunction(() => {
+          const title = (document.getElementById('user-profile-not-found-title') || {}).textContent || '';
+          return /Couldn't find this account/i.test(title);
+        }, null, { timeout: 8000 });
         const missing = await page.evaluate(() => ({
           path: location.pathname,
           tab: state.activeTab,
+          mode: (document.getElementById('tab-user-profile') || {}).getAttribute('data-profile-lookup') || '',
           notFound: !!(document.getElementById('tab-user-profile') && document.getElementById('tab-user-profile').classList.contains('profile-not-found')),
+          title: (document.getElementById('user-profile-not-found-title') || {}).textContent || '',
           label: (document.getElementById('user-profile-not-found-name') || {}).textContent || '',
           panelHidden: (document.getElementById('user-profile-not-found') || {}).classList.contains('hidden')
         }));
-        a.equal(missing.path, '/@zz_no_such_user_xyz', 'Unknown username keeps /@zz_no_such_user_xyz, got ' + missing.path);
-        a.ok(missing.notFound || (missing.label.indexOf('zz_no_such_user_xyz') !== -1 && !missing.panelHidden),
-          'Unknown username shows the not-found state: ' + JSON.stringify(missing));
+        a.equal(missing.path, '/@zz_no_such_user_xyz', 'Unknown username keeps /@zz_no_such_user_xyz after lookup, got ' + missing.path);
+        a.ok(missing.notFound && /Couldn't find this account/i.test(missing.title) && missing.label.indexOf('zz_no_such_user_xyz') !== -1,
+          'Unknown username shows the not-found state after the lookup: ' + JSON.stringify(missing));
         await shotWithUrlBar(page, 'desktop-unknown-profile-url.png', 'unknown');
 
         // Reload own profile URL (session should still be in localStorage)
@@ -437,6 +467,121 @@ module.exports = {
         const tFail = await toastText(page);
         a.ok(/Copy this link: https:\/\/pixlynote\.com\/@reg_personal/.test(tFail.text),
           'Android copy failure shows the link, got ' + tFail.text);
+      }
+    },
+    {
+      name: 'Cold /@username lookup shows Looking up, then the profile, missing, or a load error — never a premature not-found',
+      accounts: ['personal'],
+      covers: ['handler:setUserProfileLookupStatus', 'handler:hydrateViewedAccountFromCloud', 'el:#user-profile-not-found-title', 'el:#user-profile-not-found-retry'],
+      async run({ page, h, a, account }) {
+        const port = Number(new URL(page.url()).port);
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await h.loadApp(page, { port });
+        await h.loginAs(page, account);
+
+        async function stubGetDoc(mode, data) {
+          await page.evaluate(({ mode, data }) => {
+            window.firebaseReady = true;
+            window.firebase = window.firebase || {};
+            window.firebase.db = window.firebase.db || { name: 'stub' };
+            window.firebase.doc = function (db, col, id) { return { col: col, id: id }; };
+            window.firebase.getDoc = async function (ref) {
+              window._pixlyGetDocCalls = (window._pixlyGetDocCalls || 0) + 1;
+              if (mode === 'throw') throw new Error('stub-network');
+              if (mode === 'missing') return { exists: function () { return false; }, data: function () { return {}; } };
+              const rec = data || { username: (ref && ref.id) || 'stub_user' };
+              return { exists: function () { return true; }, data: function () { return rec; } };
+            };
+            window.firebase.getDocs = async function () { return { forEach: function () {} }; };
+            window.firebase.collection = function () { return {}; };
+            window.firebase.query = function () { return {}; };
+            window.firebase.where = function () { return {}; };
+            var q = window._onFirebaseReadyQueue || [];
+            window._onFirebaseReadyQueue = [];
+            q.forEach(function (fn) { try { fn(); } catch (e) {} });
+          }, { mode, data });
+        }
+
+        function lookupState() {
+          return page.evaluate(() => {
+            const tab = document.getElementById('tab-user-profile');
+            const title = (document.getElementById('user-profile-not-found-title') || {}).textContent || '';
+            const name = (document.getElementById('user-profile-not-found-name') || {}).textContent || '';
+            const retry = document.getElementById('user-profile-not-found-retry');
+            const header = (document.getElementById('user-profile-header-username') || {}).textContent || '';
+            const uname = (document.getElementById('user-profile-username') || {}).textContent || '';
+            return {
+              path: location.pathname,
+              mode: (tab && tab.getAttribute('data-profile-lookup')) || '',
+              notFoundClass: !!(tab && tab.classList.contains('profile-not-found')),
+              title,
+              name,
+              retryShown: !!(retry && !retry.classList.contains('hidden')),
+              header: header.trim(),
+              uname: uname.trim()
+            };
+          });
+        }
+
+        // 1) Existing cloud user: show Looking up first, then the profile (not "Couldn't find").
+        await page.evaluate(() => { window.firebaseReady = false; });
+        await page.evaluate(() => {
+          if (typeof viewUserProfile === 'function') viewUserProfile('cloud_user_abc', '', { fromUrl: true, replaceUrl: true });
+        });
+        await page.waitForTimeout(80);
+        let st = await lookupState();
+        a.equal(st.path, '/@cloud_user_abc', 'Path stays /@cloud_user_abc, got ' + st.path);
+        a.ok(st.mode === 'loading' && /Looking up this account/i.test(st.title), 'Shows Looking up this account before the cloud returns: ' + JSON.stringify(st));
+        a.ok(!/Couldn't find this account/i.test(st.title), 'Does not claim the account is missing while still looking it up');
+        await stubGetDoc('exists', { username: 'cloud_user_abc', fullName: 'Cloud User' });
+        await page.evaluate(() => {
+          if (typeof viewUserProfile === 'function') viewUserProfile('cloud_user_abc', '', { fromUrl: true, replaceUrl: true });
+        });
+        await page.waitForFunction(() => {
+          const tab = document.getElementById('tab-user-profile');
+          return tab && !tab.classList.contains('profile-not-found');
+        }, null, { timeout: 8000 });
+        st = await lookupState();
+        a.ok(!st.notFoundClass, 'Existing cloud user is not left on the not-found panel: ' + JSON.stringify(st));
+        a.ok(/cloud_user_abc/i.test(st.header + ' ' + st.uname), 'Existing cloud user profile is shown, got ' + JSON.stringify(st));
+
+        // 2) Missing cloud user: ends on Couldn't find this account.
+        await stubGetDoc('missing');
+        await page.evaluate(() => {
+          if (typeof viewUserProfile === 'function') viewUserProfile('zz_really_missing_user', '', { fromUrl: true, replaceUrl: true });
+        });
+        await page.waitForFunction(() => /Couldn't find this account/i.test((document.getElementById('user-profile-not-found-title') || {}).textContent || ''), null, { timeout: 8000 });
+        st = await lookupState();
+        a.ok(st.mode === 'missing' && /zz_really_missing_user/.test(st.name), 'Missing user is not-found after lookup: ' + JSON.stringify(st));
+
+        // 3) Lookup failure: honest load error and Try again, not "Couldn't find".
+        await stubGetDoc('throw');
+        await page.evaluate(() => {
+          window._pixlyGetDocCalls = 0;
+          if (typeof viewUserProfile === 'function') viewUserProfile('cloud_user_retry', '', { fromUrl: true, replaceUrl: true });
+        });
+        await page.waitForFunction(() => /couldn't load this profile/i.test((document.getElementById('user-profile-not-found-title') || {}).textContent || ''), null, { timeout: 8000 });
+        st = await lookupState();
+        a.ok(st.mode === 'error' && st.retryShown, 'Failed lookup shows a load error with Try again: ' + JSON.stringify(st));
+        a.ok(!/Couldn't find this account/i.test(st.title), 'Failed lookup does not claim the account is missing');
+        await stubGetDoc('exists', { username: 'cloud_user_retry', fullName: 'Retry User' });
+        await page.click('#user-profile-not-found-retry');
+        await page.waitForFunction(() => {
+          const tab = document.getElementById('tab-user-profile');
+          return tab && !tab.classList.contains('profile-not-found');
+        }, null, { timeout: 8000 });
+        st = await lookupState();
+        a.ok(!st.notFoundClass && /cloud_user_retry/i.test(st.header + ' ' + st.uname), 'Try again loads the profile once the lookup succeeds: ' + JSON.stringify(st));
+
+        // 4) Deactivated cloud user: "isn't available" for a regular viewer (not "Couldn't find").
+        await stubGetDoc('exists', { username: 'hidden_user_terms', deactivated: true, deactivationReason: 'terms' });
+        await page.evaluate(() => {
+          if (typeof viewUserProfile === 'function') viewUserProfile('hidden_user_terms', '', { fromUrl: true, replaceUrl: true });
+        });
+        await page.waitForFunction(() => /isn't available/i.test((document.getElementById('user-profile-not-found-title') || {}).textContent || ''), null, { timeout: 8000 });
+        st = await lookupState();
+        a.ok(st.mode === 'unavailable' && /hidden_user_terms/.test(st.name), 'Deactivated account is marked unavailable: ' + JSON.stringify(st));
+        a.ok(!/Couldn't find this account/i.test(st.title), 'Deactivated account is not described as missing');
       }
     }
   ]
