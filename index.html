@@ -645,6 +645,10 @@
     }
 
     #toast { z-index: 80 !important; }
+    #popover-share-profile { z-index: 70; }
+    #tab-user-profile.profile-not-found > :not(#user-profile-topbar):not(#user-profile-not-found) {
+      display: none !important;
+    }
     /* Toast visibility must not depend on the Tailwind CDN having generated opacity-0 / opacity-100 yet (it builds its
        CSS in the browser, and on a slow phone that build lags): these ID rules key off the same two class names. */
     #toast { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.25s ease, visibility 0s linear 0.25s; touch-action: none; }
@@ -916,6 +920,65 @@
 
 
   <!-- Toast Notification Container -->
+  <div id="popover-share-profile" class="hidden fixed inset-0 z-[70] flex items-end sm:items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="share-profile-title" style="display: none;">
+    <div id="share-profile-backdrop" class="absolute inset-0 bg-black/30"></div>
+    <div id="share-profile-card" class="relative w-full max-w-[360px] bg-white rounded-3xl shadow-2xl border border-neutral-100 p-4 sm:p-5">
+      <div class="flex items-center justify-between mb-3">
+        <h2 id="share-profile-title" class="text-base font-bold text-neutral-900">Share profile</h2>
+        <button type="button" id="btn-share-profile-close" class="p-1 rounded-full text-neutral-400 hover:text-neutral-700 hover:bg-neutral-100 transition cursor-pointer" aria-label="Close">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="flex items-center gap-2 bg-neutral-50 border border-neutral-200 rounded-2xl pl-3 pr-1 py-1">
+        <input id="share-profile-link-input" type="text" readonly value="" class="flex-1 min-w-0 bg-transparent text-xs sm:text-sm text-neutral-700 truncate focus:outline-none cursor-text" aria-label="Profile link">
+        <button type="button" id="btn-share-profile-copy-field" class="flex-shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-semibold transition cursor-pointer">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" stroke-width="2"></rect><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 15V5a2 2 0 012-2h10"/></svg>
+          <span>Copy</span>
+        </button>
+      </div>
+      <div class="border-t border-neutral-200 my-4"></div>
+      <div id="share-profile-targets" class="grid grid-cols-3 gap-x-2 gap-y-4">
+        <button type="button" id="btn-share-profile-copy-link" class="flex flex-col items-center gap-1.5 cursor-pointer bg-transparent border-0 p-0">
+          <span class="w-14 h-14 rounded-2xl bg-sky-500 text-white flex items-center justify-center shadow-sm">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"/></svg>
+          </span>
+          <span class="text-[11px] font-medium text-neutral-700 text-center leading-tight">Copy Link</span>
+        </button>
+        <button type="button" id="btn-share-profile-messages" class="flex flex-col items-center gap-1.5 cursor-pointer bg-transparent border-0 p-0">
+          <span class="w-14 h-14 rounded-2xl bg-emerald-500 text-white flex items-center justify-center shadow-sm">
+            <svg class="w-6 h-6" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 2H4a2 2 0 00-2 2v18l4-4h14a2 2 0 002-2V4a2 2 0 00-2-2z"/></svg>
+          </span>
+          <span class="text-[11px] font-medium text-neutral-700 text-center leading-tight">Messages</span>
+        </button>
+        <button type="button" id="btn-share-profile-x" class="flex flex-col items-center gap-1.5 cursor-pointer bg-transparent border-0 p-0">
+          <span class="w-14 h-14 rounded-2xl bg-black text-white flex items-center justify-center shadow-sm">
+            <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-4.714-6.231-5.401 6.231H2.744l7.727-8.835L1.254 2.25H8.08l4.253 5.622L18.244 2.25zm-1.161 17.52h1.833L7.084 4.126H5.117L17.083 19.77z"/></svg>
+          </span>
+          <span class="text-[11px] font-medium text-neutral-700 text-center leading-tight">X (Twitter)</span>
+        </button>
+        <button type="button" id="btn-share-profile-facebook" class="flex flex-col items-center gap-1.5 cursor-pointer bg-transparent border-0 p-0">
+          <span class="w-14 h-14 rounded-2xl text-white flex items-center justify-center shadow-sm" style="background:#1877F2">
+            <svg class="w-7 h-7" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12.07C22 6.5 17.52 2 12 2S2 6.5 2 12.07c0 5.02 3.66 9.18 8.44 9.93v-7.02H7.9v-2.91h2.54V9.84c0-2.5 1.49-3.89 3.77-3.89 1.09 0 2.24.2 2.24.2v2.46h-1.26c-1.24 0-1.63.77-1.63 1.56v1.87h2.78l-.44 2.91h-2.34V22c4.78-.75 8.44-4.91 8.44-9.93z"/></svg>
+          </span>
+          <span class="text-[11px] font-medium text-neutral-700 text-center leading-tight">Facebook</span>
+        </button>
+        <button type="button" id="btn-share-profile-email" class="flex flex-col items-center gap-1.5 cursor-pointer bg-transparent border-0 p-0">
+          <span class="w-14 h-14 rounded-2xl bg-neutral-200 text-neutral-700 flex items-center justify-center shadow-sm">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
+          </span>
+          <span class="text-[11px] font-medium text-neutral-700 text-center leading-tight">Email</span>
+        </button>
+        <button type="button" id="btn-share-profile-whatsapp" class="flex flex-col items-center gap-1.5 cursor-pointer bg-transparent border-0 p-0">
+          <span class="w-14 h-14 rounded-2xl text-white flex items-center justify-center shadow-sm" style="background:#25D366">
+            <svg class="w-7 h-7" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.52 3.48A11.86 11.86 0 0012.06 0C5.5 0 .16 5.34.16 11.9c0 2.1.55 4.15 1.6 5.96L0 24l6.3-1.65a11.86 11.86 0 005.75 1.47h.01c6.56 0 11.9-5.34 11.9-11.9 0-3.18-1.24-6.17-3.44-8.44zM12.06 21.6h-.01a9.7 9.7 0 01-4.94-1.35l-.35-.21-3.74.98 1-3.64-.23-.37a9.7 9.7 0 01-1.49-5.18c0-5.36 4.36-9.72 9.73-9.72 2.6 0 5.04 1.01 6.88 2.85a9.66 9.66 0 012.85 6.87c0 5.36-4.37 9.77-9.7 9.77zm5.33-7.28c-.29-.15-1.72-.85-1.99-.95-.27-.1-.46-.15-.66.15-.2.29-.76.95-.93 1.14-.17.2-.34.22-.63.07-.29-.15-1.22-.45-2.33-1.44-.86-.77-1.44-1.71-1.61-2-.17-.29-.02-.45.13-.6.13-.13.29-.34.43-.51.15-.17.2-.29.29-.49.1-.2.05-.37-.02-.52-.07-.15-.66-1.58-.9-2.17-.24-.58-.48-.5-.66-.5h-.56c-.2 0-.52.07-.79.37-.27.29-1.04 1.02-1.04 2.48 0 1.46 1.07 2.88 1.22 3.08.15.2 2.1 3.2 5.08 4.49.71.31 1.26.49 1.69.63.71.22 1.36.19 1.87.12.57-.08 1.72-.7 1.96-1.38.24-.68.24-1.26.17-1.38-.07-.12-.26-.2-.55-.35z"/></svg>
+          </span>
+          <span class="text-[11px] font-medium text-neutral-700 text-center leading-tight">WhatsApp</span>
+        </button>
+      </div>
+      <button type="button" id="btn-share-profile-native" class="hidden mt-4 w-full py-2.5 rounded-2xl bg-neutral-100 hover:bg-neutral-200 text-neutral-800 text-sm font-semibold transition cursor-pointer">Share via device…</button>
+    </div>
+  </div>
+
   <div id="toast" class="fixed top-5 left-1/2 -translate-x-1/2 z-50 bg-neutral-900/95 text-white px-5 py-2.5 rounded-full text-xs md:text-sm font-medium shadow-xl opacity-0 pointer-events-none transition-all duration-300 flex items-center space-x-2 border border-neutral-700">
     <span id="toast-text">Notification message</span>
     <button type="button" id="toast-action" class="hidden ml-2 px-2 py-0.5 rounded-full bg-white/15 hover:bg-white/25 text-violet-200 font-bold text-xs cursor-pointer">Undo</button>
@@ -1921,7 +1984,7 @@
                   <button type="button" id="btn-edit-profile-modal" onclick="openEditProfileModal()" class="px-3.5 py-2 bg-neutral-100 hover:bg-neutral-200 active:scale-95 text-neutral-800 text-xs font-semibold rounded-xl transition cursor-pointer">Edit profile</button>
                   <a id="btn-profile-contact-email" href="#" class="hidden p-2 bg-neutral-100 hover:bg-neutral-200 active:scale-95 text-neutral-700 hover:text-violet-700 rounded-xl transition cursor-pointer inline-flex items-center justify-center" title="Email" aria-label="Email"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg></a>
                   <a id="btn-profile-contact-call" href="#" class="hidden p-2 bg-neutral-100 hover:bg-neutral-200 active:scale-95 text-neutral-700 hover:text-violet-700 rounded-xl transition cursor-pointer inline-flex items-center justify-center" title="Call" aria-label="Call"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"/></svg></a>
-                  <button type="button" id="btn-share-profile" class="px-3.5 py-2 bg-neutral-100 hover:bg-neutral-200 active:scale-95 text-neutral-800 text-xs font-semibold rounded-xl transition cursor-pointer">Share profile</button>
+                  <button type="button" id="btn-share-profile" class="px-3.5 py-2 bg-neutral-100 hover:bg-neutral-200 active:scale-95 text-neutral-800 text-xs font-semibold rounded-xl transition cursor-pointer" aria-haspopup="dialog" aria-controls="popover-share-profile">Share profile</button>
                   <button type="button" id="btn-profile-row-menu" onclick="openProfileMenu()" class="p-2 bg-neutral-100 hover:bg-neutral-200 active:scale-95 text-neutral-700 hover:text-neutral-900 rounded-xl transition cursor-pointer" title="Account Menu">
                     <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
                       <circle cx="12" cy="5" r="1.75"/>
@@ -2203,7 +2266,7 @@
       <section id="tab-user-profile" class="hidden space-y-6">
         
         <!-- Top Back Bar -->
-        <div class="flex items-center justify-between bg-white border border-neutral-200 rounded-xl px-4 py-3 shadow-xs">
+        <div id="user-profile-topbar" class="flex items-center justify-between bg-white border border-neutral-200 rounded-xl px-4 py-3 shadow-xs">
           <button type="button" id="btn-back-from-user-profile" class="flex items-center space-x-1.5 text-xs font-semibold text-neutral-700 hover:text-neutral-900 transition cursor-pointer">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
             <span id="btn-back-user-text">Back</span>
@@ -2213,9 +2276,14 @@
             <svg id="user-profile-header-verified-badge" class="hidden w-3.5 h-3.5 text-sky-500 fill-current" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>
             <img id="user-profile-header-associated-avatar" class="hidden w-3.5 h-3.5 rounded-full object-cover border border-white flex-shrink-0" alt="">
           </div>
-          <button type="button" id="btn-share-user-profile" class="p-1 text-neutral-500 hover:text-neutral-900 transition cursor-pointer" title="Share Profile">
+          <button type="button" id="btn-share-user-profile" class="p-1 text-neutral-500 hover:text-neutral-900 transition cursor-pointer" title="Share profile" aria-haspopup="dialog" aria-controls="popover-share-profile">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z"/></svg>
           </button>
+        </div>
+
+        <div id="user-profile-not-found" class="hidden bg-white border border-neutral-200 rounded-2xl px-6 py-10 text-center shadow-xs">
+          <p class="text-lg font-bold text-neutral-900">Couldn't find this account</p>
+          <p class="mt-1 text-sm text-neutral-500" id="user-profile-not-found-name"></p>
         </div>
 
         <!-- Profile Header Container: Squircle Elevated Geometry -->
@@ -13706,6 +13774,239 @@ function syncLikedStateToPosts() {
         : String(username || '').trim().toLowerCase().replace(/^@+/, '');
       return base.replace(/\/+$/, '') + '/@' + encodeURIComponent(u);
     }
+    function profilePublicPath(username) {
+      const u = (typeof normalizeUsername === 'function')
+        ? normalizeUsername(username)
+        : String(username || '').trim().toLowerCase().replace(/^@+/, '');
+      if (!u) return '';
+      return '/@' + encodeURIComponent(u);
+    }
+    function usernameFromProfilePath(loc) {
+      loc = loc || (typeof window !== 'undefined' ? window.location : null);
+      let p = '';
+      try { p = String((loc && loc.pathname) || ''); } catch (e) { return ''; }
+      p = p.replace(/\/index\.html$/i, '');
+      const m = p.match(/^\/@([^/]+)(?:\/|$)/);
+      if (!m) return '';
+      let raw = m[1];
+      try { raw = decodeURIComponent(raw); } catch (e2) {}
+      const u = (typeof normalizeUsername === 'function')
+        ? normalizeUsername(raw)
+        : String(raw || '').trim().toLowerCase().replace(/^@+/, '');
+      if (!u || /[^a-z0-9._-]/i.test(u)) return '';
+      return u;
+    }
+    function isLocallyKnownProfileUsername(username) {
+      const cleanU = (typeof normalizeUsername === 'function')
+        ? normalizeUsername(username)
+        : String(username || '').trim().toLowerCase().replace(/^@+/, '');
+      if (!cleanU) return false;
+      const cur = (state.currentUser && state.currentUser.username)
+        ? ((typeof normalizeUsername === 'function') ? normalizeUsername(state.currentUser.username) : String(state.currentUser.username).toLowerCase())
+        : '';
+      if (cur && cur === cleanU) return true;
+      if (typeof CREATOR_DETAILS !== 'undefined' && CREATOR_DETAILS[cleanU]) return true;
+      if (window._pixlyAccounts && window._pixlyAccounts[cleanU]) return true;
+      if (window._remoteUserProfilesCache && window._remoteUserProfilesCache[cleanU]) return true;
+      try {
+        const accts = JSON.parse(localStorage.getItem('pixly_accounts') || '{}');
+        if (accts && accts[cleanU]) return true;
+      } catch (e) {}
+      try {
+        if (localStorage.getItem('pixly_account_' + cleanU)) return true;
+      } catch (e2) {}
+      const lists = [].concat(state.following || [], state.followers || []);
+      if (lists.some(function (f) {
+        const n = f && (f.username || f);
+        return n && ((typeof normalizeUsername === 'function') ? normalizeUsername(n) : String(n).toLowerCase()) === cleanU;
+      })) return true;
+      return false;
+    }
+    let _applyingProfileUrl = false;
+    function syncProfilePublicUrl(username, opts) {
+      opts = opts || {};
+      if (_applyingProfileUrl && !opts.force) return;
+      // Leave public legal URLs alone so /terms and /privacy stay indexable after sign-in.
+      if (!opts.force && typeof legalSectionFromLocation === 'function' && legalSectionFromLocation()) return;
+      const dest = profilePublicPath(username);
+      if (!dest) return;
+      let cur = '/';
+      try { cur = String(window.location.pathname || '').replace(/\/+$/, '') || '/'; } catch (e) {}
+      const already = cur === dest;
+      const stateObj = Object.assign({}, (window.history && window.history.state) || {}, { pixlyProfile: usernameFromProfilePath({ pathname: dest }) });
+      try {
+        if (already || opts.replace) window.history.replaceState(stateObj, document.title, dest);
+        else window.history.pushState(stateObj, document.title, dest);
+      } catch (e2) {}
+    }
+    function clearProfilePublicUrl(opts) {
+      opts = opts || {};
+      if (_applyingProfileUrl && !opts.force) return;
+      if (!usernameFromProfilePath()) return;
+      if (typeof legalSectionFromLocation === 'function' && legalSectionFromLocation()) return;
+      let dest = '/';
+      try {
+        if (typeof homeUrlKeepingExtraQuery === 'function') {
+          const h = homeUrlKeepingExtraQuery();
+          if (h && h.charAt(0) === '/') dest = h.split('?')[0] || '/';
+        }
+      } catch (e) {}
+      try {
+        window.history.replaceState(Object.assign({}, (window.history && window.history.state) || {}, { pixlyProfile: '' }), document.title, dest);
+      } catch (e2) {}
+    }
+    function showUserProfileNotFound(username) {
+      const tab = document.getElementById('tab-user-profile');
+      const panel = document.getElementById('user-profile-not-found');
+      const nameEl = document.getElementById('user-profile-not-found-name');
+      const header = document.getElementById('user-profile-header-username');
+      const cleanU = (typeof normalizeUsername === 'function') ? normalizeUsername(username) : String(username || '').replace(/^@/, '');
+      if (tab) tab.classList.add('profile-not-found');
+      if (panel) panel.classList.remove('hidden');
+      if (nameEl) nameEl.textContent = cleanU ? ('@' + cleanU) : '';
+      if (header) header.textContent = cleanU || 'username';
+    }
+    function hideUserProfileNotFound() {
+      const tab = document.getElementById('tab-user-profile');
+      const panel = document.getElementById('user-profile-not-found');
+      if (tab) tab.classList.remove('profile-not-found');
+      if (panel) panel.classList.add('hidden');
+    }
+    function applyProfileLocation() {
+      const u = usernameFromProfilePath();
+      _applyingProfileUrl = true;
+      try {
+        if (u) {
+          if (typeof viewUserProfile === 'function') viewUserProfile(u, '', { fromUrl: true, replaceUrl: true });
+        } else if (state && state.activeTab === 'user-profile') {
+          if (typeof switchMainTab === 'function') switchMainTab(state.previousTab || 'feed');
+        } else if (state && state.activeTab === 'profile') {
+          if (typeof switchMainTab === 'function') switchMainTab('feed');
+        }
+      } finally {
+        _applyingProfileUrl = false;
+      }
+    }
+    function openSharedProfileFromUrl() {
+      const u = usernameFromProfilePath();
+      if (!u) return;
+      let tries = 0;
+      const attempt = () => {
+        tries++;
+        if (typeof viewUserProfile === 'function') {
+          viewUserProfile(u, '', { fromUrl: true, replaceUrl: true });
+          return;
+        }
+        if (tries < 20) setTimeout(attempt, 200);
+      };
+      setTimeout(attempt, 0);
+    }
+    function buildProfileShareTargets(username) {
+      const url = buildProfileShareUrl(username);
+      const u = (typeof normalizeUsername === 'function')
+        ? normalizeUsername(username)
+        : String(username || '').trim().toLowerCase().replace(/^@+/, '');
+      const handle = u ? ('@' + u) : 'this profile';
+      const text = 'Check out ' + handle + ' on Pixlynote: ' + url;
+      const emailSubject = handle + ' on Pixlynote';
+      return {
+        url: url,
+        username: u,
+        sms: 'sms:?&body=' + encodeURIComponent(text),
+        x: 'https://twitter.com/intent/tweet?url=' + encodeURIComponent(url),
+        facebook: 'https://www.facebook.com/sharer/sharer.php?u=' + encodeURIComponent(url),
+        email: 'mailto:?subject=' + encodeURIComponent(emailSubject) + '&body=' + encodeURIComponent(text),
+        whatsapp: 'https://wa.me/?text=' + encodeURIComponent(text)
+      };
+    }
+    function copyShareProfileLink() {
+      const input = document.getElementById('share-profile-link-input');
+      const url = (input && input.value) || (window._pixlyShareProfileTargets && window._pixlyShareProfileTargets.url) || '';
+      if (!url) return Promise.resolve(false);
+      window._pixlyLastCopiedLink = url;
+      const done = (ok) => {
+        if (typeof showToast === 'function') {
+          showToast(ok ? 'Link copied to clipboard!' : ('Copy this link: ' + url));
+        }
+        return ok;
+      };
+      if (typeof copyTextReliably === 'function') {
+        return copyTextReliably(url).then(done);
+      }
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          return navigator.clipboard.writeText(url).then(() => done(true), () => done(false));
+        }
+      } catch (e) {}
+      return Promise.resolve(done(false));
+    }
+    function closeShareProfilePopover() {
+      const pop = document.getElementById('popover-share-profile');
+      if (!pop) return;
+      pop.classList.add('hidden');
+      pop.style.display = 'none';
+    }
+    function openShareProfilePopover(username, anchorEl) {
+      const u = (typeof normalizeUsername === 'function')
+        ? normalizeUsername(username)
+        : String(username || '').trim().toLowerCase().replace(/^@+/, '');
+      if (!u) return;
+      const pop = document.getElementById('popover-share-profile');
+      const input = document.getElementById('share-profile-link-input');
+      const targets = buildProfileShareTargets(u);
+      window._pixlyShareProfileTargets = targets;
+      if (input) input.value = targets.url;
+      const nativeBtn = document.getElementById('btn-share-profile-native');
+      if (nativeBtn) {
+        const canNative = !!(navigator.share);
+        nativeBtn.classList.toggle('hidden', !canNative);
+      }
+      if (!pop) return;
+      pop.classList.remove('hidden');
+      pop.style.display = 'flex';
+    }
+    function shareProfileVia(channel) {
+      const t = window._pixlyShareProfileTargets || buildProfileShareTargets((state.viewedCreator && state.viewedCreator.username) || (state.currentUser && state.currentUser.username) || '');
+      if (channel === 'copy') return copyShareProfileLink();
+      const href = t[channel];
+      if (!href) return;
+      window._pixlyLastShareHref = href;
+      window._pixlyLastShareChannel = channel;
+      if (typeof window._pixlyShareNavigate === 'function') {
+        try { window._pixlyShareNavigate(href, channel); } catch (eNav) {}
+        return;
+      }
+      try {
+        if (channel === 'sms' || channel === 'email') {
+          window.location.href = href;
+        } else {
+          window.open(href, '_blank', 'noopener,noreferrer');
+        }
+      } catch (e) {
+        try { window.location.href = href; } catch (e2) {}
+      }
+    }
+    function shareProfileViaNative() {
+      const t = window._pixlyShareProfileTargets;
+      if (!t || !navigator.share) return Promise.resolve(false);
+      const u = t.username || '';
+      return navigator.share({
+        title: (u ? ('@' + u) : 'Pixlynote') + ' on Pixlynote',
+        text: 'Check out ' + (u ? ('@' + u) : 'this profile') + ' on Pixlynote!',
+        url: t.url
+      }).then(() => true).catch(() => false);
+    }
+    window.buildProfileShareTargets = buildProfileShareTargets;
+    window.copyShareProfileLink = copyShareProfileLink;
+    window.openShareProfilePopover = openShareProfilePopover;
+    window.closeShareProfilePopover = closeShareProfilePopover;
+    window.shareProfileVia = shareProfileVia;
+    window.shareProfileViaNative = shareProfileViaNative;
+    window.usernameFromProfilePath = usernameFromProfilePath;
+    window.profilePublicPath = profilePublicPath;
+    window.isLocallyKnownProfileUsername = isLocallyKnownProfileUsername;
+    window.syncProfilePublicUrl = syncProfilePublicUrl;
+    window.applyProfileLocation = applyProfileLocation;
     function buildNoteShareUrl(author, noteId) {
       const base = (typeof PIXLYNOTE_SITE_ORIGIN === 'string' && PIXLYNOTE_SITE_ORIGIN.indexOf('http') === 0)
         ? PIXLYNOTE_SITE_ORIGIN
@@ -14044,6 +14345,10 @@ function syncLikedStateToPosts() {
       });
       document.addEventListener('keydown', function (e) {
         if (e.key !== 'Escape') return;
+        const sharePop = document.getElementById('popover-share-profile');
+        if (sharePop && !sharePop.classList.contains('hidden') && typeof closeShareProfilePopover === 'function') {
+          closeShareProfilePopover();
+        }
         const m = document.getElementById('post-options-menu');
         if (m && !m.classList.contains('hidden')) closePostOptionsMenu();
         const f = document.getElementById('modal-submit-feedback');
@@ -14058,6 +14363,7 @@ function syncLikedStateToPosts() {
       window.addEventListener('resize', function () { closePostOptionsMenu(); });
       openSharedPostFromUrl();
       openSharedStoryFromUrl();
+      if (typeof openSharedProfileFromUrl === 'function') openSharedProfileFromUrl();
     })();
 
     function copyToClipboard(text, successMsg) {
@@ -14379,6 +14685,19 @@ function syncLikedStateToPosts() {
       if (typeof updateNoteComposerFab === 'function') updateNoteComposerFab();
       if (typeof paintSignedInChromeAvatars === 'function') paintSignedInChromeAvatars();
       document.body.classList.toggle('pixly-on-explore', tabName === 'explore');
+      if (typeof hideUserProfileNotFound === 'function' && tabName !== 'user-profile') hideUserProfileNotFound();
+      if (typeof syncProfilePublicUrl === 'function' || typeof clearProfilePublicUrl === 'function') {
+        if (tabName === 'profile') {
+          const me = state.currentUser && state.currentUser.username;
+          if (me && typeof syncProfilePublicUrl === 'function') syncProfilePublicUrl(me);
+          else if (typeof clearProfilePublicUrl === 'function') clearProfilePublicUrl();
+        } else if (tabName === 'user-profile') {
+          const them = state.viewedCreator && state.viewedCreator.username;
+          if (them && typeof syncProfilePublicUrl === 'function') syncProfilePublicUrl(them);
+        } else if (typeof clearProfilePublicUrl === 'function') {
+          clearProfilePublicUrl();
+        }
+      }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
@@ -28118,6 +28437,11 @@ function syncLikedStateToPosts() {
               }
               window._remoteUserProfilesCache = window._remoteUserProfilesCache || {};
               window._remoteUserProfilesCache[cleanU] = d;
+              const wasMissing = !!(document.getElementById('tab-user-profile') && document.getElementById('tab-user-profile').classList.contains('profile-not-found'));
+              if (wasMissing && typeof viewUserProfile === 'function') {
+                viewUserProfile(cleanU, state.previousTab || '');
+                return;
+              }
               if (typeof applyViewedProfileDoc === 'function') applyViewedProfileDoc(cleanU, d);
             }
           }
@@ -28152,10 +28476,14 @@ function syncLikedStateToPosts() {
       }
     }
 
-    function viewUserProfile(username, fromTab = '') {
+    function viewUserProfile(username, fromTab = '', opts) {
       if (!username) return;
-      const cleanU = (username || '').toLowerCase().replace(/^@/, '');
-      
+      opts = opts || {};
+      const cleanU = (typeof normalizeUsername === 'function')
+        ? normalizeUsername(username)
+        : (username || '').toLowerCase().replace(/^@/, '');
+      const fromUrl = !!opts.fromUrl;
+
       if (fromTab) {
         state.previousTab = fromTab;
       } else if (state.activeTab && state.activeTab !== 'user-profile') {
@@ -28177,10 +28505,24 @@ function syncLikedStateToPosts() {
 
       if (state.isLoggedIn && state.currentUser && state.currentUser.username && state.currentUser.username.toLowerCase() === cleanU) {
         closeFollowingModal();
+        if (typeof hideUserProfileNotFound === 'function') hideUserProfileNotFound();
         switchMainTab('profile');
         return;
       }
 
+      if (fromUrl && typeof isLocallyKnownProfileUsername === 'function' && !isLocallyKnownProfileUsername(cleanU)) {
+        closeFollowingModal();
+        state.viewedCreator = { username: cleanU };
+        if (typeof showUserProfileNotFound === 'function') showUserProfileNotFound(cleanU);
+        if (typeof setOwnerAvatarEditorVisible === 'function') setOwnerAvatarEditorVisible(false);
+        switchMainTab('user-profile');
+        if (typeof hydrateViewedAccountFromCloud === 'function') {
+          hydrateViewedAccountFromCloud(cleanU, function () {});
+        }
+        return;
+      }
+
+      if (typeof hideUserProfileNotFound === 'function') hideUserProfileNotFound();
       if (typeof setOwnerAvatarEditorVisible === 'function') setOwnerAvatarEditorVisible(false);
       const creator = getCreatorInfo(cleanU);
       state.viewedCreator = creator;
@@ -36798,6 +37140,7 @@ function syncLikedStateToPosts() {
           if (savedU && typeof performLogin === 'function') performLogin(savedU);
         }
       } catch (e) {}
+      try { if (typeof openSharedProfileFromUrl === 'function') openSharedProfileFromUrl(); } catch (eProf) {}
       try {
         const authView = document.getElementById('auth-view');
         const mainView = document.getElementById('main-view');
@@ -37643,9 +37986,8 @@ function syncLikedStateToPosts() {
         const btnShareUserProfile = document.getElementById('btn-share-user-profile');
         if (btnShareUserProfile) {
           btnShareUserProfile.addEventListener('click', () => {
-            const u = state.viewedCreator ? state.viewedCreator.username : 'creator';
-            const url = buildProfileShareUrl(u);
-            copyToClipboard(url, 'Profile link copied: ' + url.replace(/^https:\/\//, ''));
+            const u = state.viewedCreator ? state.viewedCreator.username : '';
+            if (typeof openShareProfilePopover === 'function') openShareProfilePopover(u, btnShareUserProfile);
           });
         }
 
@@ -41113,22 +41455,20 @@ function syncLikedStateToPosts() {
         bind('btn-cancel-edit-profile', 'click', closeEditProfileModal);
         bind('btn-profile-pic', 'click', () => openStoryViewer(0));
         bind('btn-share-profile', 'click', () => {
-          const url = buildProfileShareUrl(state.currentUser && state.currentUser.username);
-          if (navigator.share) {
-            navigator.share({
-              title: `${state.currentUser.fullName} (@${state.currentUser.username}) on Pixlynote`,
-              text: `Check out @${state.currentUser.username} on Pixlynote!`,
-              url
-            }).catch(() => {});
-          } else {
-            try {
-              navigator.clipboard.writeText(url);
-              showToast('Profile link copied to clipboard!');
-            } catch(e) {
-              showToast('Profile link: ' + url.replace(/^https:\/\//, ''));
-            }
-          }
+          const u = state.currentUser && state.currentUser.username;
+          const btn = document.getElementById('btn-share-profile');
+          if (typeof openShareProfilePopover === 'function') openShareProfilePopover(u, btn);
         });
+        bind('btn-share-profile-close', 'click', () => { if (typeof closeShareProfilePopover === 'function') closeShareProfilePopover(); });
+        bind('share-profile-backdrop', 'click', () => { if (typeof closeShareProfilePopover === 'function') closeShareProfilePopover(); });
+        bind('btn-share-profile-copy-field', 'click', () => { if (typeof copyShareProfileLink === 'function') copyShareProfileLink(); });
+        bind('btn-share-profile-copy-link', 'click', () => { if (typeof shareProfileVia === 'function') shareProfileVia('copy'); });
+        bind('btn-share-profile-messages', 'click', () => { if (typeof shareProfileVia === 'function') shareProfileVia('sms'); });
+        bind('btn-share-profile-x', 'click', () => { if (typeof shareProfileVia === 'function') shareProfileVia('x'); });
+        bind('btn-share-profile-facebook', 'click', () => { if (typeof shareProfileVia === 'function') shareProfileVia('facebook'); });
+        bind('btn-share-profile-email', 'click', () => { if (typeof shareProfileVia === 'function') shareProfileVia('email'); });
+        bind('btn-share-profile-whatsapp', 'click', () => { if (typeof shareProfileVia === 'function') shareProfileVia('whatsapp'); });
+        bind('btn-share-profile-native', 'click', () => { if (typeof shareProfileViaNative === 'function') shareProfileViaNative(); });
 
         // Highlight story launches
         document.querySelectorAll('.highlight-item').forEach((hItem, hIdx) => {
@@ -46543,7 +46883,8 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       var p = '';
       try { p = String(window.location.pathname || ''); } catch (e) { return false; }
       p = p.replace(/\/index\.html$/i, '').replace(/\/+$/, '') || '/';
-      return p === '/' || p === '/terms' || p === '/privacy' || p === '/terms.html' || p === '/privacy.html';
+      const isProfile = /^\/@[^/]+(?:\/note\/[^/]+)?$/.test(p);
+      return p === '/' || p === '/terms' || p === '/privacy' || p === '/terms.html' || p === '/privacy.html' || isProfile;
     }
     function homeUrlKeepingExtraQuery() {
       var qs = '';
@@ -46618,11 +46959,12 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
           modal.classList.add('hidden');
           modal.style.display = 'none';
         }
+        if (typeof applyProfileLocation === 'function') applyProfileLocation();
       }
       try { updatePixlySeo(); } catch (eSeo) {}
     });
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { openLegalFromLocation(); try { updatePixlySeo(); } catch (eSeo) {} });
-    else { openLegalFromLocation(); try { updatePixlySeo(); } catch (eSeo) {} }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { openLegalFromLocation(); if (typeof openSharedProfileFromUrl === 'function') openSharedProfileFromUrl(); try { updatePixlySeo(); } catch (eSeo) {} });
+    else { openLegalFromLocation(); if (typeof openSharedProfileFromUrl === 'function') openSharedProfileFromUrl(); try { updatePixlySeo(); } catch (eSeo) {} }
 
     function bindCancelMembershipUi() {
       if (window._pixlyCancelMembershipBound) return;
