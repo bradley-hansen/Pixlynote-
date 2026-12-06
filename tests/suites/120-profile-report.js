@@ -4,7 +4,7 @@
  * Report on another user's profile, from the "..." menu to the right of Message,
  * as the last item. Destination is the existing Worker /support/feedback path
  * (category "safety") which emails support@pixlynote.com, then the mailto fallback.
- * No new Firestore collection and no Worker deploy required.
+ * The live Worker was missing this route as of 2026-12-06; see tools/support-feedback/SHIP.md.
  */
 
 const path = require('path');
