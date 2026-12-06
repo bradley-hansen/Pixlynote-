@@ -1,5 +1,7 @@
 package com.pixlynote.app;
 
+import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
@@ -7,6 +9,10 @@ import android.content.pm.PackageManager;
 import android.content.pm.Signature;
 import android.net.Uri;
 import android.os.Build;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.widget.TextView;
+import java.util.concurrent.atomic.AtomicBoolean;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -102,6 +108,54 @@ public class PixlyGoogleBrowserPlugin extends Plugin {
         } catch (Exception e) {
             call.reject("Could not open the browser.", "open_failed");
         }
+    }
+
+
+    /**
+     * Shows a blocking dialog with the native Google failure codes. Stays until OK, then the page
+     * opens the browser fallback. A toast is too brief: the browser covers it in a fraction of a second.
+     */
+    @PluginMethod
+    public void confirm(PluginCall call) {
+        String title = call.getString("title");
+        if (title == null || title.isEmpty()) title = "Google sign-in";
+        if (title.length() > 80) title = title.substring(0, 80);
+        String message = call.getString("message");
+        if (message == null) message = "";
+        // No emails/tokens should be in this string; cap it anyway.
+        if (message.length() > 400) message = message.substring(0, 400);
+        final Activity activity = getActivity();
+        if (activity == null) {
+            call.resolve();
+            return;
+        }
+        final String dialogTitle = title;
+        final String dialogMessage = message;
+        final AtomicBoolean settled = new AtomicBoolean(false);
+        final Runnable done = () -> {
+            if (settled.compareAndSet(false, true)) call.resolve();
+        };
+        activity.runOnUiThread(() -> {
+            try {
+                TextView tv = new TextView(activity);
+                tv.setText(dialogMessage);
+                tv.setTextIsSelectable(true);
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+                tv.setGravity(Gravity.START);
+                float d = activity.getResources().getDisplayMetrics().density;
+                int p = Math.round(20 * d);
+                tv.setPadding(p, p, p, Math.round(8 * d));
+                new AlertDialog.Builder(activity)
+                    .setTitle(dialogTitle)
+                    .setView(tv)
+                    .setCancelable(false)
+                    .setPositiveButton("OK", (dlog, which) -> done.run())
+                    .setOnDismissListener(dlog -> done.run())
+                    .show();
+            } catch (Exception e) {
+                done.run();
+            }
+        });
     }
 
     @PluginMethod

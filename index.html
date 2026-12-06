@@ -50864,7 +50864,18 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
           if (browserWait && browserWait.state === state) { if (browserWait.cancelTimer) clearTimeout(browserWait.cancelTimer); browserWait = null; reject('auth/pixly-browser-google-timeout'); }
         }, PENDING_MAX_MS) };
       });
-      toast("Google's in-app sign-in didn't finish" + (hint ? ' (' + hint + ')' : '') + '. Opening your browser\u2026');
+      // A toast is covered by the browser in a fraction of a second (seen on 1.0.4). A native dialog stays until OK.
+      var dialogText = (hint || nmsg || 'in-app sign-in failed').slice(0, 400);
+      if (b && typeof b.confirm === 'function') {
+        try {
+          await b.confirm({
+            title: "Google sign-in didn't finish in the app",
+            message: dialogText + '. After you tap OK, it will finish in your browser.'
+          });
+        } catch (e) {}
+      } else {
+        toast("Google's in-app sign-in didn't finish" + (hint ? ' (' + hint + ')' : '') + '. Opening your browser\u2026');
+      }
       try {
         if (browserWait && browserWait.state === state) browserWait.opened = true;
         await b.open({ url: BRIDGE_URL + '?state=' + state + '&mode=' + (mode === 'link' ? 'link' : 'signin') });

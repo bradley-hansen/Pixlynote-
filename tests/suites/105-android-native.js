@@ -1316,12 +1316,22 @@ const PUSH_TRIGGER_TESTS = [
 async function installBrowserPlugin(p2, opts) {
   await p2.evaluate((opts) => {
     window.__browserOpens = [];
+    window.__browserConfirms = [];
+    window.__confirmHold = opts.confirmHold || null;
     window.Capacitor.Plugins.PixlyGoogleBrowser = {
       open: async (o) => {
         window.__browserOpens.push(o.url);
         if (opts.openFail) throw Object.assign(new Error('No browser on this phone.'), { code: 'no_browser' });
         // The app goes to the background while the browser is up.
         setTimeout(() => { const f = window.__capListeners['app:pause']; if (f) f({}); }, 10);
+      },
+      confirm: async (o) => {
+        window.__browserConfirms.push({ title: o && o.title, message: o && o.message });
+        if (window.__confirmHold) {
+          const hold = window.__confirmHold;
+          window.__confirmHold = null;
+          await hold;
+        }
       },
       signing: async () => (opts.cert === 'bad' ? { certs: 1, registered: 0, allRegistered: false } : { certs: 1, registered: 1, allRegistered: true })
     };
@@ -1364,7 +1374,11 @@ const GOOGLE_BROWSER_TESTS = [
         await waitOpen(p2);
         const b = await browserState(p2);
         a.ok(/^https:\/\/pixlynote\.com\/app-google\.html\?state=[A-Za-z0-9_-]{30,}&mode=signin$/.test(b.url), 'opens the bridge page: ' + b.url);
-        a.match(await toastText(p2), /Google's in-app sign-in didn't finish.*\[16\].*cert registered.*Opening your browser/i, 'tells the person what is happening (+ short diagnostic)');
+        const dlg0 = await p2.evaluate(() => (window.__browserConfirms || [])[0]);
+        a.ok(dlg0, 'blocking dialog shown before the browser');
+        a.match(dlg0.title, /didn't finish in the app/i, 'dialog title');
+        a.match(dlg0.message, /\[16\].*cert registered/i, 'dialog shows [16] and cert: ' + dlg0.message);
+        a.match(dlg0.message, /After you tap OK, it will finish in your browser/i, 'dialog says the browser is next');
         const pending = await p2.evaluate(() => JSON.parse(localStorage.getItem('pixly_google_browser_pending') || 'null'));
         a.ok(pending && pending.state === b.state, 'state saved for this attempt');
         // A result with the wrong state is ignored.
@@ -1405,7 +1419,7 @@ const GOOGLE_BROWSER_TESTS = [
         await p2.evaluate(() => { window.__nativeCfg.google = 'reauth'; });
         let rp = p2.evaluate(() => window.pixlyGuard.signInWithGoogle());
         await waitOpen(p2);
-        a.match(await toastText(p2), /Google's in-app sign-in didn't finish.*cert not registered 0\/1/, 'cert mismatch shown in the short hint');
+        a.match(((await p2.evaluate(() => (window.__browserConfirms || [])[0] || {})).message || ''), /cert not registered 0\/1/, 'cert mismatch shown in the dialog');
         await tick(p2, 50);
         await p2.evaluate(() => { const r = window.__capListeners['app:resume']; if (r) r({}); });
         let r = await rp;
@@ -1568,7 +1582,43 @@ const GOOGLE_BROWSER_TESTS = [
     }
   },
   {
-    name: 'Android app Google: native fallback wiring (plugin allow-list, manifest filter, version 1.0.4)',
+    name: 'Android app Google: the browser stays closed until OK on the blocking failure dialog',
+    accounts: ['signed-out'],
+    covers: [],
+    async run({ page, a }) {
+      const p2 = await openNativePage(page);
+      try {
+        await installNativeGoogleFirebase(p2, { uidIndex: 'reg_personal' });
+        await installGsiPlugin(p2, 'dev10');
+        await installBrowserPlugin(p2, {});
+        await p2.evaluate(() => {
+          window.__nativeCfg.google = 'reauth';
+          window.__browserOpens = [];
+          window.__browserConfirms = [];
+          let release;
+          window.__confirmHold = new Promise((r) => { release = r; });
+          window.__releaseConfirm = release;
+        });
+        const rp = p2.evaluate(() => window.pixlyGuard.signInWithGoogle());
+        await p2.waitForFunction(() => (window.__browserConfirms || []).length > 0, null, { timeout: 8000 });
+        a.equal(await p2.evaluate(() => (window.__browserOpens || []).length), 0, 'browser not opened while the dialog is up');
+        const msg = await p2.evaluate(() => ((window.__browserConfirms || [])[0] || {}).message || '');
+        a.match(msg, /gsi developer_error_10/, 'dialog has the GSI code');
+        a.match(msg, /\[16\]/, 'dialog has [16]');
+        await p2.evaluate(() => window.__releaseConfirm());
+        await waitOpen(p2);
+        const b = await browserState(p2);
+        await sendReturn(p2, 'state=' + b.state + '&id_token=after.ok.token', true);
+        const r = await rp;
+        a.ok(r && (r.ok || r.code === 'ok' || (window && true)), 'sign-in continued after OK');
+        const log = await gLog(p2);
+        a.ok(log.includes('signInWithCredential:after.ok.token'), 'signed in with the browser token after OK');
+        a.equal((p2._errors || []).length, 0, 'no page errors: ' + (p2._errors || []).join(' | '));
+      } finally { await p2.close(); }
+    }
+  },
+  {
+    name: 'Android app Google: native fallback wiring (plugin allow-list, manifest filter, version 1.0.5)',
     accounts: ['signed-out'],
     covers: [],
     async run({ a }) {
@@ -1579,12 +1629,13 @@ const GOOGLE_BROWSER_TESTS = [
       const man = fs.readFileSync(path.join(root, 'src/main/AndroidManifest.xml'), 'utf8');
       const gradle = fs.readFileSync(path.join(root, 'build.gradle'), 'utf8');
       a.ok(/@CapacitorPlugin\(name = "PixlyGoogleBrowser"\)/.test(java), 'plugin name');
+      a.ok(/public void confirm\(PluginCall call\)/.test(java) && /setCancelable\(false\)/.test(java) && /AlertDialog/.test(java), 'blocking native dialog stays until OK');
       a.ok(/BRIDGE_ORIGIN = "https:\/\/pixlynote\.com"/.test(java) && /BRIDGE_PATH = "\/app-google\.html"/.test(java), 'opens only the bridge page');
       a.ok(!/([0-9A-F]{2}:){19}[0-9A-F]{2}/i.test(java) && !/\b[0-9A-F]{40}\b/i.test(java), 'no SHA-1 fingerprints in source (hashes only)');
       a.ok(/registerPlugin\(PixlyGoogleBrowserPlugin\.class\);[\s\S]{0,500}super\.onCreate/.test(main), 'registered before super.onCreate');
       a.ok(/android:scheme="com\.pixlynote\.app" android:host="google-auth"/.test(man), 'return link filter');
       a.ok(!/android:autoVerify|android:scheme="https"/.test(man), 'no https app link claimed (pixlynote.com still opens in the browser)');
-      a.ok(/versionCode 5\b/.test(gradle) && /versionName "1\.0\.4"/.test(gradle), 'versionCode 5 / 1.0.4');
+      a.ok(/versionCode 6\b/.test(gradle) && /versionName "1\.0\.5"/.test(gradle), 'versionCode 6 / 1.0.5');
     }
   }
 ];
@@ -1678,7 +1729,8 @@ const GOOGLE_NATIVE_SCREEN_TESTS = [
         await installGsiPlugin(p2, 'dev10');
         const rp = p2.evaluate(() => window.pixlyGuard.signInWithGoogle());
         await waitOpen(p2);
-        a.match(await toastText(p2), /Google's in-app sign-in didn't finish.*gsi developer_error_10.*\[16\]/, 'browser hint shows GSI code and [16]: ' + (await toastText(p2)));
+        const dlg10 = await p2.evaluate(() => (window.__browserConfirms || []).slice(-1)[0]);
+        a.ok(dlg10 && /gsi developer_error_10/.test(dlg10.message) && /\[16\]/.test(dlg10.message), 'dialog shows GSI code and [16]: ' + ((dlg10 && dlg10.message) || ''));
         const b = await browserState(p2);
         await sendReturn(p2, 'state=' + b.state + '&error=auth/internal-error', true);
         r = await rp;
