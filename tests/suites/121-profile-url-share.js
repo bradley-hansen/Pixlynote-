@@ -52,6 +52,8 @@ const TOAST_OK = 'Link copied to clipboard!';
 async function loadAppPath(page, h, port, pathName) {
   await page.goto('http://127.0.0.1:' + port + pathName, { waitUntil: 'domcontentloaded', timeout: 45000 });
   await page.waitForFunction(() => typeof performLogin === 'function' && window.state, null, { timeout: 45000 });
+  // 404.html trampoline may have just written index.html; give the app a beat to bind.
+  await page.waitForTimeout(200);
   await page.evaluate(() => {
     window.firebaseReady = false;
     if (window.firebase) {
