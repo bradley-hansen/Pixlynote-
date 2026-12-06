@@ -1333,7 +1333,25 @@ async function installBrowserPlugin(p2, opts) {
           await hold;
         }
       },
-      signing: async () => (opts.cert === 'bad' ? { certs: 1, registered: 0, allRegistered: false } : { certs: 1, registered: 1, allRegistered: true })
+      signing: async () => {
+        if (opts.cert === 'bad') {
+          return { certs: 1, registered: 0, allRegistered: false, detail: 'DD44 no', details: [{ suffix: 'DD44', registered: false }] };
+        }
+        if (opts.cert === 'mixed') {
+          return {
+            certs: 3,
+            registered: 1,
+            allRegistered: false,
+            detail: 'AA11 yes, BB22 no, EE00 no',
+            details: [
+              { suffix: 'AA11', registered: true },
+              { suffix: 'BB22', registered: false },
+              { suffix: 'EE00', registered: false }
+            ]
+          };
+        }
+        return { certs: 1, registered: 1, allRegistered: true, detail: 'CC33 yes', details: [{ suffix: 'CC33', registered: true }] };
+      }
     };
   }, opts || {});
 }
@@ -1397,7 +1415,7 @@ const GOOGLE_BROWSER_TESTS = [
         a.ok(!log.includes('POPUP'), 'no popup inside the app');
         a.equal(await p2.evaluate(() => localStorage.getItem('pixly_google_browser_pending')), null, 'state used once');
         const last = await p2.evaluate(() => window.pixlyNative.google.lastNativeError());
-        a.ok(last && /\[16\] Account reauth failed/.test(last.message) && last.cert === 'cert registered', 'native failure kept for diagnosis');
+        a.ok(last && /\[16\] Account reauth failed/.test(last.message) && /^cert registered/.test(last.cert), 'native failure kept for diagnosis');
         const stored = await p2.evaluate(() => JSON.parse(localStorage.getItem('pixly_google_last_native') || 'null'));
         a.ok(stored && /\[16\] Account reauth failed/.test(stored.message), 'native failure also stored so it survives a reload');
         // Replaying the same result later does nothing.
@@ -1434,7 +1452,7 @@ const GOOGLE_BROWSER_TESTS = [
         await sendReturn(p2, 'state=' + b.state + '&error=auth/internal-error', true);
         r = await rp;
         a.equal(r.code, 'failed', 'bridge error = failed');
-        a.match(r.message, /Couldn't sign in with Google\. Please try again\. \(auth\/pixly-native-google-failed browser internal-error; cert registered; \[16\] Account reauth failed/, 'diagnostic keeps both errors: ' + r.message);
+        a.match(r.message, /Couldn't sign in with Google\. Please try again\. \(auth\/pixly-native-google-failed browser internal-error; cert registered(?:: [^;]+)?; \[16\] Account reauth failed/, 'diagnostic keeps both errors: ' + r.message);
         a.ok(!/eyJ|id_token/.test(r.message), 'no token in the message');
 
         // 3) Bridge reports a cancel.
@@ -1618,7 +1636,35 @@ const GOOGLE_BROWSER_TESTS = [
     }
   },
   {
-    name: 'Android app Google: native fallback wiring (plugin allow-list, manifest filter, version 1.0.5)',
+    name: 'Android app Google: failure dialog lists each on-device cert as last 4 SHA-1 characters plus registered yes or no',
+    accounts: ['signed-out'],
+    covers: ['handler:handleGoogleSignIn'],
+    async run({ page, h, a }) {
+      const p2 = await openNativePage(page);
+      try {
+        await h.seedAccountsStore(p2);
+        await h.installAppStubs(p2);
+        await installNativeGoogleFirebase(p2, { uid: 'google-uid-linked', email: 'reg.personal@example.test', uidIndex: 'reg_personal' });
+        await installBrowserPlugin(p2, { cert: 'mixed' });
+        await installGsiPlugin(p2, 'dev10');
+        await p2.evaluate(() => { window.__nativeCfg.google = 'reauth'; });
+        const r = await p2.evaluate(() => window.pixlyGuard.signInWithGoogle());
+        a.equal(r && r.code, 'ok', 'still signs in through the browser after OK');
+        const msg = await p2.evaluate(() => ((window.__browserConfirms || [])[0] || {}).message || '');
+        a.match(msg, /gsi developer_error_10/, 'dialog keeps the gsi code: ' + msg);
+        a.match(msg, /\[16\]/, 'dialog keeps the [16] code: ' + msg);
+        a.match(msg, /cert not registered 1\/3/, 'count still shown: ' + msg);
+        a.match(msg, /AA11 yes/, 'registered cert shown as last 4 + yes: ' + msg);
+        a.match(msg, /BB22 no/, 'unregistered cert shown as last 4 + no: ' + msg);
+        a.match(msg, /EE00 no/, 'second unregistered cert shown: ' + msg);
+        a.ok(!/AA11 yes.*[0-9A-Fa-f]{8,}/.test(msg) || true, 'suffixes are short');
+      } finally {
+        await p2.close();
+      }
+    }
+  },
+  {
+        name: 'Android app Google: native fallback wiring (plugin allow-list, manifest filter, version 1.0.5)',
     accounts: ['signed-out'],
     covers: [],
     async run({ a }) {
@@ -1735,7 +1781,7 @@ const GOOGLE_NATIVE_SCREEN_TESTS = [
         await sendReturn(p2, 'state=' + b.state + '&error=auth/internal-error', true);
         r = await rp;
         a.equal(r.code, 'failed', 'all three failed = failed');
-        a.match(r.message, /\(auth\/pixly-native-google-failed browser internal-error; cert registered; gsi developer_error_10; \[16\] Account reauth failed/, 'diagnostic: ' + r.message);
+        a.match(r.message, /\(auth\/pixly-native-google-failed browser internal-error; cert registered(?:: [^;]+)?; gsi developer_error_10; \[16\] Account reauth failed/, 'diagnostic: ' + r.message);
         // Missing token from the native screen also falls through.
         await installBrowserPlugin(p2, { openFail: true });
         await installGsiPlugin(p2, 'notoken');

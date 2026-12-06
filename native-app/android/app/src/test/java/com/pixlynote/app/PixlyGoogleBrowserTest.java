@@ -24,7 +24,10 @@ public class PixlyGoogleBrowserTest {
 
     @Test
     public void certificateCheckUsesHashesOnly() {
-        assertEquals(3, PixlyGoogleBrowserPlugin.REGISTERED_SHA1_HASHES.size());
+        assertEquals(4, PixlyGoogleBrowserPlugin.REGISTERED_SHA1_HASHES.size());
+        assertEquals("CCDD", PixlyGoogleBrowserPlugin.sha1Suffix("AABBCCDDEEFF00112233445566778899AABBCCDD"));
+        assertEquals("", PixlyGoogleBrowserPlugin.sha1Suffix("AB"));
+        assertEquals("", PixlyGoogleBrowserPlugin.sha1Suffix(null));
         assertFalse(PixlyGoogleBrowserPlugin.isRegisteredSha1(""));
         assertFalse(PixlyGoogleBrowserPlugin.isRegisteredSha1(null));
         assertFalse(PixlyGoogleBrowserPlugin.isRegisteredSha1("0000000000000000000000000000000000000000"));

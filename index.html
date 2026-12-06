@@ -50831,7 +50831,17 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
         if (!b || typeof b.signing !== 'function') return '';
         var s = await b.signing();
         if (!s || typeof s.certs !== 'number' || s.certs < 1) return '';
-        return s.allRegistered ? 'cert registered' : ('cert not registered ' + (s.registered || 0) + '/' + s.certs);
+        var head = s.allRegistered ? 'cert registered' : ('cert not registered ' + (s.registered || 0) + '/' + s.certs);
+        var detail = s.detail;
+        if (!detail && s.details && s.details.length) {
+          var parts = [];
+          for (var i = 0; i < s.details.length; i++) {
+            var d = s.details[i] || {};
+            parts.push(String(d.suffix || '') + (d.registered ? ' yes' : ' no'));
+          }
+          detail = parts.join(', ');
+        }
+        return detail ? (head + ': ' + detail) : head;
       } catch (e) { return ''; }
     }
     function nativeMessage(e) {

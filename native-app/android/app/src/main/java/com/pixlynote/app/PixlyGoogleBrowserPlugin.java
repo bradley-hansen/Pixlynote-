@@ -13,6 +13,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.widget.TextView;
 import java.util.concurrent.atomic.AtomicBoolean;
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -44,12 +45,13 @@ public class PixlyGoogleBrowserPlugin extends Plugin {
     static final String BRIDGE_ORIGIN = "https://pixlynote.com";
     static final String BRIDGE_PATH = "/app-google.html";
 
-    // SHA-256(uppercase hex SHA-1, no colons) of the 3 SHA-1s registered in Firebase for com.pixlynote.app on Dec 5, 2026
-    // (debug key, upload key, Play app-signing key).
+    // SHA-256(uppercase hex SHA-1, no colons) of the SHA-1s registered in Firebase for com.pixlynote.app
+    // (debug key, upload key, Play classical app-signing key, Play post-quantum key). Fingerprints are not stored.
     static final Set<String> REGISTERED_SHA1_HASHES = new HashSet<>(Arrays.asList(
         "d26e689b518ea5836ad8f401425b855c9bb5585cbef23065a506409f5d840394",
         "8fb0637fd82a7d2cc1bb4591ad73140e9ccb678f7e6b0d77f1181c22b49df798",
-        "c16f20731e80a23aebab78f89ceda518cc7fbca5d49d113cf9b94a643760c1d5"
+        "c16f20731e80a23aebab78f89ceda518cc7fbca5d49d113cf9b94a643760c1d5",
+        "05597546e62c300e87b597f87fb4f481c25eedeaf362223b06aca8d0af7213ee"
     ));
 
     /** Only the bridge page, over https on pixlynote.com, with a state parameter and nothing else odd. */
@@ -88,6 +90,12 @@ public class PixlyGoogleBrowserPlugin extends Plugin {
 
     static boolean isRegisteredSha1(String sha1HexUpper) {
         return sha1HexUpper != null && !sha1HexUpper.isEmpty() && REGISTERED_SHA1_HASHES.contains(sha256Hex(sha1HexUpper));
+    }
+
+    /** Last 4 hex chars of a SHA-1, for a phone dialog that can be matched to Play Console without a full fingerprint. */
+    static String sha1Suffix(String sha1HexUpper) {
+        if (sha1HexUpper == null || sha1HexUpper.length() < 4) return "";
+        return sha1HexUpper.substring(sha1HexUpper.length() - 4);
     }
 
     @PluginMethod
@@ -179,10 +187,24 @@ public class PixlyGoogleBrowserPlugin extends Plugin {
                 if (info.signatures != null) for (Signature s : info.signatures) sha1s.add(sha1HexUpper(s.toByteArray()));
             }
             int registered = 0;
-            for (String s : sha1s) if (isRegisteredSha1(s)) registered++;
+            JSArray details = new JSArray();
+            StringBuilder detailText = new StringBuilder();
+            for (String s : sha1s) {
+                boolean ok = isRegisteredSha1(s);
+                if (ok) registered++;
+                String suf = sha1Suffix(s);
+                JSObject row = new JSObject();
+                row.put("suffix", suf);
+                row.put("registered", ok);
+                details.put(row);
+                if (detailText.length() > 0) detailText.append(", ");
+                detailText.append(suf).append(ok ? " yes" : " no");
+            }
             out.put("certs", sha1s.size());
             out.put("registered", registered);
             out.put("allRegistered", !sha1s.isEmpty() && registered == sha1s.size());
+            out.put("details", details);
+            out.put("detail", detailText.toString());
         } catch (Exception e) {
             out.put("certs", -1);
             out.put("registered", 0);
