@@ -196,7 +196,7 @@ module.exports = {
       }
     },
     {
-      name: 'Failure: unknown app paths still 404 (no catch-all that would index the app)',
+      name: 'Failure: unknown app paths still 404; public /@name profile URLs serve the app',
       accounts: ['signed-out'],
       async run({ page, a }) {
         const origin = originOf(page);
@@ -205,7 +205,8 @@ module.exports = {
         const profile = await get(origin + '/@bradley_hansen');
         a.equal(feed.status, 404, '/feed stays 404, got ' + feed.status);
         a.equal(explore.status, 404, '/explore stays 404, got ' + explore.status);
-        a.equal(profile.status, 404, '/@bradley_hansen stays 404 (public profile URLs are not routed yet), got ' + profile.status);
+        a.equal(profile.status, 200, '/@bradley_hansen serves the app so profile links can be opened and reloaded, got ' + profile.status);
+        a.ok(/<html/i.test(profile.body || ''), '/@bradley_hansen returns the app HTML');
         a.ok(!/www\.pixlynote/.test(INDEX.split('</head>')[0]), 'head still has no www canonical');
       }
     }

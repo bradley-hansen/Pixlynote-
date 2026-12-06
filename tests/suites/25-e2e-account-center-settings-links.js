@@ -213,6 +213,8 @@ module.exports = {
 
         await page.click('#btn-share-profile');
         await page.waitForTimeout(80);
+        // Close the Share profile popover so later clicks reach the profile stats.
+        await page.evaluate(() => { if (typeof closeShareProfilePopover === 'function') closeShareProfilePopover(); });
 
         // Own Connections & Connected modals
         await page.click('#stat-followers-btn');

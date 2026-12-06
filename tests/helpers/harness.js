@@ -90,6 +90,9 @@ function contentType(file) {
 
 function resolvePublicPath(u) {
   let rel = u === '/' ? '/index.html' : u;
+  // Public profile (and note) share URLs serve the app so /@name can be opened and reloaded.
+  // Other unknown paths such as /feed stay 404.
+  if (/^\/@[^/]+(?:\/note\/[^/]+)?\/?$/.test(u)) rel = '/index.html';
   const exact = path.normalize(path.join(REPO, rel));
   if (!exact.startsWith(REPO)) return null;
   try {
