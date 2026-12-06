@@ -50845,10 +50845,17 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       listenForReturn();
       var cert = await certStatus();
       var nmsg = nativeMessage(nativeErr);
-      lastNative = { message: nmsg, cert: cert };
+      lastNative = { message: nmsg, cert: cert, at: Date.now() };
+      try { writeJson(LAST_NATIVE_KEY, { message: String(nmsg).slice(0, 160), cert: cert, at: Date.now() }); } catch (e) {}
       try { console.warn('[pixly google] native sign-in failed; using the browser.', nmsg, cert); } catch (e) {}
-      var short = (/\[(\d+)\]/.exec(nmsg) || [])[1];
-      var hint = [short ? 'code ' + short : '', cert].filter(Boolean).join(', ');
+      // Show the native-screen code (gsi …) as well as [16], so a screenshot of this toast is real evidence.
+      var hintParts = [];
+      var gsi = (/\bgsi [a-z0-9_]+/i.exec(nmsg) || [])[0];
+      if (gsi) hintParts.push(gsi);
+      var codes = nmsg.match(/\[\d+\]/g) || [];
+      for (var i = 0; i < codes.length; i++) if (hintParts.indexOf(codes[i]) < 0) hintParts.push(codes[i]);
+      if (cert) hintParts.push(cert);
+      var hint = hintParts.join('; ');
       if (browserWait) { var old = browserWait; browserWait = null; clearTimeout(old.timer); old.reject('auth/cancelled-popup-request'); }
       var state = randomState();
       writeJson(PENDING_KEY, { state: state, at: Date.now() });
@@ -50857,7 +50864,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
           if (browserWait && browserWait.state === state) { if (browserWait.cancelTimer) clearTimeout(browserWait.cancelTimer); browserWait = null; reject('auth/pixly-browser-google-timeout'); }
         }, PENDING_MAX_MS) };
       });
-      toast('Finishing Google sign-in in your browser\u2026' + (hint ? ' (' + hint + ')' : ''));
+      toast("Google's in-app sign-in didn't finish" + (hint ? ' (' + hint + ')' : '') + '. Opening your browser\u2026');
       try {
         if (browserWait && browserWait.state === state) browserWait.opened = true;
         await b.open({ url: BRIDGE_URL + '?state=' + state + '&mode=' + (mode === 'link' ? 'link' : 'signin') });
@@ -50980,7 +50987,8 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
 
     window.pixlyNative.google = {
       active: googleActive, signIn: googleSignIn, link: googleLink, credential: nativeGoogleCredential,
-      lastNativeError: function () { return lastNative; },
+      lastNativeError: function () { return lastNative || readJson(LAST_NATIVE_KEY); },
+      _lastNativeKey: LAST_NATIVE_KEY,
       _cmSkipKey: CM_SKIP_KEY,
       _browser: { parseReturn: parseReturn, handleReturnUrl: handleReturnUrl, pendingKey: PENDING_KEY }
     };

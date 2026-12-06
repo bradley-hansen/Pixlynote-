@@ -71,18 +71,26 @@ public class PixlyGoogleNativePlugin extends Plugin {
             return;
         }
         // Start from a clean choice so the account chooser always shows (like prompt=select_account). Does not revoke anything.
-        c.signOut().addOnCompleteListener(t -> {
-            try {
-                startActivityForResult(call, c.getSignInIntent(), "onSignInResult");
-            } catch (Exception e) {
-                call.reject("Could not open Google sign-in.", "open_failed");
-            }
+        // Run on the activity so startActivityForResult is on the UI thread; keep the plugin call until the screen returns.
+        final Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("Google sign-in is not available on this phone.", "unavailable");
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            c.signOut().addOnCompleteListener(activity, t -> {
+                try {
+                    startActivityForResult(call, c.getSignInIntent(), "onSignInResult");
+                } catch (Exception e) {
+                    call.reject("Could not open Google sign-in.", "open_failed");
+                }
+            });
         });
     }
 
     @ActivityCallback
     private void onSignInResult(PluginCall call, ActivityResult result) {
-        if (call == null) return;
+        if (call == null) return; // Capacitor has already dropped the JS call; nothing we can reject.
         Intent data = result.getData();
         if (data == null && result.getResultCode() == Activity.RESULT_CANCELED) {
             call.reject("Google sign-in was canceled.", "canceled");

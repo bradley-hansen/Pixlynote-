@@ -1364,7 +1364,7 @@ const GOOGLE_BROWSER_TESTS = [
         await waitOpen(p2);
         const b = await browserState(p2);
         a.ok(/^https:\/\/pixlynote\.com\/app-google\.html\?state=[A-Za-z0-9_-]{30,}&mode=signin$/.test(b.url), 'opens the bridge page: ' + b.url);
-        a.match(await toastText(p2), /Finishing Google sign-in in your browser.*code 16.*cert registered/i, 'tells the person what is happening (+ short diagnostic)');
+        a.match(await toastText(p2), /Google's in-app sign-in didn't finish.*\[16\].*cert registered.*Opening your browser/i, 'tells the person what is happening (+ short diagnostic)');
         const pending = await p2.evaluate(() => JSON.parse(localStorage.getItem('pixly_google_browser_pending') || 'null'));
         a.ok(pending && pending.state === b.state, 'state saved for this attempt');
         // A result with the wrong state is ignored.
@@ -1384,6 +1384,8 @@ const GOOGLE_BROWSER_TESTS = [
         a.equal(await p2.evaluate(() => localStorage.getItem('pixly_google_browser_pending')), null, 'state used once');
         const last = await p2.evaluate(() => window.pixlyNative.google.lastNativeError());
         a.ok(last && /\[16\] Account reauth failed/.test(last.message) && last.cert === 'cert registered', 'native failure kept for diagnosis');
+        const stored = await p2.evaluate(() => JSON.parse(localStorage.getItem('pixly_google_last_native') || 'null'));
+        a.ok(stored && /\[16\] Account reauth failed/.test(stored.message), 'native failure also stored so it survives a reload');
         // Replaying the same result later does nothing.
         a.equal(await p2.evaluate((s) => window.pixlyNative.google._browser.handleReturnUrl('com.pixlynote.app://google-auth?state=' + s + '&id_token=x.y.z'), b.state), false, 'replay refused');
         a.equal((p2._errors || []).length, 0, 'no page errors: ' + (p2._errors || []).join(' | '));
@@ -1403,7 +1405,7 @@ const GOOGLE_BROWSER_TESTS = [
         await p2.evaluate(() => { window.__nativeCfg.google = 'reauth'; });
         let rp = p2.evaluate(() => window.pixlyGuard.signInWithGoogle());
         await waitOpen(p2);
-        a.match(await toastText(p2), /cert not registered 0\/1/, 'cert mismatch shown in the short hint');
+        a.match(await toastText(p2), /Google's in-app sign-in didn't finish.*cert not registered 0\/1/, 'cert mismatch shown in the short hint');
         await tick(p2, 50);
         await p2.evaluate(() => { const r = window.__capListeners['app:resume']; if (r) r({}); });
         let r = await rp;
@@ -1566,7 +1568,7 @@ const GOOGLE_BROWSER_TESTS = [
     }
   },
   {
-    name: 'Android app Google: native fallback wiring (plugin allow-list, manifest filter, version 1.0.3)',
+    name: 'Android app Google: native fallback wiring (plugin allow-list, manifest filter, version 1.0.4)',
     accounts: ['signed-out'],
     covers: [],
     async run({ a }) {
@@ -1582,7 +1584,7 @@ const GOOGLE_BROWSER_TESTS = [
       a.ok(/registerPlugin\(PixlyGoogleBrowserPlugin\.class\);[\s\S]{0,500}super\.onCreate/.test(main), 'registered before super.onCreate');
       a.ok(/android:scheme="com\.pixlynote\.app" android:host="google-auth"/.test(man), 'return link filter');
       a.ok(!/android:autoVerify|android:scheme="https"/.test(man), 'no https app link claimed (pixlynote.com still opens in the browser)');
-      a.ok(/versionCode 4\b/.test(gradle) && /versionName "1\.0\.3"/.test(gradle), 'versionCode 4 / 1.0.3');
+      a.ok(/versionCode 5\b/.test(gradle) && /versionName "1\.0\.4"/.test(gradle), 'versionCode 5 / 1.0.4');
     }
   }
 ];
@@ -1676,7 +1678,7 @@ const GOOGLE_NATIVE_SCREEN_TESTS = [
         await installGsiPlugin(p2, 'dev10');
         const rp = p2.evaluate(() => window.pixlyGuard.signInWithGoogle());
         await waitOpen(p2);
-        a.match(await toastText(p2), /Finishing Google sign-in in your browser.*code 16/, 'browser hint');
+        a.match(await toastText(p2), /Google's in-app sign-in didn't finish.*gsi developer_error_10.*\[16\]/, 'browser hint shows GSI code and [16]: ' + (await toastText(p2)));
         const b = await browserState(p2);
         await sendReturn(p2, 'state=' + b.state + '&error=auth/internal-error', true);
         r = await rp;
