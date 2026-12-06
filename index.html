@@ -509,6 +509,8 @@
     #modal-delete-confirm { z-index: 85 !important; }
     #modal-delete-note-confirm.hidden { display: none !important; }
     #modal-delete-note-confirm { z-index: 85 !important; }
+    #modal-delete-comment-confirm.hidden { display: none !important; }
+    #modal-delete-comment-confirm { z-index: 85 !important; }
     #modal-cancel-membership.hidden { display: none !important; }
     #modal-cancel-membership { z-index: 90 !important; }
     #modal-submit-feedback { z-index: 85 !important; }
@@ -899,6 +901,23 @@
       <div class="flex space-x-2 pt-1">
         <button type="button" id="btn-cancel-delete-note" class="flex-1 py-2 text-xs font-semibold text-neutral-700 bg-neutral-100 hover:bg-neutral-200 rounded-lg transition">Cancel</button>
         <button type="button" id="btn-confirm-delete-note" class="flex-1 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition shadow-xs">Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Delete comment / reply confirmation (same pattern as Delete Post and Delete Note) -->
+  <div id="modal-delete-comment-confirm" role="dialog" aria-modal="true" aria-labelledby="delete-comment-confirm-title" aria-describedby="delete-comment-confirm-body" style="z-index: 75;" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-xs w-full p-5 text-center space-y-4 shadow-2xl border border-neutral-200">
+      <div class="w-12 h-12 mx-auto rounded-full bg-rose-100 text-rose-600 flex items-center justify-center">
+        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+      </div>
+      <div class="space-y-1">
+        <h4 id="delete-comment-confirm-title" class="text-sm font-bold text-neutral-900">Delete this comment?</h4>
+        <p id="delete-comment-confirm-body" class="text-xs text-neutral-500">This can't be undone.</p>
+      </div>
+      <div class="flex space-x-2 pt-1">
+        <button type="button" id="btn-cancel-delete-comment" class="flex-1 py-2 text-xs font-semibold text-neutral-700 bg-neutral-100 hover:bg-neutral-200 rounded-lg transition">Cancel</button>
+        <button type="button" id="btn-confirm-delete-comment" class="flex-1 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition shadow-xs">Delete</button>
       </div>
     </div>
   </div>
@@ -14437,6 +14456,8 @@ function syncLikedStateToPosts() {
         if (d && !d.classList.contains('hidden') && typeof cancelDeletePostConfirm === 'function') cancelDeletePostConfirm();
         const dn = document.getElementById('modal-delete-note-confirm');
         if (dn && !dn.classList.contains('hidden') && typeof cancelDeleteNoteConfirm === 'function') cancelDeleteNoteConfirm();
+        const dc = document.getElementById('modal-delete-comment-confirm');
+        if (dc && !dc.classList.contains('hidden') && typeof cancelDeleteProfileReplyConfirm === 'function') cancelDeleteProfileReplyConfirm();
       });
       // Follow the "..." button while scrolling; close only once it leaves the screen.
       window.addEventListener('scroll', function () { positionPostOptionsMenu(); }, { passive: true, capture: true });
@@ -19771,7 +19792,7 @@ function syncLikedStateToPosts() {
         return;
       }
       listEl.innerHTML = items.map(item => `
-        <div class="bg-white border border-neutral-200 rounded-xl p-3.5 transition space-y-2 shadow-2xs cursor-pointer hover:border-violet-200 hover:shadow-xs reply-item" data-reply-id="${item.replyId || item.commentId}" data-target-id="${item.targetId}" onclick="${item.kind === 'post' ? `openPostDetailModal('${item.targetId}')` : `openNoteDetailModal('${item.targetId}')`}">
+        <div class="bg-white border border-neutral-200 rounded-xl p-3.5 transition space-y-2 shadow-2xs cursor-pointer hover:border-violet-200 hover:shadow-xs reply-item" data-kind="${item.kind}" data-reply-id="${item.replyId || item.commentId}" data-comment-id="${item.commentId || ''}" data-target-id="${item.targetId}" onclick="${item.kind === 'post' ? `openPostDetailModal('${item.targetId}')` : `openNoteDetailModal('${item.targetId}')`}">
           <div class="flex items-center justify-between">
             <div class="flex items-center space-x-2.5 min-w-0">
               <div class="w-7 h-7 rounded-full overflow-hidden bg-white border border-neutral-200 flex-shrink-0">
@@ -19790,7 +19811,7 @@ function syncLikedStateToPosts() {
                 </div>
               ` : ''}
               ${isOwn ? `
-              <button type="button" onclick="event.stopPropagation(); deleteProfileReplyItem('${item.kind}', '${item.targetId}', '${item.commentId || ''}', '${item.replyId || ''}')" class="px-2 py-1 rounded-lg text-[10px] font-semibold text-red-500 bg-red-50 hover:bg-red-100 border border-red-200 transition" title="Delete reply">
+              <button type="button" class="btn-delete-profile-reply px-2 py-1 rounded-lg text-[10px] font-semibold text-red-500 bg-red-50 hover:bg-red-100 border border-red-200 transition" title="Delete reply" data-kind="${item.kind}" data-target-id="${item.targetId}" data-comment-id="${item.commentId || ''}" data-reply-id="${item.replyId || ''}" onclick="event.stopPropagation(); requestDeleteProfileReplyConfirm(this)">
                 Delete
               </button>` : ''}
             </div>
@@ -19815,83 +19836,239 @@ function syncLikedStateToPosts() {
     }
     window.renderReplies = renderReplies;
 
-    function deleteProfileReplyItem(kind, targetId, commentId, replyId) {
-      let deleted = false;
+    function removeCommentOrReplyFromList(comments, commentId, replyId) {
+      const list = Array.isArray(comments) ? comments.slice() : [];
+      if (replyId) {
+        return list.map(function (c) {
+          if (!c || String(c.id) !== String(commentId) || !Array.isArray(c.replies)) return c;
+          return Object.assign({}, c, { replies: c.replies.filter(function (r) { return r && String(r.id) !== String(replyId); }) });
+        });
+      }
+      return list.filter(function (c) { return c && String(c.id) !== String(commentId); });
+    }
+    function patchCommentsMapObject(map, kind, targetId, commentId, replyId) {
+      if (!map || typeof map !== 'object') return;
+      const key = (kind === 'note' ? 'note:' : 'post:') + String(targetId);
+      if (!Array.isArray(map[key])) return;
+      map[key] = removeCommentOrReplyFromList(map[key], commentId, replyId);
+    }
+    function eachProfileReplyParent(kind, targetId, fn) {
+      const seen = new Set();
+      const visit = function (obj) {
+        if (!obj || seen.has(obj)) return;
+        if (String(obj.id) !== String(targetId)) return;
+        seen.add(obj);
+        fn(obj);
+      };
+      if (kind === 'post') {
+        (state.posts || []).forEach(visit);
+        (state.explorePosts || []).forEach(visit);
+        if (state.explorePostsArchive instanceof Map) state.explorePostsArchive.forEach(visit);
+        if (typeof getPostById === 'function') visit(getPostById(targetId));
+      } else {
+        (state.notes || []).forEach(visit);
+        (state.exploreNotes || []).forEach(visit);
+        if (state.exploreNotesArchive instanceof Map) state.exploreNotesArchive.forEach(visit);
+        if (typeof getNoteById === 'function') visit(getNoteById(targetId));
+      }
+    }
+    function captureProfileReplyDeleteSnapshot(kind, targetId) {
+      const commentsByObj = [];
+      eachProfileReplyParent(kind, targetId, function (obj) {
+        commentsByObj.push({ obj: obj, comments: Array.isArray(obj.comments) ? obj.comments.slice() : obj.comments, repliesCount: obj.replies });
+      });
+      const cacheMaps = {};
+      if (window._remoteUserProfilesCache) {
+        Object.keys(window._remoteUserProfilesCache).forEach(function (u) {
+          const cached = window._remoteUserProfilesCache[u];
+          if (cached && cached.commentsMap && typeof cached.commentsMap === 'object') {
+            try { cacheMaps[u] = JSON.parse(JSON.stringify(cached.commentsMap)); } catch (e) { cacheMaps[u] = cached.commentsMap; }
+          }
+        });
+      }
+      let lastMap = null;
+      if (window._lastRemoteCommentsMap && typeof window._lastRemoteCommentsMap === 'object') {
+        try { lastMap = JSON.parse(JSON.stringify(window._lastRemoteCommentsMap)); } catch (e) { lastMap = window._lastRemoteCommentsMap; }
+      }
+      return {
+        deletedReplyIds: state.deletedReplyIds ? new Set(Array.from(state.deletedReplyIds)) : new Set(),
+        replies: Array.isArray(state.replies) ? state.replies.slice() : state.replies,
+        commentsByObj: commentsByObj,
+        cacheMaps: cacheMaps,
+        lastMap: lastMap
+      };
+    }
+    function restoreProfileReplyDeleteSnapshot(snap) {
+      if (!snap) return;
+      state.deletedReplyIds = snap.deletedReplyIds;
+      state.replies = snap.replies;
+      (snap.commentsByObj || []).forEach(function (entry) {
+        if (!entry || !entry.obj) return;
+        entry.obj.comments = entry.comments;
+        if (entry.repliesCount !== undefined) entry.obj.replies = entry.repliesCount;
+      });
+      if (snap.lastMap && window._lastRemoteCommentsMap) {
+        const keys = Object.keys(window._lastRemoteCommentsMap);
+        keys.forEach(function (k) { delete window._lastRemoteCommentsMap[k]; });
+        Object.keys(snap.lastMap).forEach(function (k) { window._lastRemoteCommentsMap[k] = snap.lastMap[k]; });
+      }
+      if (window._remoteUserProfilesCache) {
+        Object.keys(snap.cacheMaps || {}).forEach(function (u) {
+          if (window._remoteUserProfilesCache[u]) window._remoteUserProfilesCache[u].commentsMap = snap.cacheMaps[u];
+        });
+      }
+    }
+    function applyLocalProfileReplyDelete(kind, targetId, commentId, replyId) {
       if (!state.deletedReplyIds) state.deletedReplyIds = new Set();
       const delTargetId = replyId ? String(replyId) : String(commentId);
       if (delTargetId) {
         state.deletedReplyIds.add(delTargetId);
         if (!isNaN(Number(delTargetId))) state.deletedReplyIds.add(Number(delTargetId));
       }
-      if (window._lastRemoteCommentsMap) {
-        const mapKey = (kind === 'post' ? 'post:' : 'note:') + String(targetId);
-        if (Array.isArray(window._lastRemoteCommentsMap[mapKey])) {
-          if (replyId) {
-            window._lastRemoteCommentsMap[mapKey].forEach(c => {
-              if (String(c.id) === String(commentId) && Array.isArray(c.replies)) {
-                c.replies = c.replies.filter(r => String(r.id) !== String(replyId));
-              }
-            });
-          } else {
-            window._lastRemoteCommentsMap[mapKey] = window._lastRemoteCommentsMap[mapKey].filter(c => String(c.id) !== String(commentId));
-          }
-        }
+      patchCommentsMapObject(window._lastRemoteCommentsMap, kind, targetId, commentId, replyId);
+      if (window._remoteUserProfilesCache) {
+        Object.keys(window._remoteUserProfilesCache).forEach(function (u) {
+          const cached = window._remoteUserProfilesCache[u];
+          if (cached) patchCommentsMapObject(cached.commentsMap, kind, targetId, commentId, replyId);
+        });
       }
       window._lastLocalCommentsWriteTs = Date.now();
-      const removeFromList = (items) => {
-        (items || []).forEach(obj => {
-          if (String(obj.id) !== String(targetId) || !Array.isArray(obj.comments)) return;
-          if (replyId) {
-            obj.comments.forEach(c => {
-              if (String(c.id) === String(commentId) && Array.isArray(c.replies)) {
-                const before = c.replies.length;
-                c.replies = c.replies.filter(r => String(r.id) !== String(replyId));
-                if (c.replies.length < before) deleted = true;
-              }
-            });
-          } else {
-            const before = obj.comments.length;
-            obj.comments = obj.comments.filter(c => String(c.id) !== String(commentId));
-            if (obj.comments.length < before) deleted = true;
-          }
-          if (kind === 'note' && deleted && typeof obj.replies === 'number' && obj.replies > 0) {
-            obj.replies = Math.max(0, obj.replies - 1);
-          }
-        });
-      };
-
-      if (kind === 'post') {
-        removeFromList(state.posts);
-        removeFromList(state.explorePosts);
-        if (deleted) {
-          const updatedPost = (state.posts || []).find(p => String(p.id) === String(targetId))
-            || (state.explorePosts || []).find(p => String(p.id) === String(targetId));
-          if (updatedPost && typeof persistPostToFirebase === 'function') {
-            persistPostToFirebase(updatedPost);
-          }
+      window._commentsDirty = true;
+      eachProfileReplyParent(kind, targetId, function (obj) {
+        if (!Array.isArray(obj.comments)) return;
+        const before = obj.comments.length;
+        obj.comments = removeCommentOrReplyFromList(obj.comments, commentId, replyId);
+        if (kind === 'note' && !replyId && obj.comments.length < before && typeof obj.replies === 'number' && obj.replies > 0) {
+          obj.replies = Math.max(0, obj.replies - 1);
         }
-      } else {
-        removeFromList(state.notes);
-        if (state.exploreNotesArchive instanceof Map) {
-          state.exploreNotesArchive.forEach(n => removeFromList([n]));
-        }
-        if (deleted && window.firebaseReady && window.firebase) {
-          try {
-            const { db, doc, setDoc } = window.firebase;
-            const curU = normalizeUsername((state.currentUser && state.currentUser.username) || 'bradley_hansen');
-            setDoc(doc(db, 'users', curU), { notes: state.notes || [], lastUpdated: Date.now() }, { merge: true }).catch(() => {});
-          } catch(e) {}
-        }
-      }
-
-      if (deleted) {
-        if (typeof persistState === 'function') persistState();
-        renderReplies();
-        if (typeof renderFeed === 'function') renderFeed();
-        if (typeof renderNotes === 'function') renderNotes();
-        if (typeof showToast === 'function') showToast('Reply deleted');
+      });
+      if (Array.isArray(state.replies) && delTargetId) {
+        state.replies = state.replies.filter(function (r) { return r && String(r.id) !== delTargetId && String(r.commentId || '') !== delTargetId; });
       }
     }
+    function markProfileReplyDeleting(kind, targetId, commentId, replyId) {
+      const sel = '.btn-delete-profile-reply[data-kind="' + String(kind) + '"][data-target-id="' + String(targetId) + '"][data-comment-id="' + String(commentId || '') + '"][data-reply-id="' + String(replyId || '') + '"]';
+      document.querySelectorAll(sel).forEach(function (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Deleting\u2026';
+        btn.classList.add('opacity-60', 'pointer-events-none');
+      });
+    }
+    async function persistProfileReplyDeleteToCloud(kind, targetId, commentId, replyId) {
+      if (!(window.firebaseReady && window.firebase && window.firebase.db)) return true;
+      const { db, doc, setDoc } = window.firebase;
+      const getDoc = window.firebase.getDoc;
+      if (kind === 'post') {
+        const ref = doc(db, 'posts', String(targetId));
+        let comments = null;
+        let localPost = null;
+        eachProfileReplyParent('post', targetId, function (obj) { if (!localPost) localPost = obj; });
+        if (localPost && Array.isArray(localPost.comments)) comments = localPost.comments;
+        if (typeof getDoc === 'function') {
+          const snap = await getDoc(ref);
+          if (snap && typeof snap.exists === 'function' && snap.exists()) {
+            const data = snap.data() || {};
+            const cloudComments = Array.isArray(data.comments) ? data.comments : [];
+            comments = removeCommentOrReplyFromList(cloudComments, commentId, replyId);
+          }
+        }
+        if (comments != null) {
+          await setDoc(ref, { comments: comments }, { merge: true });
+        }
+      } else {
+        const curU = (typeof getActiveFirestoreUsername === 'function' && getActiveFirestoreUsername())
+          || (typeof normalizeUsername === 'function' ? normalizeUsername(state.currentUser && state.currentUser.username) : '')
+          || (state.currentUser && state.currentUser.username) || '';
+        let ownNote = (state.notes || []).find(function (n) { return n && String(n.id) === String(targetId); });
+        if (ownNote && curU) {
+          await setDoc(doc(db, 'users', curU), { notes: state.notes || [], lastUpdated: Date.now() }, { merge: true });
+        }
+      }
+      const curU = (typeof getActiveFirestoreUsername === 'function' && getActiveFirestoreUsername())
+        || (typeof normalizeUsername === 'function' ? normalizeUsername(state.currentUser && state.currentUser.username) : '')
+        || (state.currentUser && state.currentUser.username) || '';
+      if (curU) {
+        await setDoc(doc(db, 'users', curU), {
+          deletedReplyIds: Array.from(state.deletedReplyIds || []).map(String),
+          lastUpdated: Date.now()
+        }, { merge: true });
+      }
+      return true;
+    }
+    function refreshAfterProfileReplyDelete() {
+      if (typeof renderReplies === 'function') renderReplies();
+      if (typeof renderFeed === 'function') renderFeed();
+      if (typeof renderNotes === 'function') renderNotes();
+      if (typeof renderExplore === 'function') renderExplore();
+      if (state.currentModalPostId && typeof openPostDetailModal === 'function') openPostDetailModal(state.currentModalPostId);
+      if (state.currentModalNoteId && typeof getNoteById === 'function' && typeof renderNoteModalComments === 'function') {
+        const n = getNoteById(state.currentModalNoteId);
+        if (n) renderNoteModalComments(n);
+      }
+    }
+    let _profileReplyDeleteInFlight = null;
+    function requestDeleteProfileReplyConfirm(btnOrKind, targetId, commentId, replyId) {
+      let kind = btnOrKind, tid = targetId, cid = commentId || '', rid = replyId || '';
+      if (btnOrKind && typeof btnOrKind.getAttribute === 'function') {
+        kind = btnOrKind.getAttribute('data-kind') || 'post';
+        tid = btnOrKind.getAttribute('data-target-id');
+        cid = btnOrKind.getAttribute('data-comment-id') || '';
+        rid = btnOrKind.getAttribute('data-reply-id') || '';
+      }
+      if (!tid || (!cid && !rid)) return;
+      if (_profileReplyDeleteInFlight) return;
+      window._pendingDeleteProfileReply = { kind: kind, targetId: tid, commentId: cid, replyId: rid };
+      const m = document.getElementById('modal-delete-comment-confirm');
+      if (!m) { deleteProfileReplyItem(kind, tid, cid, rid); return; }
+      const confirmBtn = document.getElementById('btn-confirm-delete-comment');
+      if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = 'Delete'; }
+      m.classList.remove('hidden');
+      m.style.display = 'flex';
+      const cancel = document.getElementById('btn-cancel-delete-comment');
+      if (cancel) { try { cancel.focus(); } catch (e) {} }
+    }
+    function cancelDeleteProfileReplyConfirm() {
+      window._pendingDeleteProfileReply = null;
+      const m = document.getElementById('modal-delete-comment-confirm');
+      if (m) { m.classList.add('hidden'); m.style.display = 'none'; }
+      const confirmBtn = document.getElementById('btn-confirm-delete-comment');
+      if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = 'Delete'; }
+    }
+    function confirmDeleteProfileReplyConfirm() {
+      const pending = window._pendingDeleteProfileReply;
+      const confirmBtn = document.getElementById('btn-confirm-delete-comment');
+      if (!pending || _profileReplyDeleteInFlight) return;
+      if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = 'Deleting\u2026'; }
+      markProfileReplyDeleting(pending.kind, pending.targetId, pending.commentId, pending.replyId);
+      window._pendingDeleteProfileReply = null;
+      const m = document.getElementById('modal-delete-comment-confirm');
+      if (m) { m.classList.add('hidden'); m.style.display = 'none'; }
+      _profileReplyDeleteInFlight = pending;
+      return Promise.resolve(deleteProfileReplyItem(pending.kind, pending.targetId, pending.commentId, pending.replyId)).finally(function () {
+        _profileReplyDeleteInFlight = null;
+        if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = 'Delete'; }
+      });
+    }
+    async function deleteProfileReplyItem(kind, targetId, commentId, replyId) {
+      if (!targetId || (!commentId && !replyId)) return;
+      const snapshot = captureProfileReplyDeleteSnapshot(kind, targetId);
+      markProfileReplyDeleting(kind, targetId, commentId, replyId);
+      try {
+        applyLocalProfileReplyDelete(kind, targetId, commentId, replyId);
+        if (typeof persistState === 'function') persistState();
+        refreshAfterProfileReplyDelete();
+        await persistProfileReplyDeleteToCloud(kind, targetId, commentId, replyId);
+        if (typeof showToast === 'function') showToast('Reply deleted');
+      } catch (e) {
+        restoreProfileReplyDeleteSnapshot(snapshot);
+        if (typeof persistState === 'function') persistState();
+        refreshAfterProfileReplyDelete();
+        if (typeof showToast === 'function') showToast("Couldn't delete the comment. Try again.");
+      }
+    }
+    window.requestDeleteProfileReplyConfirm = requestDeleteProfileReplyConfirm;
+    window.cancelDeleteProfileReplyConfirm = cancelDeleteProfileReplyConfirm;
+    window.confirmDeleteProfileReplyConfirm = confirmDeleteProfileReplyConfirm;
     window.deleteProfileReplyItem = deleteProfileReplyItem;
 
 
@@ -42150,6 +42327,10 @@ function syncLikedStateToPosts() {
         bind('btn-confirm-delete-note', 'click', (e) => { if (e) e.preventDefault(); confirmDeleteNoteConfirm(); });
         const delNoteConfirmModal = document.getElementById('modal-delete-note-confirm');
         if (delNoteConfirmModal) delNoteConfirmModal.addEventListener('click', (e) => { if (e.target === delNoteConfirmModal) cancelDeleteNoteConfirm(); });
+        bind('btn-cancel-delete-comment', 'click', (e) => { if (e) e.preventDefault(); cancelDeleteProfileReplyConfirm(); });
+        bind('btn-confirm-delete-comment', 'click', (e) => { if (e) e.preventDefault(); confirmDeleteProfileReplyConfirm(); });
+        const delCommentConfirmModal = document.getElementById('modal-delete-comment-confirm');
+        if (delCommentConfirmModal) delCommentConfirmModal.addEventListener('click', (e) => { if (e.target === delCommentConfirmModal) cancelDeleteProfileReplyConfirm(); });
         bind('btn-close-post-modal', 'click', closePostDetailModal);
         const modal = document.getElementById('modal-post-detail');
         if (modal) modal.addEventListener('click', (e) => { if (e.target.id === 'modal-post-detail') closePostDetailModal(); });
