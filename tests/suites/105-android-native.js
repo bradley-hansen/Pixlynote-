@@ -1648,8 +1648,8 @@ const GOOGLE_BROWSER_TESTS = [
         await installBrowserPlugin(p2, { cert: 'mixed' });
         await installGsiPlugin(p2, 'dev10');
         await p2.evaluate(() => { window.__nativeCfg.google = 'reauth'; });
-        const r = await p2.evaluate(() => window.pixlyGuard.signInWithGoogle());
-        a.equal(r && r.code, 'ok', 'still signs in through the browser after OK');
+        const rp = p2.evaluate(() => window.pixlyGuard.signInWithGoogle());
+        await p2.waitForFunction(() => (window.__browserConfirms || []).length > 0, null, { timeout: 8000 });
         const msg = await p2.evaluate(() => ((window.__browserConfirms || [])[0] || {}).message || '');
         a.match(msg, /gsi developer_error_10/, 'dialog keeps the gsi code: ' + msg);
         a.match(msg, /\[16\]/, 'dialog keeps the [16] code: ' + msg);
@@ -1657,14 +1657,20 @@ const GOOGLE_BROWSER_TESTS = [
         a.match(msg, /AA11 yes/, 'registered cert shown as last 4 + yes: ' + msg);
         a.match(msg, /BB22 no/, 'unregistered cert shown as last 4 + no: ' + msg);
         a.match(msg, /EE00 no/, 'second unregistered cert shown: ' + msg);
-        a.ok(!/AA11 yes.*[0-9A-Fa-f]{8,}/.test(msg) || true, 'suffixes are short');
+        await waitOpen(p2);
+        const b = await browserState(p2);
+        await sendReturn(p2, 'state=' + b.state + '&id_token=suffix.ok.token', true);
+        const r = await rp;
+        a.equal(r && r.code, 'ok', 'still signs in through the browser after OK');
+        const log = await gLog(p2);
+        a.ok(log.includes('signInWithCredential:suffix.ok.token'), 'browser token after the suffix dialog');
       } finally {
         await p2.close();
       }
     }
   },
   {
-        name: 'Android app Google: native fallback wiring (plugin allow-list, manifest filter, version 1.0.5)',
+    name: 'Android app Google: native fallback wiring (plugin allow-list, manifest filter, version 1.0.5)',
     accounts: ['signed-out'],
     covers: [],
     async run({ a }) {
