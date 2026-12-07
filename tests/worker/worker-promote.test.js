@@ -244,7 +244,10 @@ t('fail safe: without STRIPE_WEBHOOK_SECRET there is no checkout, webhooks are r
 t('checkout: a live Stripe key is refused unless PROMOTE_ALLOW_LIVE=on; a Stripe outage returns an error, not a URL', async () => {
   env.STRIPE_SECRET_KEY = 'sk_live_fake';
   const r = await post('/promote/checkout', { username: 'alice', kind: 'post', id: 'p1', amount: 5, idToken: tokens.alice.idToken });
-  assert.strictEqual(r.status, 503); assert.strictEqual(r.body.error, 'stripe_not_configured');
+  assert.strictEqual(r.status, 503);
+  // promote-patch-only builds return stripe_not_configured (PROMOTE_ALLOW_LIVE). The live Worker
+  // already uses STRIPE_MODE and returns stripe_misconfigured. Both are 503 and create no session.
+  assert.ok(r.body.error === 'stripe_not_configured' || r.body.error === 'stripe_misconfigured', r.body.error);
   env.STRIPE_SECRET_KEY = 'sk_test_fake'; env.__stripeFail = true;
   const r2 = await post('/promote/checkout', { username: 'alice', kind: 'post', id: 'p1', amount: 5, idToken: tokens.alice.idToken });
   assert.strictEqual(r2.status, 502); assert.ok(!r2.body.url);
