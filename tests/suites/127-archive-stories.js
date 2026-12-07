@@ -110,7 +110,7 @@ module.exports = {
       }
     },
     {
-      name: 'Empty state: no archived stories yet says so, count 0',
+      name: 'Archive empty state: no archived stories yet says so, count 0',
       accounts: ['personal'],
       covers: ['el:#archive-stories-empty', 'el:#archive-stories-count', 'el:#archive-stories-grid', 'el:#archive-stories-loading', 'el:#archive-view-home', 'el:#archive-view-stories'],
       async run({ page, h, a }) {
@@ -127,7 +127,7 @@ module.exports = {
       }
     },
     {
-      name: 'Owner sees expired stories newest first with the date; a story still inside 24 hours is NOT listed; tap opens it with caption and date',
+      name: 'Archive: owner sees expired stories newest first with the date; a story still inside 24 hours is NOT listed; tap opens it with caption and date',
       accounts: ['personal'],
       covers: ['el:#archive-story-img', 'el:#archive-story-date', 'el:#archive-story-caption', 'el:#modal-archive-story', 'el:#btn-archive-story-close', 'el:#btn-archive-story-prev', 'el:#btn-archive-story-next', 'el:#archive-error', 'el:#btn-archive-retry'],
       async run({ page, h, a }) {
@@ -165,7 +165,7 @@ module.exports = {
       }
     },
     {
-      name: 'Expiry keeps a copy: an expired story is archived in the cloud before it leaves the live list; an active story stays live and is not archived; running twice does not duplicate',
+      name: 'Archive expiry keeps a copy: an expired story is archived in the cloud before it leaves the live list; an active story stays live and is not archived; running twice does not duplicate',
       accounts: ['personal'],
       covers: ['handler:pruneExpiredUserStories', 'handler:queueExpiredStoriesForArchive', 'handler:flushStoryArchive', 'handler:loadStoryArchive'],
       async run({ page, h, a }) {
@@ -193,7 +193,7 @@ module.exports = {
       }
     },
     {
-      name: 'Failure: when the archive write fails the story is kept on the device, still shows in the Archive, and uploads on the next try',
+      name: 'Archive failure: when the archive write fails the story is kept on the device, still shows in the Archive, and uploads on the next try',
       accounts: ['personal'],
       covers: ['handler:storyArchiveDocId'],
       async run({ page, h, a }) {
@@ -214,7 +214,7 @@ module.exports = {
       }
     },
     {
-      name: 'Failure: when the archive cannot be loaded the owner sees an error with Try again, not a false "no stories"',
+      name: 'Archive failure: when the archive cannot be loaded the owner sees an error with Try again, not a false "no stories"',
       accounts: ['personal'],
       covers: ['handler:refreshArchiveStories'],
       async run({ page, h, a }) {
@@ -230,7 +230,7 @@ module.exports = {
       }
     },
     {
-      name: "Owner only: another account's archive never shows here, and a delegate session does not archive or read the owner's stories",
+      name: "Archive owner only: another account's archive never shows here, and a delegate session does not archive or read the owner's stories",
       accounts: ['personal'],
       covers: ['handler:storyArchiveOwnerSession'],
       async run({ page, h, a }) {
@@ -240,14 +240,14 @@ module.exports = {
         };
         const m2 = await setup(page, { extraDocs: other, live: [story('ar_deleg', 30, 'delegate-expired', svg('#ef4444', '#f59e0b', 'd'))] });
         try {
-          // Archive lists only users/{me}/storyArchive.
-          const res = await page.evaluate(async () => { const r = await loadStoryArchive(); return r.items.map((i) => i.caption); });
-          a.ok(!res.includes('SECRET of someone else'), "Another account's archive is not in this archive: " + JSON.stringify(res));
           // A session signed in as someone else (e.g. Privileged Access) must not queue or upload an archive copy.
           await page.evaluate(() => { window._pixlyAuthUsername = 'a_delegate_user'; pruneExpiredUserStories(true); });
           await page.waitForTimeout(400);
           a.equal(Object.keys(await archiveDocs(page, m2)).length, 0, 'No archive copy written from a non-owner session');
           a.ok(!(await page.evaluate((m) => localStorage.getItem('pixly_story_archive_pending_' + m), m2)), 'Nothing queued from a non-owner session');
+          // Archive lists only users/{me}/storyArchive.
+          const res = await page.evaluate(async () => { const r = await loadStoryArchive(); return r.items.map((i) => i.caption); });
+          a.ok(!res.includes('SECRET of someone else'), "Another account's archive is not in this archive: " + JSON.stringify(res));
         } finally { await teardown(page, m2); }
       }
     }
