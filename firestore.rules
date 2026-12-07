@@ -428,6 +428,22 @@ service cloud.firestore {
         allow read, write: if ownsUser(username) || isAdmin();
       }
 
+      // Archive > Stories (COS-127): a copy of each story the owner shared, kept after its 24 hours are up.
+      // Owner only, like Instagram's archive: not Privileged Access delegates, not admins, not connections,
+      // not the public. The owner's app writes a copy before it drops an expired story from the live list.
+      // No delete: an archived story stays until a later feature says otherwise.
+      match /storyArchive/{storyId} {
+        allow read: if ownsUser(username);
+        allow create, update: if ownsUser(username)
+          && request.resource.data.keys().hasOnly(['id', 'username', 'image', 'caption', 'timestamp', 'expiredAt', 'audience', 'archivedAt'])
+          && request.resource.data.keys().hasAll(['id', 'username', 'image', 'timestamp'])
+          && request.resource.data.id == storyId
+          && request.resource.data.username == username
+          && request.resource.data.image is string
+          && request.resource.data.timestamp is number
+          && request.resource.data.get('caption', '') is string;
+      }
+
       // Billing History: Stripe purchase records written only by the Worker's signed Stripe webhook
       // (service account) or admin. Only the account owner can read them (not Privileged Access delegates).
       match /billing/{recordId} {

@@ -127,6 +127,20 @@ function startServer(port) {
     }
     fs.readFile(file, (err, data) => {
       if (err) {
+        // Same as GitHub Pages: unknown paths, including /@name, are served as 404.html with HTTP 404.
+        const fallback = path.normalize(path.join(REPO, '404.html'));
+        if (fallback.startsWith(REPO) && fs.existsSync(fallback)) {
+          fs.readFile(fallback, (err2, data2) => {
+            if (err2) {
+              res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+              res.end('not found');
+              return;
+            }
+            res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+            res.end(data2);
+          });
+          return;
+        }
         res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('not found');
         return;

@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
+  <base href="/">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <!-- Disable browser caching on GitHub Pages so updates load instantly -->
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
@@ -508,6 +509,8 @@
     #modal-delete-confirm { z-index: 85 !important; }
     #modal-delete-note-confirm.hidden { display: none !important; }
     #modal-delete-note-confirm { z-index: 85 !important; }
+    #modal-delete-comment-confirm.hidden { display: none !important; }
+    #modal-delete-comment-confirm { z-index: 85 !important; }
     #modal-cancel-membership.hidden { display: none !important; }
     #modal-cancel-membership { z-index: 90 !important; }
     #modal-submit-feedback { z-index: 85 !important; }
@@ -645,6 +648,10 @@
     }
 
     #toast { z-index: 80 !important; }
+    #popover-share-profile { z-index: 70; }
+    #tab-user-profile.profile-not-found > :not(#user-profile-topbar):not(#user-profile-not-found) {
+      display: none !important;
+    }
     /* Toast visibility must not depend on the Tailwind CDN having generated opacity-0 / opacity-100 yet (it builds its
        CSS in the browser, and on a slow phone that build lags): these ID rules key off the same two class names. */
     #toast { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.25s ease, visibility 0s linear 0.25s; touch-action: none; }
@@ -898,6 +905,23 @@
     </div>
   </div>
 
+  <!-- Modal: Delete comment / reply confirmation (same pattern as Delete Post and Delete Note) -->
+  <div id="modal-delete-comment-confirm" role="dialog" aria-modal="true" aria-labelledby="delete-comment-confirm-title" aria-describedby="delete-comment-confirm-body" style="z-index: 75;" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-xs w-full p-5 text-center space-y-4 shadow-2xl border border-neutral-200">
+      <div class="w-12 h-12 mx-auto rounded-full bg-rose-100 text-rose-600 flex items-center justify-center">
+        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+      </div>
+      <div class="space-y-1">
+        <h4 id="delete-comment-confirm-title" class="text-sm font-bold text-neutral-900">Delete this comment?</h4>
+        <p id="delete-comment-confirm-body" class="text-xs text-neutral-500">This can't be undone.</p>
+      </div>
+      <div class="flex space-x-2 pt-1">
+        <button type="button" id="btn-cancel-delete-comment" class="flex-1 py-2 text-xs font-semibold text-neutral-700 bg-neutral-100 hover:bg-neutral-200 rounded-lg transition">Cancel</button>
+        <button type="button" id="btn-confirm-delete-comment" class="flex-1 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition shadow-xs">Delete</button>
+      </div>
+    </div>
+  </div>
+
   <div id="modal-cancel-membership" role="dialog" aria-modal="true" aria-labelledby="cancel-membership-title" style="z-index: 90; display: none;" class="hidden fixed inset-0 z-[90] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl max-w-xs w-full p-5 text-center space-y-4 shadow-2xl border border-neutral-200">
       <div class="w-12 h-12 mx-auto rounded-full bg-rose-100 text-rose-600 flex items-center justify-center">
@@ -916,6 +940,65 @@
 
 
   <!-- Toast Notification Container -->
+  <div id="popover-share-profile" class="hidden fixed inset-0 z-[70] flex items-end sm:items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="share-profile-title" style="display: none;">
+    <div id="share-profile-backdrop" class="absolute inset-0 bg-black/30"></div>
+    <div id="share-profile-card" class="relative w-full max-w-[360px] bg-white rounded-3xl shadow-2xl border border-neutral-100 p-4 sm:p-5">
+      <div class="flex items-center justify-between mb-3">
+        <h2 id="share-profile-title" class="text-base font-bold text-neutral-900">Share profile</h2>
+        <button type="button" id="btn-share-profile-close" class="p-1 rounded-full text-neutral-400 hover:text-neutral-700 hover:bg-neutral-100 transition cursor-pointer" aria-label="Close">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="flex items-center gap-2 bg-neutral-50 border border-neutral-200 rounded-2xl pl-3 pr-1 py-1">
+        <input id="share-profile-link-input" type="text" readonly value="" class="flex-1 min-w-0 bg-transparent text-xs sm:text-sm text-neutral-700 truncate focus:outline-none cursor-text" aria-label="Profile link">
+        <button type="button" id="btn-share-profile-copy-field" class="flex-shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-semibold transition cursor-pointer">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" stroke-width="2"></rect><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 15V5a2 2 0 012-2h10"/></svg>
+          <span>Copy</span>
+        </button>
+      </div>
+      <div class="border-t border-neutral-200 my-4"></div>
+      <div id="share-profile-targets" class="grid grid-cols-3 gap-x-2 gap-y-4">
+        <button type="button" id="btn-share-profile-copy-link" class="flex flex-col items-center gap-1.5 cursor-pointer bg-transparent border-0 p-0">
+          <span class="w-14 h-14 rounded-2xl bg-sky-500 text-white flex items-center justify-center shadow-sm">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"/></svg>
+          </span>
+          <span class="text-[11px] font-medium text-neutral-700 text-center leading-tight">Copy Link</span>
+        </button>
+        <button type="button" id="btn-share-profile-messages" class="flex flex-col items-center gap-1.5 cursor-pointer bg-transparent border-0 p-0">
+          <span class="w-14 h-14 rounded-2xl bg-emerald-500 text-white flex items-center justify-center shadow-sm">
+            <svg class="w-6 h-6" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 2H4a2 2 0 00-2 2v18l4-4h14a2 2 0 002-2V4a2 2 0 00-2-2z"/></svg>
+          </span>
+          <span class="text-[11px] font-medium text-neutral-700 text-center leading-tight">Messages</span>
+        </button>
+        <button type="button" id="btn-share-profile-x" class="flex flex-col items-center gap-1.5 cursor-pointer bg-transparent border-0 p-0">
+          <span class="w-14 h-14 rounded-2xl bg-black text-white flex items-center justify-center shadow-sm">
+            <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-4.714-6.231-5.401 6.231H2.744l7.727-8.835L1.254 2.25H8.08l4.253 5.622L18.244 2.25zm-1.161 17.52h1.833L7.084 4.126H5.117L17.083 19.77z"/></svg>
+          </span>
+          <span class="text-[11px] font-medium text-neutral-700 text-center leading-tight">X (Twitter)</span>
+        </button>
+        <button type="button" id="btn-share-profile-facebook" class="flex flex-col items-center gap-1.5 cursor-pointer bg-transparent border-0 p-0">
+          <span class="w-14 h-14 rounded-2xl text-white flex items-center justify-center shadow-sm" style="background:#1877F2">
+            <svg class="w-7 h-7" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12.07C22 6.5 17.52 2 12 2S2 6.5 2 12.07c0 5.02 3.66 9.18 8.44 9.93v-7.02H7.9v-2.91h2.54V9.84c0-2.5 1.49-3.89 3.77-3.89 1.09 0 2.24.2 2.24.2v2.46h-1.26c-1.24 0-1.63.77-1.63 1.56v1.87h2.78l-.44 2.91h-2.34V22c4.78-.75 8.44-4.91 8.44-9.93z"/></svg>
+          </span>
+          <span class="text-[11px] font-medium text-neutral-700 text-center leading-tight">Facebook</span>
+        </button>
+        <button type="button" id="btn-share-profile-email" class="flex flex-col items-center gap-1.5 cursor-pointer bg-transparent border-0 p-0">
+          <span class="w-14 h-14 rounded-2xl bg-neutral-200 text-neutral-700 flex items-center justify-center shadow-sm">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
+          </span>
+          <span class="text-[11px] font-medium text-neutral-700 text-center leading-tight">Email</span>
+        </button>
+        <button type="button" id="btn-share-profile-whatsapp" class="flex flex-col items-center gap-1.5 cursor-pointer bg-transparent border-0 p-0">
+          <span class="w-14 h-14 rounded-2xl text-white flex items-center justify-center shadow-sm" style="background:#25D366">
+            <svg class="w-7 h-7" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.52 3.48A11.86 11.86 0 0012.06 0C5.5 0 .16 5.34.16 11.9c0 2.1.55 4.15 1.6 5.96L0 24l6.3-1.65a11.86 11.86 0 005.75 1.47h.01c6.56 0 11.9-5.34 11.9-11.9 0-3.18-1.24-6.17-3.44-8.44zM12.06 21.6h-.01a9.7 9.7 0 01-4.94-1.35l-.35-.21-3.74.98 1-3.64-.23-.37a9.7 9.7 0 01-1.49-5.18c0-5.36 4.36-9.72 9.73-9.72 2.6 0 5.04 1.01 6.88 2.85a9.66 9.66 0 012.85 6.87c0 5.36-4.37 9.77-9.7 9.77zm5.33-7.28c-.29-.15-1.72-.85-1.99-.95-.27-.1-.46-.15-.66.15-.2.29-.76.95-.93 1.14-.17.2-.34.22-.63.07-.29-.15-1.22-.45-2.33-1.44-.86-.77-1.44-1.71-1.61-2-.17-.29-.02-.45.13-.6.13-.13.29-.34.43-.51.15-.17.2-.29.29-.49.1-.2.05-.37-.02-.52-.07-.15-.66-1.58-.9-2.17-.24-.58-.48-.5-.66-.5h-.56c-.2 0-.52.07-.79.37-.27.29-1.04 1.02-1.04 2.48 0 1.46 1.07 2.88 1.22 3.08.15.2 2.1 3.2 5.08 4.49.71.31 1.26.49 1.69.63.71.22 1.36.19 1.87.12.57-.08 1.72-.7 1.96-1.38.24-.68.24-1.26.17-1.38-.07-.12-.26-.2-.55-.35z"/></svg>
+          </span>
+          <span class="text-[11px] font-medium text-neutral-700 text-center leading-tight">WhatsApp</span>
+        </button>
+      </div>
+      <button type="button" id="btn-share-profile-native" class="hidden mt-4 w-full py-2.5 rounded-2xl bg-neutral-100 hover:bg-neutral-200 text-neutral-800 text-sm font-semibold transition cursor-pointer">Share via device…</button>
+    </div>
+  </div>
+
   <div id="toast" class="fixed top-5 left-1/2 -translate-x-1/2 z-50 bg-neutral-900/95 text-white px-5 py-2.5 rounded-full text-xs md:text-sm font-medium shadow-xl opacity-0 pointer-events-none transition-all duration-300 flex items-center space-x-2 border border-neutral-700">
     <span id="toast-text">Notification message</span>
     <button type="button" id="toast-action" class="hidden ml-2 px-2 py-0.5 rounded-full bg-white/15 hover:bg-white/25 text-violet-200 font-bold text-xs cursor-pointer">Undo</button>
@@ -1922,7 +2005,7 @@
                   <button type="button" id="btn-edit-profile-modal" onclick="openEditProfileModal()" class="px-3.5 py-2 bg-neutral-100 hover:bg-neutral-200 active:scale-95 text-neutral-800 text-xs font-semibold rounded-xl transition cursor-pointer">Edit profile</button>
                   <a id="btn-profile-contact-email" href="#" class="hidden p-2 bg-neutral-100 hover:bg-neutral-200 active:scale-95 text-neutral-700 hover:text-violet-700 rounded-xl transition cursor-pointer inline-flex items-center justify-center" title="Email" aria-label="Email"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg></a>
                   <a id="btn-profile-contact-call" href="#" class="hidden p-2 bg-neutral-100 hover:bg-neutral-200 active:scale-95 text-neutral-700 hover:text-violet-700 rounded-xl transition cursor-pointer inline-flex items-center justify-center" title="Call" aria-label="Call"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"/></svg></a>
-                  <button type="button" id="btn-share-profile" class="px-3.5 py-2 bg-neutral-100 hover:bg-neutral-200 active:scale-95 text-neutral-800 text-xs font-semibold rounded-xl transition cursor-pointer">Share profile</button>
+                  <button type="button" id="btn-share-profile" class="px-3.5 py-2 bg-neutral-100 hover:bg-neutral-200 active:scale-95 text-neutral-800 text-xs font-semibold rounded-xl transition cursor-pointer" aria-haspopup="dialog" aria-controls="popover-share-profile">Share profile</button>
                   <button type="button" id="btn-profile-row-menu" onclick="openProfileMenu()" class="p-2 bg-neutral-100 hover:bg-neutral-200 active:scale-95 text-neutral-700 hover:text-neutral-900 rounded-xl transition cursor-pointer" title="Account Menu">
                     <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
                       <circle cx="12" cy="5" r="1.75"/>
@@ -2204,7 +2287,7 @@
       <section id="tab-user-profile" class="hidden space-y-6">
         
         <!-- Top Back Bar -->
-        <div class="flex items-center justify-between bg-white border border-neutral-200 rounded-xl px-4 py-3 shadow-xs">
+        <div id="user-profile-topbar" class="flex items-center justify-between bg-white border border-neutral-200 rounded-xl px-4 py-3 shadow-xs">
           <button type="button" id="btn-back-from-user-profile" class="flex items-center space-x-1.5 text-xs font-semibold text-neutral-700 hover:text-neutral-900 transition cursor-pointer">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
             <span id="btn-back-user-text">Back</span>
@@ -2214,9 +2297,15 @@
             <svg id="user-profile-header-verified-badge" class="hidden w-3.5 h-3.5 text-sky-500 fill-current" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>
             <img id="user-profile-header-associated-avatar" class="hidden w-3.5 h-3.5 rounded-full object-cover border border-white flex-shrink-0" alt="">
           </div>
-          <button type="button" id="btn-share-user-profile" class="p-1 text-neutral-500 hover:text-neutral-900 transition cursor-pointer" title="Share Profile">
+          <button type="button" id="btn-share-user-profile" class="p-1 text-neutral-500 hover:text-neutral-900 transition cursor-pointer" title="Share profile" aria-haspopup="dialog" aria-controls="popover-share-profile">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z"/></svg>
           </button>
+        </div>
+
+        <div id="user-profile-not-found" class="hidden bg-white border border-neutral-200 rounded-2xl px-6 py-10 text-center shadow-xs">
+          <p class="text-lg font-bold text-neutral-900" id="user-profile-not-found-title">Couldn't find this account</p>
+          <p class="mt-1 text-sm text-neutral-500" id="user-profile-not-found-name"></p>
+          <button type="button" id="user-profile-not-found-retry" class="hidden mt-4 px-4 py-2 text-xs font-bold text-neutral-700 bg-neutral-100 hover:bg-neutral-200 rounded-xl cursor-pointer">Try again</button>
         </div>
 
         <!-- Profile Header Container: Squircle Elevated Geometry -->
@@ -2428,6 +2517,32 @@
           </button>
         </form>
 
+        <!-- Explore source pills: Pixlynote (default) and TikTok work; X, Instagram, Rednote and + say "Coming soon" -->
+        <div class="relative">
+          <div id="explore-source-row" role="group" aria-label="Explore sources" class="flex items-center gap-2 overflow-x-auto hide-scrollbar py-0.5" style="-webkit-overflow-scrolling:touch">
+            <button type="button" id="explore-pill-pixlynote" data-explore-source="pixlynote" aria-pressed="true" class="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold border transition whitespace-nowrap cursor-pointer bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white border-transparent shadow-xs">
+              <img src="pixlynote_icon.png" width="14" height="14" alt="" class="w-3.5 h-3.5 rounded-full object-cover" loading="lazy" decoding="async"><span>Pixlynote</span>
+            </button>
+            <button type="button" id="explore-pill-x" data-explore-source="x" aria-pressed="false" class="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold border transition whitespace-nowrap cursor-pointer bg-white border-neutral-200 text-neutral-800 hover:bg-neutral-50">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg><span>X</span>
+            </button>
+            <button type="button" id="explore-pill-instagram" data-explore-source="instagram" aria-pressed="false" class="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold border transition whitespace-nowrap cursor-pointer bg-white border-neutral-200 text-neutral-800 hover:bg-neutral-50">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="#d62976" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1" fill="#d62976" stroke="none"/></svg><span>Instagram</span>
+            </button>
+            <button type="button" id="explore-pill-tiktok" data-explore-source="tiktok" aria-pressed="false" class="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold border transition whitespace-nowrap cursor-pointer bg-white border-neutral-200 text-neutral-800 hover:bg-neutral-50">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.6 5.82A4.28 4.28 0 0 1 15.54 3h-3.09v12.4a2.59 2.59 0 0 1-2.59 2.5 2.59 2.59 0 0 1-2.59-2.59 2.59 2.59 0 0 1 3.4-2.46V9.7a5.7 5.7 0 0 0-.81-.06 5.68 5.68 0 0 0-5.68 5.68A5.68 5.68 0 0 0 9.86 21a5.68 5.68 0 0 0 5.68-5.68V9.01a7.35 7.35 0 0 0 4.3 1.38V7.3a4.3 4.3 0 0 1-3.24-1.48z"/></svg><span>TikTok</span>
+            </button>
+            <button type="button" id="explore-pill-rednote" data-explore-source="rednote" aria-pressed="false" class="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold border transition whitespace-nowrap cursor-pointer bg-white border-neutral-200 text-neutral-800 hover:bg-neutral-50">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="5" fill="#ff2442"/><text x="12" y="15.2" text-anchor="middle" font-size="8.5" font-weight="800" fill="#fff" font-family="Arial,sans-serif">note</text></svg><span>Rednote</span>
+            </button>
+            <button type="button" id="explore-pill-more" data-explore-source="more" aria-label="Add a source" class="shrink-0 inline-flex items-center justify-center w-8 h-8 rounded-full border bg-white border-neutral-200 text-neutral-700 hover:bg-neutral-50 transition cursor-pointer">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" d="M12 5v14M5 12h14"/></svg>
+            </button>
+          </div>
+        </div>
+        <p id="explore-coming-soon" role="status" aria-live="polite" class="hidden text-center text-[11px] font-medium text-neutral-500"></p>
+
+        <div id="explore-pixlynote-content" class="space-y-4">
         <!-- Dynamic Creators / Users Discovery & Search Results Section -->
         <div id="explore-creators-container" class="space-y-3">
           <!-- Populated dynamically via renderExplore -->
@@ -2466,6 +2581,12 @@
               </div>
             </div>
           </div>
+        </div>
+        </div>
+
+        <!-- Explore > TikTok panel (shown when the TikTok pill is selected) -->
+        <div id="explore-tiktok-panel" class="hidden bg-white border border-neutral-200 rounded-xl p-3 shadow-xs" style="display:none">
+          <div id="explore-tiktok-list"></div>
         </div>
       </section>
 
@@ -2982,6 +3103,12 @@
             </div>
           </div>
           <div class="text-[10px] text-neutral-400 uppercase tracking-wider" id="modal-timestamp">2 HOURS AGO</div>
+        </div>
+
+        <!-- Signed-out visitors opening a shared ?post= link: read only -->
+        <div id="modal-signed-out-bar" class="hidden p-3 border-t border-neutral-100 flex items-center justify-between gap-3">
+          <span class="text-xs text-neutral-600">Sign in to like, comment or connect.</span>
+          <button type="button" id="btn-modal-signed-out-signin" class="px-3 py-1.5 text-xs font-bold text-white rounded-lg bg-violet-600 hover:bg-violet-700 cursor-pointer flex-shrink-0">Sign in</button>
         </div>
 
         <!-- Add Comment Input Box -->
@@ -3981,6 +4108,40 @@
     <button type="button" id="btn-menu-block" class="w-full text-left px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 cursor-pointer" role="menuitem">Block</button>
     <button type="button" id="btn-menu-mute" class="w-full text-left px-3 py-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-50 cursor-pointer" role="menuitem">Mute</button>
     <button type="button" id="btn-menu-info-about" class="w-full text-left px-3 py-2 text-xs font-semibold text-neutral-800 hover:bg-violet-50 cursor-pointer border-t border-neutral-100 mt-0.5" role="menuitem">Info &amp; About</button>
+    <button type="button" id="btn-menu-report" class="w-full text-left px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 cursor-pointer border-t border-neutral-100 mt-0.5" role="menuitem">Report</button>
+  </div>
+
+  <div id="modal-report-profile" role="dialog" aria-modal="true" aria-labelledby="report-profile-title" class="hidden fixed inset-0 bg-black/60 backdrop-blur-sm items-center justify-center p-4" style="display: none; z-index: 75;" onclick="if (event.target === this) closeReportProfileModal()">
+    <form id="form-report-profile" novalidate onsubmit="event.preventDefault(); submitProfileReport();" class="bg-white rounded-2xl max-w-sm w-full p-5 space-y-3 shadow-2xl border border-neutral-200">
+      <div class="flex items-center justify-between">
+        <h4 id="report-profile-title" class="text-sm font-bold text-neutral-900">Report account</h4>
+        <button type="button" id="btn-report-close" onclick="closeReportProfileModal()" class="p-1 text-neutral-400 hover:text-neutral-700 rounded-lg cursor-pointer" aria-label="Close">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <p id="report-profile-context" class="text-[11px] text-neutral-500">Tell us why you are reporting this account. Pixlynote support will review it.</p>
+      <label class="block text-[11px] font-semibold text-neutral-700">Reason
+        <select id="report-profile-reason" class="mt-1 w-full border border-neutral-200 rounded-lg px-2.5 py-2 text-xs bg-white focus:outline-none focus:border-violet-500">
+          <option value="">Choose a reason</option>
+          <option value="spam">Spam</option>
+          <option value="harassment">Harassment or hate</option>
+          <option value="impersonation">Impersonation</option>
+          <option value="underage">Under 13</option>
+          <option value="inappropriate">Inappropriate content</option>
+          <option value="other">Other</option>
+        </select>
+      </label>
+      <label class="block text-[11px] font-semibold text-neutral-700">Details (optional)
+        <textarea id="report-profile-details" rows="3" maxlength="2000" placeholder="Anything else we should know..." class="mt-1 w-full border border-neutral-200 rounded-lg px-2.5 py-2 text-xs focus:outline-none focus:border-violet-500 resize-none"></textarea>
+      </label>
+      <p id="report-profile-status" class="text-[11px] min-h-[1rem]" aria-live="polite"></p>
+      <a id="report-profile-mailto-link" href="mailto:support@pixlynote.com" class="hidden text-[11px] font-semibold text-violet-700 underline">Email support@pixlynote.com instead</a>
+      <div class="flex space-x-2 pt-1">
+        <button type="button" id="btn-report-cancel" onclick="closeReportProfileModal()" class="flex-1 py-2 text-xs font-semibold text-neutral-700 bg-neutral-100 hover:bg-neutral-200 rounded-lg transition cursor-pointer">Cancel</button>
+        <button type="submit" id="btn-report-send" class="flex-1 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition cursor-pointer disabled:opacity-50">Send report</button>
+      </div>
+      <p class="text-[10px] text-neutral-400">Sent to support@pixlynote.com with your @username. This does not block the account.</p>
+    </form>
   </div>
 
     <!-- PIXAI BOTTOM POPUP CHAT SHEET (PIXLYNOTE PIXAI) -->
@@ -5102,7 +5263,7 @@
           <div id="ac-business-history-list" class="rounded-2xl border border-neutral-200 bg-white divide-y divide-neutral-100 overflow-hidden" aria-live="polite"></div>
         </div>
         <div id="ac-info-panel-history" class="hidden space-y-3">
-          <p class="text-[11px] text-neutral-500 leading-relaxed px-1">Changes you save in Edit profile are listed here, newest first. Only you can see this tab. The last 20 changes per item are kept.</p>
+          <p class="text-[11px] text-neutral-500 leading-relaxed px-1">Changes you save in Edit profile and in Tags are listed here, newest first. Only you can see this tab. The last 20 changes per item are kept.</p>
           <label for="ac-history-field" class="block text-[11px] font-bold text-neutral-700 px-1">Show</label>
           <select id="ac-history-field" onchange="renderProfileHistoryPanel()" class="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2.5 text-sm font-semibold text-neutral-900 focus:outline-none focus:ring-2 focus:ring-neutral-300">
             <option value="name">Name changes</option>
@@ -5113,6 +5274,7 @@
             <option value="bio">Bio changes</option>
             <option value="website">Website changes</option>
             <option value="status">Profile status</option>
+            <option value="profileLabel" id="ac-history-opt-profile-label">Profile label</option>
           </select>
           <div id="ac-history-list" class="rounded-2xl border border-neutral-200 bg-white divide-y divide-neutral-100 overflow-hidden"></div>
         </div>
@@ -6052,9 +6214,13 @@
             // profile fields into state or localStorage (that fight causes field flicker).
             if (!hasPendingWrites && !recentlyMutatedProfile && !editingProfile) {
               let profileChanged = false;
-              if (d.profileLabel !== undefined && !window._profileLabelSaving && typeof normalizeProfileLabel === 'function') {
+              // Cloud is the source of truth. A missing profileLabel field means None — never keep a
+              // stale Fan/Parody/Commentary value left over from a previous account or localStorage.
+              if (!window._profileLabelSaving && typeof normalizeProfileLabel === 'function') {
                 const pl = normalizeProfileLabel(d.profileLabel);
                 if (pl !== normalizeProfileLabel(state.currentUser.profileLabel)) { state.currentUser.profileLabel = pl; profileChanged = true; }
+                window._remoteUserProfilesCache = window._remoteUserProfilesCache || {};
+                window._remoteUserProfilesCache[cleanU] = Object.assign({}, window._remoteUserProfilesCache[cleanU] || {}, { username: cleanU, profileLabel: pl });
               }
               if (typeof mergeStoredProfileFields === 'function') {
                 profileChanged = !!mergeStoredProfileFields(state.currentUser, d, { replace: true, protectContact: true });
@@ -6149,6 +6315,13 @@
                       }
                     });
                     const nextUserRec = Object.assign({}, updatedRec, subFields);
+                    if (typeof normalizeProfileLabel === 'function') {
+                      const recU = (typeof normalizeUsername === 'function')
+                        ? normalizeUsername((nextUserRec && nextUserRec.username) || cleanU)
+                        : String((nextUserRec && nextUserRec.username) || cleanU || '').toLowerCase().replace(/^@/, '');
+                      if (recU === cleanU) nextUserRec.profileLabel = normalizeProfileLabel(state.currentUser && state.currentUser.profileLabel);
+                      else delete nextUserRec.profileLabel;
+                    }
                     preserveNonEmptyContactFields(nextUserRec, readStoredUserRecord(cleanU) || existingRec);
                     localStorage.setItem(getAccountStorageKey('pixlynote_user', cleanU), JSON.stringify(nextUserRec));
                   }
@@ -8270,7 +8443,7 @@
     function resetProfileStateForAccountSwitch(nextUsername) {
       if (typeof state !== 'undefined' && state && state.currentUser) {
         clearStoredProfileFields(state.currentUser);
-        const switchClear = ['uid', 'id', '_avatarPendingIdb'];
+        const switchClear = ['uid', 'id', '_avatarPendingIdb', 'profileLabel'];
         (typeof STORED_ACCOUNT_FLAG_FIELDS !== 'undefined' ? STORED_ACCOUNT_FLAG_FIELDS : [
           'isBusinessPlus', 'verificationType', 'verificationStatus', 'governmentBadgeColor',
           'associatedBusinessUsername', 'associatedBusinessFullName', 'associatedBusinessAvatar',
@@ -9666,6 +9839,15 @@ function saveAccountLikes(username) {
     function isUsableAvatar(a) {
       return typeof a === 'string' && a.length > 20 && a !== 'undefined' && a !== NEUTRAL_BLANK_AVATAR;
     }
+    // Stock community illustrations, baked presets, and the grey silhouette are not a person's photo.
+    function isPlaceholderAuthorAvatar(a) {
+      if (typeof isUsableAvatar === 'function' ? !isUsableAvatar(a) : !(typeof a === 'string' && a.length > 20 && a !== 'undefined')) return true;
+      if (typeof COMMUNITY_IMAGES !== 'undefined' && Array.isArray(COMMUNITY_IMAGES) && COMMUNITY_IMAGES.indexOf(a) !== -1) return true;
+      if (typeof PRESET_IMAGES !== 'undefined' && Array.isArray(PRESET_IMAGES) && PRESET_IMAGES.some(function (img) { return img && img.path === a; })) return true;
+      if (a.includes('Lake Moraine') || a.includes('banff') || a.includes('unsplash.com/photo-1506744038136')) return true;
+      return false;
+    }
+    window.isPlaceholderAuthorAvatar = isPlaceholderAuthorAvatar;
     function compactAvatarRef(a) {
       // Keep short http(s) links only; data: URLs bloat users/{u} docs past Firestore's 1 MiB limit.
       return (typeof a === 'string' && /^https?:\/\//.test(a) && a.length < 600) ? a : '';
@@ -11478,7 +11660,7 @@ function syncLikedStateToPosts() {
             authorId: uid,
             author: state.currentUser.username,
             authorName: (typeof currentPublicAuthorName === 'function') ? currentPublicAuthorName() : (state.currentUser.fullName),
-            authorAvatar: state.currentUser.avatar,
+            authorAvatar: (post && post.authorAvatar) || ((typeof resolveOwnerAvatarForNewPost === 'function') ? resolveOwnerAvatarForNewPost() : (state.currentUser && state.currentUser.avatar)) || '',
             location: post.location,
             image: post.image,
             caption: post.caption,
@@ -12100,6 +12282,13 @@ function syncLikedStateToPosts() {
           cleanUser.dbaName = String(state.currentUser.dbaName);
         } else if (state.currentUser._loadedProfileFields && state.currentUser._loadedProfileFields.dbaName) {
           cleanUser.dbaName = String(state.currentUser.dbaName || '');
+        }
+        if (typeof normalizeProfileLabel === 'function') {
+          const recU = (typeof normalizeUsername === 'function')
+            ? normalizeUsername(cleanUser.username || curU)
+            : String(cleanUser.username || curU || '').toLowerCase().replace(/^@/, '');
+          if (recU && recU === curU) cleanUser.profileLabel = normalizeProfileLabel(state.currentUser && state.currentUser.profileLabel);
+          else delete cleanUser.profileLabel;
         }
         const userStr = JSON.stringify(cleanUser);
         try { localStorage.setItem(k('pixlynote_user'), userStr); } catch(e) {}
@@ -12815,6 +13004,9 @@ function syncLikedStateToPosts() {
             const parsed = JSON.parse(savedUser);
             if (parsed && typeof parsed === 'object' && (!parsed.username || normalizeUsername(parsed.username) === curU)) {
               Object.assign(state.currentUser, parsed);
+              // profileLabel is always taken from the live users/{u} doc (missing = None). A leftover
+              // Fan/Parody/Commentary value from another account must not be restored from localStorage.
+              delete state.currentUser.profileLabel;
               if (typeof markStoredProfileFieldsLoaded === 'function') markStoredProfileFieldsLoaded(state.currentUser, parsed);
               if (typeof isBlankProfileField === 'function' && isBlankProfileField(parsed.phone) && savedPhone) {
                 state.currentUser.phone = savedPhone;
@@ -12994,6 +13186,7 @@ function syncLikedStateToPosts() {
       },
       activeTab: "feed", // "feed", "profile", "explore"
       exploreSubTab: "posts", // "posts", "notes"
+      exploreSource: "pixlynote", // "pixlynote", "tiktok"
       explorePosts: [
         {
           id: 201,
@@ -13731,6 +13924,281 @@ function syncLikedStateToPosts() {
         : String(username || '').trim().toLowerCase().replace(/^@+/, '');
       return base.replace(/\/+$/, '') + '/@' + encodeURIComponent(u);
     }
+    function profilePublicPath(username) {
+      const u = (typeof normalizeUsername === 'function')
+        ? normalizeUsername(username)
+        : String(username || '').trim().toLowerCase().replace(/^@+/, '');
+      if (!u) return '';
+      return '/@' + encodeURIComponent(u);
+    }
+    function usernameFromProfilePath(loc) {
+      loc = loc || (typeof window !== 'undefined' ? window.location : null);
+      let p = '';
+      try { p = String((loc && loc.pathname) || ''); } catch (e) { return ''; }
+      p = p.replace(/\/index\.html$/i, '');
+      const m = p.match(/^\/@([^/]+)(?:\/|$)/);
+      if (!m) return '';
+      let raw = m[1];
+      try { raw = decodeURIComponent(raw); } catch (e2) {}
+      const u = (typeof normalizeUsername === 'function')
+        ? normalizeUsername(raw)
+        : String(raw || '').trim().toLowerCase().replace(/^@+/, '');
+      if (!u || /[^a-z0-9._-]/i.test(u)) return '';
+      return u;
+    }
+    function isLocallyKnownProfileUsername(username) {
+      const cleanU = (typeof normalizeUsername === 'function')
+        ? normalizeUsername(username)
+        : String(username || '').trim().toLowerCase().replace(/^@+/, '');
+      if (!cleanU) return false;
+      const cur = (state.currentUser && state.currentUser.username)
+        ? ((typeof normalizeUsername === 'function') ? normalizeUsername(state.currentUser.username) : String(state.currentUser.username).toLowerCase())
+        : '';
+      if (cur && cur === cleanU) return true;
+      if (typeof CREATOR_DETAILS !== 'undefined' && CREATOR_DETAILS[cleanU]) return true;
+      if (window._pixlyAccounts && window._pixlyAccounts[cleanU]) return true;
+      if (window._remoteUserProfilesCache && window._remoteUserProfilesCache[cleanU]) return true;
+      try {
+        const accts = JSON.parse(localStorage.getItem('pixly_accounts') || '{}');
+        if (accts && accts[cleanU]) return true;
+      } catch (e) {}
+      try {
+        if (localStorage.getItem('pixly_account_' + cleanU)) return true;
+      } catch (e2) {}
+      const lists = [].concat(state.following || [], state.followers || []);
+      if (lists.some(function (f) {
+        const n = f && (f.username || f);
+        return n && ((typeof normalizeUsername === 'function') ? normalizeUsername(n) : String(n).toLowerCase()) === cleanU;
+      })) return true;
+      return false;
+    }
+    let _applyingProfileUrl = false;
+    function syncProfilePublicUrl(username, opts) {
+      opts = opts || {};
+      if (_applyingProfileUrl && !opts.force) return;
+      // Leave public legal URLs alone so /terms and /privacy stay indexable after sign-in.
+      if (!opts.force && typeof legalSectionFromLocation === 'function' && legalSectionFromLocation()) return;
+      const dest = profilePublicPath(username);
+      if (!dest) return;
+      let cur = '/';
+      try { cur = String(window.location.pathname || '').replace(/\/+$/, '') || '/'; } catch (e) {}
+      const already = cur === dest;
+      const stateObj = Object.assign({}, (window.history && window.history.state) || {}, { pixlyProfile: usernameFromProfilePath({ pathname: dest }) });
+      try {
+        if (already || opts.replace) window.history.replaceState(stateObj, document.title, dest);
+        else window.history.pushState(stateObj, document.title, dest);
+      } catch (e2) {}
+    }
+    function clearProfilePublicUrl(opts) {
+      opts = opts || {};
+      if (_applyingProfileUrl && !opts.force) return;
+      if (!usernameFromProfilePath()) return;
+      if (typeof legalSectionFromLocation === 'function' && legalSectionFromLocation()) return;
+      let dest = '/';
+      try {
+        if (typeof homeUrlKeepingExtraQuery === 'function') {
+          const h = homeUrlKeepingExtraQuery();
+          if (h && h.charAt(0) === '/') dest = h.split('?')[0] || '/';
+        }
+      } catch (e) {}
+      try {
+        window.history.replaceState(Object.assign({}, (window.history && window.history.state) || {}, { pixlyProfile: '' }), document.title, dest);
+      } catch (e2) {}
+    }
+    var _profileLookupGen = 0;
+    function profileLookupUsername(username) {
+      return (typeof normalizeUsername === 'function')
+        ? normalizeUsername(username)
+        : String(username || '').replace(/^@/, '').trim().toLowerCase();
+    }
+    function viewerCanSeeDeactivatedProfile() {
+      try {
+        const me = (window.state && state.isLoggedIn && state.currentUser && state.currentUser.username) ? state.currentUser.username : '';
+        const n = profileLookupUsername(me);
+        if (n === 'pixlynote') return true;
+        if (typeof isOfficialAccountUsername === 'function' && isOfficialAccountUsername(n)) return true;
+      } catch (e) {}
+      return false;
+    }
+    function setUserProfileLookupStatus(username, mode) {
+      const tab = document.getElementById('tab-user-profile');
+      const panel = document.getElementById('user-profile-not-found');
+      const titleEl = document.getElementById('user-profile-not-found-title');
+      const nameEl = document.getElementById('user-profile-not-found-name');
+      const retryEl = document.getElementById('user-profile-not-found-retry');
+      const header = document.getElementById('user-profile-header-username');
+      const cleanU = profileLookupUsername(username);
+      const modes = {
+        loading: { title: 'Looking up this account', sub: cleanU ? ('@' + cleanU) : '', retry: false },
+        missing: { title: "Couldn't find this account", sub: cleanU ? ('@' + cleanU) : '', retry: false },
+        unavailable: { title: "This account isn't available", sub: cleanU ? ('@' + cleanU) : '', retry: false },
+        error: { title: "We couldn't load this profile", sub: 'Check your connection and try again.', retry: true }
+      };
+      const m = modes[mode] || modes.missing;
+      if (tab) {
+        tab.classList.add('profile-not-found');
+        tab.setAttribute('data-profile-lookup', mode || 'missing');
+      }
+      if (panel) panel.classList.remove('hidden');
+      if (titleEl) titleEl.textContent = m.title;
+      if (nameEl) nameEl.textContent = m.sub;
+      if (header) header.textContent = cleanU || 'username';
+      if (retryEl) {
+        retryEl.classList.toggle('hidden', !m.retry);
+        retryEl.onclick = m.retry ? function () {
+          if (typeof viewUserProfile === 'function') viewUserProfile(cleanU, '', { fromUrl: true, replaceUrl: true });
+        } : null;
+      }
+    }
+    function showUserProfileNotFound(username) {
+      setUserProfileLookupStatus(username, 'missing');
+    }
+    function hideUserProfileNotFound() {
+      const tab = document.getElementById('tab-user-profile');
+      const panel = document.getElementById('user-profile-not-found');
+      const retryEl = document.getElementById('user-profile-not-found-retry');
+      if (tab) {
+        tab.classList.remove('profile-not-found');
+        tab.removeAttribute('data-profile-lookup');
+      }
+      if (panel) panel.classList.add('hidden');
+      if (retryEl) { retryEl.classList.add('hidden'); retryEl.onclick = null; }
+    }
+    function applyProfileLocation() {
+      const u = usernameFromProfilePath();
+      _applyingProfileUrl = true;
+      try {
+        if (u) {
+          if (typeof viewUserProfile === 'function') viewUserProfile(u, '', { fromUrl: true, replaceUrl: true });
+        } else if (state && state.activeTab === 'user-profile') {
+          if (typeof switchMainTab === 'function') switchMainTab(state.previousTab || 'feed');
+        } else if (state && state.activeTab === 'profile') {
+          if (typeof switchMainTab === 'function') switchMainTab('feed');
+        }
+      } finally {
+        _applyingProfileUrl = false;
+      }
+    }
+    function openSharedProfileFromUrl() {
+      const u = usernameFromProfilePath();
+      if (!u) return;
+      let tries = 0;
+      const attempt = () => {
+        tries++;
+        if (typeof viewUserProfile === 'function') {
+          viewUserProfile(u, '', { fromUrl: true, replaceUrl: true });
+          return;
+        }
+        if (tries < 20) setTimeout(attempt, 200);
+      };
+      setTimeout(attempt, 0);
+    }
+    function buildProfileShareTargets(username) {
+      const url = buildProfileShareUrl(username);
+      const u = (typeof normalizeUsername === 'function')
+        ? normalizeUsername(username)
+        : String(username || '').trim().toLowerCase().replace(/^@+/, '');
+      const handle = u ? ('@' + u) : 'this profile';
+      const text = 'Check out ' + handle + ' on Pixlynote: ' + url;
+      const emailSubject = handle + ' on Pixlynote';
+      return {
+        url: url,
+        username: u,
+        sms: 'sms:?&body=' + encodeURIComponent(text),
+        x: 'https://twitter.com/intent/tweet?url=' + encodeURIComponent(url),
+        facebook: 'https://www.facebook.com/sharer/sharer.php?u=' + encodeURIComponent(url),
+        email: 'mailto:?subject=' + encodeURIComponent(emailSubject) + '&body=' + encodeURIComponent(text),
+        whatsapp: 'https://wa.me/?text=' + encodeURIComponent(text)
+      };
+    }
+    function copyShareProfileLink() {
+      const input = document.getElementById('share-profile-link-input');
+      const url = (input && input.value) || (window._pixlyShareProfileTargets && window._pixlyShareProfileTargets.url) || '';
+      if (!url) return Promise.resolve(false);
+      window._pixlyLastCopiedLink = url;
+      const done = (ok) => {
+        if (typeof showToast === 'function') {
+          showToast(ok ? 'Link copied to clipboard!' : ('Copy this link: ' + url));
+        }
+        return ok;
+      };
+      if (typeof copyTextReliably === 'function') {
+        return copyTextReliably(url).then(done);
+      }
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          return navigator.clipboard.writeText(url).then(() => done(true), () => done(false));
+        }
+      } catch (e) {}
+      return Promise.resolve(done(false));
+    }
+    function closeShareProfilePopover() {
+      const pop = document.getElementById('popover-share-profile');
+      if (!pop) return;
+      pop.classList.add('hidden');
+      pop.style.display = 'none';
+    }
+    function openShareProfilePopover(username, anchorEl) {
+      const u = (typeof normalizeUsername === 'function')
+        ? normalizeUsername(username)
+        : String(username || '').trim().toLowerCase().replace(/^@+/, '');
+      if (!u) return;
+      const pop = document.getElementById('popover-share-profile');
+      const input = document.getElementById('share-profile-link-input');
+      const targets = buildProfileShareTargets(u);
+      window._pixlyShareProfileTargets = targets;
+      if (input) input.value = targets.url;
+      const nativeBtn = document.getElementById('btn-share-profile-native');
+      if (nativeBtn) {
+        const canNative = !!(navigator.share);
+        nativeBtn.classList.toggle('hidden', !canNative);
+      }
+      if (!pop) return;
+      pop.classList.remove('hidden');
+      pop.style.display = 'flex';
+    }
+    function shareProfileVia(channel) {
+      const t = window._pixlyShareProfileTargets || buildProfileShareTargets((state.viewedCreator && state.viewedCreator.username) || (state.currentUser && state.currentUser.username) || '');
+      if (channel === 'copy') return copyShareProfileLink();
+      const href = t[channel];
+      if (!href) return;
+      window._pixlyLastShareHref = href;
+      window._pixlyLastShareChannel = channel;
+      if (typeof window._pixlyShareNavigate === 'function') {
+        try { window._pixlyShareNavigate(href, channel); } catch (eNav) {}
+        return;
+      }
+      try {
+        if (channel === 'sms' || channel === 'email') {
+          window.location.href = href;
+        } else {
+          window.open(href, '_blank', 'noopener,noreferrer');
+        }
+      } catch (e) {
+        try { window.location.href = href; } catch (e2) {}
+      }
+    }
+    function shareProfileViaNative() {
+      const t = window._pixlyShareProfileTargets;
+      if (!t || !navigator.share) return Promise.resolve(false);
+      const u = t.username || '';
+      return navigator.share({
+        title: (u ? ('@' + u) : 'Pixlynote') + ' on Pixlynote',
+        text: 'Check out ' + (u ? ('@' + u) : 'this profile') + ' on Pixlynote!',
+        url: t.url
+      }).then(() => true).catch(() => false);
+    }
+    window.buildProfileShareTargets = buildProfileShareTargets;
+    window.copyShareProfileLink = copyShareProfileLink;
+    window.openShareProfilePopover = openShareProfilePopover;
+    window.closeShareProfilePopover = closeShareProfilePopover;
+    window.shareProfileVia = shareProfileVia;
+    window.shareProfileViaNative = shareProfileViaNative;
+    window.usernameFromProfilePath = usernameFromProfilePath;
+    window.profilePublicPath = profilePublicPath;
+    window.isLocallyKnownProfileUsername = isLocallyKnownProfileUsername;
+    window.syncProfilePublicUrl = syncProfilePublicUrl;
+    window.applyProfileLocation = applyProfileLocation;
     function buildNoteShareUrl(author, noteId) {
       const base = (typeof PIXLYNOTE_SITE_ORIGIN === 'string' && PIXLYNOTE_SITE_ORIGIN.indexOf('http') === 0)
         ? PIXLYNOTE_SITE_ORIGIN
@@ -13995,22 +14463,180 @@ function syncLikedStateToPosts() {
       openMailtoFallback(href);
       return { ok: true, via: 'mailto' };
     }
-    function openSharedPostFromUrl() {
+    // ---- ?post=<id> deep link: open that post once the data is available ----
+    var _postLinkGen = 0;
+    function postLinkId() {
       let pid = '';
       try { pid = new URLSearchParams(window.location.search).get('post') || ''; } catch (e) {}
-      pid = String(pid).replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 64);
-      if (!pid) return;
-      let tries = 0;
-      const attempt = () => {
-        tries++;
-        if (state.isLoggedIn && typeof openPostDetailModal === 'function') {
-          const p = (typeof getPostById === 'function' ? getPostById(pid) : null) || findContentByKindId('post', pid);
-          if (p) { try { openPostDetailModal(p.id); } catch (e) {} return; }
-        }
-        if (tries < 20) setTimeout(attempt, 750);
-      };
-      setTimeout(attempt, 1200);
+      return String(pid).replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 64);
     }
+    function clearPostLinkFromUrl() {
+      try {
+        const params = new URLSearchParams(window.location.search || '');
+        if (!params.has('post')) return;
+        params.delete('post');
+        const qs = params.toString();
+        window.history.replaceState(window.history.state, document.title, String(window.location.pathname || '/') + (qs ? '?' + qs : '') + String(window.location.hash || ''));
+      } catch (e) {}
+    }
+    function hidePostLinkStatus() {
+      const el = document.getElementById('post-link-status');
+      if (el) { el.classList.add('hidden'); el.style.display = 'none'; el.removeAttribute('data-mode'); }
+    }
+    function closePostLinkStatus() {
+      _postLinkGen++;
+      hidePostLinkStatus();
+      clearPostLinkFromUrl();
+    }
+    function paintPostLinkStatus(mode, pid) {
+      let el = document.getElementById('post-link-status');
+      if (!el) {
+        el = document.createElement('div');
+        el.id = 'post-link-status';
+        el.setAttribute('role', 'dialog');
+        el.setAttribute('aria-live', 'polite');
+        el.className = 'fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4';
+        el.innerHTML =
+          '<div class="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-6 text-center">' +
+            '<div id="post-link-status-spinner" class="mx-auto mb-3 w-8 h-8 rounded-full border-4 border-neutral-200 border-t-violet-600 animate-spin"></div>' +
+            '<div id="post-link-status-title" class="text-sm font-bold text-neutral-900"></div>' +
+            '<div id="post-link-status-sub" class="text-xs text-neutral-500 mt-1"></div>' +
+            '<div class="mt-4 flex items-center justify-center gap-2">' +
+              '<button type="button" id="post-link-status-retry" class="hidden px-3 py-1.5 text-xs font-bold text-white rounded-lg bg-violet-600 hover:bg-violet-700 cursor-pointer">Try again</button>' +
+              '<button type="button" id="post-link-status-close" class="px-3 py-1.5 text-xs font-semibold text-neutral-700 bg-neutral-100 hover:bg-neutral-200 rounded-lg cursor-pointer">Close</button>' +
+            '</div>' +
+          '</div>';
+        document.body.appendChild(el);
+        el.querySelector('#post-link-status-close').addEventListener('click', closePostLinkStatus);
+        el.addEventListener('click', function (e) { if (e.target === el) closePostLinkStatus(); });
+      }
+      const modes = {
+        loading: { title: 'Opening this post', sub: 'One moment.', spinner: true, retry: false },
+        missing: { title: "This post isn't available", sub: 'It may have been deleted, or it may be private.', spinner: false, retry: false },
+        error: { title: "We couldn't load this post", sub: 'Check your connection and try again.', spinner: false, retry: true }
+      };
+      const m = modes[mode] || modes.missing;
+      el.setAttribute('data-mode', mode);
+      el.classList.remove('hidden');
+      el.style.display = 'flex';
+      el.querySelector('#post-link-status-title').textContent = m.title;
+      el.querySelector('#post-link-status-sub').textContent = m.sub;
+      el.querySelector('#post-link-status-spinner').style.display = m.spinner ? '' : 'none';
+      const retry = el.querySelector('#post-link-status-retry');
+      retry.classList.toggle('hidden', !m.retry);
+      retry.onclick = m.retry ? function () { openSharedPostFromUrl({ force: true }); } : null;
+    }
+    function postLinkVisible(post) {
+      try {
+        if (typeof isPrivacyLockedFor === 'function' && isPrivacyLockedFor(post.author, post)) return false;
+        if (typeof isContentVisibleToViewer === 'function' && !isContentVisibleToViewer(post)) return false;
+      } catch (e) {}
+      return true;
+    }
+    function showPostFromLink(post) {
+      const modal = document.getElementById('modal-post-detail');
+      if (!modal) return false;
+      if (!state.isLoggedIn) modal.setAttribute('data-viewer', 'signed-out');
+      else modal.removeAttribute('data-viewer');
+      try { openPostDetailModal(post.id); } catch (e) { return false; }
+      const open = !modal.classList.contains('hidden') && String(modal.getAttribute('data-post-id')) === String(post.id);
+      if (!open) modal.removeAttribute('data-viewer');
+      return open;
+    }
+    function ingestPostFromLink(data, pid) {
+      const post = Object.assign({}, data);
+      if (post.id === undefined || post.id === null || post.id === '') post.id = pid;
+      if (!Array.isArray(post.comments)) post.comments = [];
+      if (!Array.isArray(post.tags)) post.tags = [];
+      if (post.views == null || isNaN(Number(post.views))) post.views = 0;
+      try { if (typeof pixlyRecordAiLabels === 'function') pixlyRecordAiLabels([post]); } catch (e) {}
+      if (!state.explorePostsArchive) state.explorePostsArchive = new Map();
+      state.explorePostsArchive.set(String(post.id), post);
+      return post;
+    }
+    function findLoadedPostForLink(pid) {
+      const sid = String(pid);
+      const match = (p) => p && String(p.id) === sid && !(typeof isSeededDemoForRealAccount === 'function' && isSeededDemoForRealAccount(p));
+      let hit = (state.posts || []).find(match) || null;
+      if (!hit && Array.isArray(state.explorePosts)) hit = state.explorePosts.find(match) || null;
+      if (!hit && state.explorePostsArchive && typeof state.explorePostsArchive.get === 'function') {
+        const a = state.explorePostsArchive.get(sid);
+        if (match(a)) hit = a;
+      }
+      return hit;
+    }
+    function openSharedPostFromUrl(opts) {
+      opts = opts || {};
+      const pid = postLinkId();
+      if (!pid) return;
+      const gen = ++_postLinkGen;
+      const live = () => gen === _postLinkGen && postLinkId() === pid;
+      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const finish = (post) => {
+        if (!live()) return;
+        if (!post || (state.deletedPostIds && state.deletedPostIds.has && state.deletedPostIds.has(String(post.id))) ||
+            (typeof isSeededDemoForRealAccount === 'function' && isSeededDemoForRealAccount(post)) ||
+            !postLinkVisible(post)) {
+          paintPostLinkStatus('missing', pid);
+          return;
+        }
+        if (showPostFromLink(post)) hidePostLinkStatus();
+        else paintPostLinkStatus('missing', pid);
+      };
+      // Already loaded in this session (signed-in feed, profile, explore).
+      // Look only at real loaded posts: getPostById() fabricates a demo post for any large id.
+      if (state.isLoggedIn && !opts.force) {
+        const cached = findLoadedPostForLink(pid);
+        if (cached) { finish(cached); return; }
+      }
+      paintPostLinkStatus('loading', pid);
+      const run = async () => {
+        if (!live()) return;
+        const fb = window.firebase;
+        if (!fb || !fb.db || !fb.getDoc || !fb.doc) { paintPostLinkStatus('error', pid); return; }
+        let snap = null;
+        let lastErr = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          if (!live()) return;
+          try {
+            snap = await fb.getDoc(fb.doc(fb.db, 'posts', pid));
+            lastErr = null;
+            break;
+          } catch (e) {
+            lastErr = e;
+            // Signed-in sessions can race the auth token on a cold load; retry before giving up.
+            await wait(400 * (attempt + 1));
+          }
+        }
+        if (!live()) return;
+        if (lastErr) {
+          const code = String((lastErr && lastErr.code) || '');
+          // Rules deny both a missing id and a private post the viewer may not read.
+          if (code.indexOf('permission-denied') !== -1) paintPostLinkStatus('missing', pid);
+          else paintPostLinkStatus('error', pid);
+          return;
+        }
+        if (!snap || !snap.exists()) { paintPostLinkStatus('missing', pid); return; }
+        const post = ingestPostFromLink(snap.data() || {}, pid);
+        // Close-friends posts need a short wait for the viewer's list to load.
+        if (state.isLoggedIn && !postLinkVisible(post)) {
+          for (let i = 0; i < 6 && live() && !postLinkVisible(post); i++) await wait(500);
+        }
+        finish(post);
+      };
+      const start = () => { if (live()) run(); };
+      if (window.firebaseReady && window.firebase && window.firebase.db) start();
+      else if (typeof whenFirebaseReady === 'function') {
+        whenFirebaseReady(start);
+        setTimeout(function () {
+          if (!live()) return;
+          const el = document.getElementById('post-link-status');
+          if (el && el.getAttribute('data-mode') === 'loading' && !(window.firebaseReady && window.firebase && window.firebase.db)) paintPostLinkStatus('error', pid);
+        }, 12000);
+      } else paintPostLinkStatus('error', pid);
+    }
+    window.openSharedPostFromUrl = openSharedPostFromUrl;
+    window.clearPostLinkFromUrl = clearPostLinkFromUrl;
     function openSharedStoryFromUrl() {
       let sid = '';
       let user = '';
@@ -14069,20 +14695,28 @@ function syncLikedStateToPosts() {
       });
       document.addEventListener('keydown', function (e) {
         if (e.key !== 'Escape') return;
+        const sharePop = document.getElementById('popover-share-profile');
+        if (sharePop && !sharePop.classList.contains('hidden') && typeof closeShareProfilePopover === 'function') {
+          closeShareProfilePopover();
+        }
         const m = document.getElementById('post-options-menu');
         if (m && !m.classList.contains('hidden')) closePostOptionsMenu();
         const f = document.getElementById('modal-submit-feedback');
         if (f && !f.classList.contains('hidden')) closeSubmitFeedbackModal();
+        const rp = document.getElementById('modal-report-profile');
+        if (rp && !rp.classList.contains('hidden') && typeof closeReportProfileModal === 'function') closeReportProfileModal();
         const d = document.getElementById('modal-delete-confirm');
         if (d && !d.classList.contains('hidden') && typeof cancelDeletePostConfirm === 'function') cancelDeletePostConfirm();
         const dn = document.getElementById('modal-delete-note-confirm');
         if (dn && !dn.classList.contains('hidden') && typeof cancelDeleteNoteConfirm === 'function') cancelDeleteNoteConfirm();
+        const dc = document.getElementById('modal-delete-comment-confirm');
+        if (dc && !dc.classList.contains('hidden') && typeof cancelDeleteProfileReplyConfirm === 'function') cancelDeleteProfileReplyConfirm();
       });
       // Follow the "..." button while scrolling; close only once it leaves the screen.
       window.addEventListener('scroll', function () { positionPostOptionsMenu(); }, { passive: true, capture: true });
       window.addEventListener('resize', function () { closePostOptionsMenu(); });
-      openSharedPostFromUrl();
       openSharedStoryFromUrl();
+      if (typeof openSharedProfileFromUrl === 'function') openSharedProfileFromUrl();
     })();
 
     function copyToClipboard(text, successMsg) {
@@ -14404,6 +15038,19 @@ function syncLikedStateToPosts() {
       if (typeof updateNoteComposerFab === 'function') updateNoteComposerFab();
       if (typeof paintSignedInChromeAvatars === 'function') paintSignedInChromeAvatars();
       document.body.classList.toggle('pixly-on-explore', tabName === 'explore');
+      if (typeof hideUserProfileNotFound === 'function' && tabName !== 'user-profile') hideUserProfileNotFound();
+      if (typeof syncProfilePublicUrl === 'function' || typeof clearProfilePublicUrl === 'function') {
+        if (tabName === 'profile') {
+          const me = state.currentUser && state.currentUser.username;
+          if (me && typeof syncProfilePublicUrl === 'function') syncProfilePublicUrl(me);
+          else if (typeof clearProfilePublicUrl === 'function') clearProfilePublicUrl();
+        } else if (tabName === 'user-profile') {
+          const them = state.viewedCreator && state.viewedCreator.username;
+          if (them && typeof syncProfilePublicUrl === 'function') syncProfilePublicUrl(them);
+        } else if (typeof clearProfilePublicUrl === 'function') {
+          clearProfilePublicUrl();
+        }
+      }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
@@ -14671,13 +15318,20 @@ function syncLikedStateToPosts() {
         state.userStories = loaded;
       }
       const beforeLen = state.userStories.length;
+      const expiredForArchive = [];
       state.userStories = state.userStories.filter(s => {
         if (!s || !s.image) return false;
         const ts = typeof s.timestamp === 'number' ? s.timestamp : now;
         s.timestamp = ts;
         s.time = formatStoryRelativeTime(ts);
-        return (now - ts) < STORY_TTL_MS;
+        const live = (now - ts) < STORY_TTL_MS;
+        if (!live && !s.isEmptyPlaceholder) expiredForArchive.push(s);
+        return live;
       });
+      // Archive > Stories: keep a copy of every story that just ran out its 24 hours BEFORE it leaves the live list.
+      if (expiredForArchive.length && typeof queueExpiredStoriesForArchive === 'function') {
+        try { queueExpiredStoriesForArchive(curU, expiredForArchive); } catch (e) {}
+      }
       state.hasActiveUserStory = state.userStories.length > 0;
 
       if (state.stories && state.stories[0]) {
@@ -14730,6 +15384,229 @@ function syncLikedStateToPosts() {
       return state.userStories;
     }
     window.pruneExpiredUserStories = pruneExpiredUserStories;
+
+    // --- Archive > Stories (COS-127) ---
+    // A story still disappears from the live story ring after 24 hours. Before it leaves the live list the app now keeps a
+    // copy in users/{you}/storyArchive/{storyId}, which only the account owner can read (see firestore.rules).
+    // The copy is queued on this device first (localStorage) and removed from the queue only after the cloud write
+    // succeeds, so a failed write is retried on the next load instead of losing the story.
+    const STORY_ARCHIVE_MAX_PENDING = 40;
+    function storyArchivePendingKey(u) { return 'pixly_story_archive_pending_' + u; }
+    function readStoryArchivePending(u) {
+      try {
+        const arr = JSON.parse(localStorage.getItem(storyArchivePendingKey(u)) || '[]');
+        return Array.isArray(arr) ? arr.filter(r => r && r.id && r.image) : [];
+      } catch (e) { return []; }
+    }
+    function writeStoryArchivePending(u, arr) {
+      try {
+        if (arr.length) localStorage.setItem(storyArchivePendingKey(u), JSON.stringify(arr));
+        else localStorage.removeItem(storyArchivePendingKey(u));
+      } catch (e) {}
+    }
+    function storyArchiveDocId(s) {
+      const raw = String((s && s.id) != null && String(s.id) !== '' ? s.id : (s && s.timestamp) || Date.now());
+      return raw.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 120);
+    }
+    // Only the account owner's own sign-in archives (a Privileged Access delegate cannot write or read it).
+    function storyArchiveOwnerSession(u) {
+      const authU = (typeof window._pixlyAuthUsername === 'string') ? window._pixlyAuthUsername : '';
+      return !authU || normalizeUsername(authU) === normalizeUsername(u);
+    }
+    function queueExpiredStoriesForArchive(u, stories) {
+      u = normalizeUsername(u);
+      if (!u || !Array.isArray(stories) || !stories.length) return;
+      if (!storyArchiveOwnerSession(u)) return;
+      const pending = readStoryArchivePending(u);
+      const have = new Set(pending.map(r => r.id));
+      stories.forEach(st => {
+        if (!st || !st.image) return;
+        const id = storyArchiveDocId(st);
+        if (have.has(id)) return;
+        const ts = Number(st.timestamp) || Date.now();
+        pending.push({
+          id: id,
+          username: u,
+          image: String(st.image),
+          caption: typeof st.caption === 'string' ? st.caption : '',
+          timestamp: ts,
+          expiredAt: ts + STORY_TTL_MS,
+          audience: typeof st.audience === 'string' ? st.audience : 'public',
+          archivedAt: Date.now()
+        });
+        have.add(id);
+      });
+      writeStoryArchivePending(u, pending.slice(-STORY_ARCHIVE_MAX_PENDING));
+      flushStoryArchive(u);
+    }
+    let _storyArchiveFlushing = {};
+    async function flushStoryArchive(u) {
+      u = normalizeUsername(u || (state.currentUser && state.currentUser.username) || '');
+      if (!u || _storyArchiveFlushing[u]) return { ok: true, pending: readStoryArchivePending(u).length };
+      if (!(window.firebaseReady && window.firebase && window.firebase.db && window.firebase.setDoc)) return { ok: false, pending: readStoryArchivePending(u).length };
+      let pending = readStoryArchivePending(u);
+      if (!pending.length) return { ok: true, pending: 0 };
+      if (!storyArchiveOwnerSession(u)) { writeStoryArchivePending(u, []); return { ok: true, pending: 0 }; }
+      _storyArchiveFlushing[u] = true;
+      let failed = false;
+      try {
+        const { db, doc, setDoc } = window.firebase;
+        for (const rec of pending.slice()) {
+          try {
+            await setDoc(doc(db, 'users', u, 'storyArchive', rec.id), rec);
+            pending = readStoryArchivePending(u).filter(r => r.id !== rec.id);
+            writeStoryArchivePending(u, pending);
+          } catch (e) {
+            failed = true;
+            const code = String((e && (e.code || e.message)) || '');
+            // Not the owner's session (permission denied): drop the queue instead of keeping it forever.
+            if (/permission-denied|PERMISSION_DENIED/i.test(code)) { writeStoryArchivePending(u, []); failed = false; break; }
+          }
+        }
+      } finally {
+        _storyArchiveFlushing[u] = false;
+      }
+      return { ok: !failed, pending: readStoryArchivePending(u).length };
+    }
+    window.flushStoryArchive = flushStoryArchive;
+    window.queueExpiredStoriesForArchive = queueExpiredStoriesForArchive;
+
+    // Load the archive for the signed-in account: cloud copies plus any not yet uploaded from this device. Newest first.
+    async function loadStoryArchive() {
+      const u = normalizeUsername((state.currentUser && state.currentUser.username) || '');
+      if (!u) return { ok: false, items: [] };
+      try { if (typeof pruneExpiredUserStories === 'function') pruneExpiredUserStories(true); } catch (e) {}
+      try { await flushStoryArchive(u); } catch (e) {}
+      const byId = new Map();
+      readStoryArchivePending(u).forEach(r => byId.set(String(r.id), r));
+      let ok = true;
+      try {
+        if (!(window.firebase && window.firebase.db && window.firebase.getDocs)) throw new Error('offline');
+        const { db, collection, getDocs } = window.firebase;
+        const qs = await getDocs(collection(db, 'users', u, 'storyArchive'));
+        qs.forEach(d => { const v = d.data(); if (v && v.image) byId.set(String(v.id || d.id), v); });
+      } catch (e) { ok = false; }
+      const items = Array.from(byId.values()).filter(r => r && r.image)
+        .sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0));
+      return { ok: ok, items: items };
+    }
+    window.loadStoryArchive = loadStoryArchive;
+
+    function archiveFmtDate(ts) {
+      try {
+        return new Date(Number(ts)).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+      } catch (e) { return ''; }
+    }
+    function archiveShow(view) {
+      ['archive-view-home', 'archive-view-stories'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.classList.toggle('hidden', id !== view);
+      });
+      const t = document.getElementById('archive-title');
+      if (t) t.textContent = view === 'archive-view-stories' ? 'Stories' : 'Archive';
+      window._archiveView = view;
+    }
+    function renderArchiveStories(res) {
+      const items = (res && res.items) || [];
+      window._archiveItems = items;
+      const count = document.getElementById('archive-stories-count');
+      if (count) count.textContent = items.length === 1 ? '1 story' : (items.length + ' stories');
+      const err = document.getElementById('archive-error');
+      if (err) err.classList.toggle('hidden', !(res && res.ok === false));
+      const grid = document.getElementById('archive-stories-grid');
+      const empty = document.getElementById('archive-stories-empty');
+      if (!grid || !empty) return;
+      grid.textContent = '';
+      empty.classList.toggle('hidden', items.length > 0 || (res && res.ok === false));
+      items.forEach((it, idx) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'archive-story-tile text-left cursor-pointer group';
+        b.setAttribute('data-archive-idx', String(idx));
+        b.setAttribute('aria-label', 'Open story from ' + archiveFmtDate(it.timestamp));
+        b.onclick = function () { openArchiveStory(idx); };
+        const box = document.createElement('div');
+        box.className = 'relative w-full overflow-hidden rounded-xl bg-neutral-100 border border-neutral-200';
+        box.style.aspectRatio = '9 / 16';
+        const img = document.createElement('img');
+        img.alt = '';
+        img.className = 'w-full h-full object-cover group-hover:scale-[1.02] transition';
+        img.src = it.image;
+        box.appendChild(img);
+        const d = document.createElement('div');
+        d.className = 'archive-story-date mt-1 text-[10px] font-semibold text-neutral-600 leading-tight';
+        d.textContent = archiveFmtDate(it.timestamp);
+        b.appendChild(box);
+        b.appendChild(d);
+        grid.appendChild(b);
+      });
+    }
+    async function refreshArchiveStories() {
+      const empty = document.getElementById('archive-stories-empty');
+      const loading = document.getElementById('archive-stories-loading');
+      if (loading) loading.classList.remove('hidden');
+      if (empty) empty.classList.add('hidden');
+      let res;
+      try { res = await loadStoryArchive(); } catch (e) { res = { ok: false, items: [] }; }
+      if (loading) loading.classList.add('hidden');
+      renderArchiveStories(res);
+      return res;
+    }
+    function openArchiveModal() {
+      if (typeof closeProfileMenu === 'function') closeProfileMenu();
+      const modal = document.getElementById('modal-archive');
+      if (!modal) return;
+      modal.classList.remove('hidden');
+      modal.style.display = 'flex';
+      archiveShow('archive-view-home');
+      refreshArchiveStories();
+    }
+    function closeArchiveModal() {
+      closeArchiveStoryViewer();
+      const modal = document.getElementById('modal-archive');
+      if (!modal) return;
+      modal.classList.add('hidden');
+      modal.style.display = 'none';
+    }
+    function archiveBack() {
+      if (window._archiveView === 'archive-view-stories') archiveShow('archive-view-home');
+      else closeArchiveModal();
+    }
+    function openArchiveStoriesFolder() { archiveShow('archive-view-stories'); }
+    function openArchiveStory(idx) {
+      const items = window._archiveItems || [];
+      const it = items[idx];
+      const v = document.getElementById('modal-archive-story');
+      if (!it || !v) return;
+      window._archiveStoryIdx = idx;
+      document.getElementById('archive-story-img').src = it.image;
+      document.getElementById('archive-story-date').textContent = archiveFmtDate(it.timestamp);
+      const cap = document.getElementById('archive-story-caption');
+      cap.textContent = it.caption || '';
+      cap.classList.toggle('hidden', !it.caption);
+      document.getElementById('btn-archive-story-prev').classList.toggle('invisible', idx <= 0);
+      document.getElementById('btn-archive-story-next').classList.toggle('invisible', idx >= items.length - 1);
+      v.classList.remove('hidden');
+      v.style.display = 'flex';
+    }
+    function archiveStoryStep(d) {
+      const n = (window._archiveStoryIdx || 0) + d;
+      if (n >= 0 && n < (window._archiveItems || []).length) openArchiveStory(n);
+    }
+    function closeArchiveStoryViewer() {
+      const v = document.getElementById('modal-archive-story');
+      if (!v) return;
+      v.classList.add('hidden');
+      v.style.display = 'none';
+    }
+    window.openArchiveModal = openArchiveModal;
+    window.closeArchiveModal = closeArchiveModal;
+    window.archiveBack = archiveBack;
+    window.openArchiveStoriesFolder = openArchiveStoriesFolder;
+    window.openArchiveStory = openArchiveStory;
+    window.archiveStoryStep = archiveStoryStep;
+    window.closeArchiveStoryViewer = closeArchiveStoryViewer;
+    window.refreshArchiveStories = refreshArchiveStories;
 
     function isPinnedFeedStory(story) {
       if (!story) return false;
@@ -16517,6 +17394,147 @@ function syncLikedStateToPosts() {
       });
     }
 
+    var PIXLY_REPORT_REASONS = {
+      spam: 'Spam',
+      harassment: 'Harassment or hate',
+      impersonation: 'Impersonation',
+      underage: 'Under 13',
+      inappropriate: 'Inappropriate content',
+      other: 'Other'
+    };
+    function reportProfileTarget() {
+      return viewedProfileUsername();
+    }
+    function closeReportProfileModal() {
+      const m = document.getElementById('modal-report-profile');
+      if (!m) return;
+      m.classList.add('hidden');
+      m.style.display = 'none';
+      const st = document.getElementById('report-profile-status');
+      if (st) { st.textContent = ''; st.className = 'text-[11px] min-h-[1rem]'; }
+      const link = document.getElementById('report-profile-mailto-link');
+      if (link) link.classList.add('hidden');
+      const send = document.getElementById('btn-report-send');
+      if (send) send.disabled = false;
+    }
+    function openReportProfileModal(username) {
+      const n = (typeof normalizeUsername === 'function')
+        ? normalizeUsername(username || reportProfileTarget() || '')
+        : String(username || reportProfileTarget() || '').replace(/^@/, '').toLowerCase();
+      const me = (typeof privacyOwner === 'function')
+        ? privacyOwner()
+        : (state.currentUser && state.currentUser.username ? String(state.currentUser.username).toLowerCase().replace(/^@/, '') : '');
+      const m = document.getElementById('modal-report-profile');
+      if (!m || !n) return false;
+      if (me && n === me) {
+        if (typeof showToast === 'function') showToast('You cannot report your own account.');
+        return false;
+      }
+      hideProfileMenus();
+      window._reportProfileUsername = n;
+      const ctx = document.getElementById('report-profile-context');
+      if (ctx) ctx.textContent = 'Tell us why you are reporting @' + n + '. Pixlynote support will review it.';
+      const reason = document.getElementById('report-profile-reason');
+      if (reason) reason.value = '';
+      const details = document.getElementById('report-profile-details');
+      if (details) details.value = '';
+      const st = document.getElementById('report-profile-status');
+      if (st) { st.textContent = ''; st.className = 'text-[11px] min-h-[1rem]'; }
+      const link = document.getElementById('report-profile-mailto-link');
+      if (link) link.classList.add('hidden');
+      const send = document.getElementById('btn-report-send');
+      if (send) send.disabled = false;
+      m.classList.remove('hidden');
+      m.style.display = 'flex';
+      return true;
+    }
+    function onMenuReportClick(e) {
+      if (e) { e.preventDefault(); e.stopPropagation(); }
+      const n = reportProfileTarget();
+      if (!n) return;
+      openReportProfileModal(n);
+    }
+    async function submitProfileReport() {
+      const n = (typeof normalizeUsername === 'function')
+        ? normalizeUsername(window._reportProfileUsername || reportProfileTarget() || '')
+        : String(window._reportProfileUsername || reportProfileTarget() || '').replace(/^@/, '').toLowerCase();
+      const me = (typeof privacyOwner === 'function')
+        ? privacyOwner()
+        : (state.currentUser && state.currentUser.username ? String(state.currentUser.username).toLowerCase().replace(/^@/, '') : '');
+      const st = document.getElementById('report-profile-status');
+      const send = document.getElementById('btn-report-send');
+      const link = document.getElementById('report-profile-mailto-link');
+      const reasonEl = document.getElementById('report-profile-reason');
+      const detailsEl = document.getElementById('report-profile-details');
+      const reason = String(reasonEl && reasonEl.value || '').trim();
+      const reasonLabel = PIXLY_REPORT_REASONS[reason] || '';
+      const details = String(detailsEl && detailsEl.value || '').trim().slice(0, 2000);
+      if (!n || (me && n === me)) {
+        if (st) { st.textContent = 'You cannot report this account.'; st.className = 'text-[11px] min-h-[1rem] text-rose-600'; }
+        return { ok: false, reason: 'self' };
+      }
+      if (!reason || !reasonLabel) {
+        if (st) { st.textContent = 'Please choose a reason.'; st.className = 'text-[11px] min-h-[1rem] text-rose-600'; }
+        return { ok: false, reason: 'no_reason' };
+      }
+      const profileUrl = (typeof buildProfileShareUrl === 'function') ? buildProfileShareUrl(n) : ('https://pixlynote.com/@' + encodeURIComponent(n));
+      const reporter = (typeof pixlyCurrentUserKey === 'function') ? pixlyCurrentUserKey() : (me || '');
+      let replyTo = '';
+      if (typeof feedbackAccountEmail === 'function') {
+        try { replyTo = feedbackAccountEmail() || ''; } catch (e) { replyTo = ''; }
+      }
+      const message = [
+        'Profile report: @' + n,
+        'Reason: ' + reasonLabel,
+        details ? ('Details: ' + details) : '',
+        'Profile: ' + profileUrl
+      ].filter(Boolean).join('\n');
+      const payload = {
+        to: PIXLY_SUPPORT_EMAIL,
+        category: 'safety',
+        message: message,
+        username: reporter,
+        postId: '',
+        postAuthor: n,
+        url: profileUrl
+      };
+      if (replyTo) payload.replyTo = replyTo;
+      if (send) send.disabled = true;
+      if (st) { st.textContent = 'Sending...'; st.className = 'text-[11px] min-h-[1rem] text-neutral-500'; }
+      let sent = false;
+      try {
+        if (typeof PIXLYNOTE_API_ENDPOINT === 'string' && PIXLYNOTE_API_ENDPOINT) {
+          const ctl = (typeof AbortController === 'function') ? new AbortController() : null;
+          const timer = ctl ? setTimeout(function () { ctl.abort(); }, 8000) : null;
+          const res = await fetch(PIXLYNOTE_API_ENDPOINT + '/support/feedback', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+            signal: ctl ? ctl.signal : undefined
+          });
+          if (timer) clearTimeout(timer);
+          const data = await res.json().catch(function () { return {}; });
+          sent = !!(res.ok && data && data.ok);
+        }
+      } catch (e) { sent = false; }
+      if (send) send.disabled = false;
+      if (sent) {
+        closeReportProfileModal();
+        if (typeof showToast === 'function') showToast('Thanks. We received your report of @' + n + '.');
+        return { ok: true, via: 'worker' };
+      }
+      const href = (typeof buildFeedbackMailto === 'function') ? buildFeedbackMailto(payload) : ('mailto:' + PIXLY_SUPPORT_EMAIL);
+      window._pixlyLastReportMailto = href;
+      if (link) { link.href = href; link.classList.remove('hidden'); }
+      if (st) { st.textContent = 'Opening your email app to send this to ' + PIXLY_SUPPORT_EMAIL + '.'; st.className = 'text-[11px] min-h-[1rem] text-amber-700'; }
+      if (typeof openMailtoFallback === 'function') openMailtoFallback(href);
+      return { ok: true, via: 'mailto' };
+    }
+    window.openReportProfileModal = openReportProfileModal;
+    window.closeReportProfileModal = closeReportProfileModal;
+    window.submitProfileReport = submitProfileReport;
+    window.onMenuReportClick = onMenuReportClick;
+
     function findContentByKindId(kind, id) {
       const sid = String(id);
       if (kind === 'note') {
@@ -16710,6 +17728,8 @@ function syncLikedStateToPosts() {
         if (e) { e.preventDefault(); e.stopPropagation(); }
         if (typeof openProfileInfoAbout === 'function') openProfileInfoAbout();
       });
+      const rpt = document.getElementById('btn-menu-report');
+      if (rpt) rpt.addEventListener('click', onMenuReportClick);
       document.addEventListener('click', function () { hideProfileMenus(); });
       window.addEventListener('resize', hideProfileMenus);
       const cfSearch = document.getElementById('ac-cf-search');
@@ -19254,7 +20274,7 @@ function syncLikedStateToPosts() {
         return;
       }
       listEl.innerHTML = items.map(item => `
-        <div class="bg-white border border-neutral-200 rounded-xl p-3.5 transition space-y-2 shadow-2xs cursor-pointer hover:border-violet-200 hover:shadow-xs reply-item" data-reply-id="${item.replyId || item.commentId}" data-target-id="${item.targetId}" onclick="${item.kind === 'post' ? `openPostDetailModal('${item.targetId}')` : `openNoteDetailModal('${item.targetId}')`}">
+        <div class="bg-white border border-neutral-200 rounded-xl p-3.5 transition space-y-2 shadow-2xs cursor-pointer hover:border-violet-200 hover:shadow-xs reply-item" data-kind="${item.kind}" data-reply-id="${item.replyId || item.commentId}" data-comment-id="${item.commentId || ''}" data-target-id="${item.targetId}" onclick="${item.kind === 'post' ? `openPostDetailModal('${item.targetId}')` : `openNoteDetailModal('${item.targetId}')`}">
           <div class="flex items-center justify-between">
             <div class="flex items-center space-x-2.5 min-w-0">
               <div class="w-7 h-7 rounded-full overflow-hidden bg-white border border-neutral-200 flex-shrink-0">
@@ -19273,7 +20293,7 @@ function syncLikedStateToPosts() {
                 </div>
               ` : ''}
               ${isOwn ? `
-              <button type="button" onclick="event.stopPropagation(); deleteProfileReplyItem('${item.kind}', '${item.targetId}', '${item.commentId || ''}', '${item.replyId || ''}')" class="px-2 py-1 rounded-lg text-[10px] font-semibold text-red-500 bg-red-50 hover:bg-red-100 border border-red-200 transition" title="Delete reply">
+              <button type="button" class="btn-delete-profile-reply px-2 py-1 rounded-lg text-[10px] font-semibold text-red-500 bg-red-50 hover:bg-red-100 border border-red-200 transition" title="Delete reply" data-kind="${item.kind}" data-target-id="${item.targetId}" data-comment-id="${item.commentId || ''}" data-reply-id="${item.replyId || ''}" onclick="event.stopPropagation(); requestDeleteProfileReplyConfirm(this)">
                 Delete
               </button>` : ''}
             </div>
@@ -19298,83 +20318,239 @@ function syncLikedStateToPosts() {
     }
     window.renderReplies = renderReplies;
 
-    function deleteProfileReplyItem(kind, targetId, commentId, replyId) {
-      let deleted = false;
+    function removeCommentOrReplyFromList(comments, commentId, replyId) {
+      const list = Array.isArray(comments) ? comments.slice() : [];
+      if (replyId) {
+        return list.map(function (c) {
+          if (!c || String(c.id) !== String(commentId) || !Array.isArray(c.replies)) return c;
+          return Object.assign({}, c, { replies: c.replies.filter(function (r) { return r && String(r.id) !== String(replyId); }) });
+        });
+      }
+      return list.filter(function (c) { return c && String(c.id) !== String(commentId); });
+    }
+    function patchCommentsMapObject(map, kind, targetId, commentId, replyId) {
+      if (!map || typeof map !== 'object') return;
+      const key = (kind === 'note' ? 'note:' : 'post:') + String(targetId);
+      if (!Array.isArray(map[key])) return;
+      map[key] = removeCommentOrReplyFromList(map[key], commentId, replyId);
+    }
+    function eachProfileReplyParent(kind, targetId, fn) {
+      const seen = new Set();
+      const visit = function (obj) {
+        if (!obj || seen.has(obj)) return;
+        if (String(obj.id) !== String(targetId)) return;
+        seen.add(obj);
+        fn(obj);
+      };
+      if (kind === 'post') {
+        (state.posts || []).forEach(visit);
+        (state.explorePosts || []).forEach(visit);
+        if (state.explorePostsArchive instanceof Map) state.explorePostsArchive.forEach(visit);
+        if (typeof getPostById === 'function') visit(getPostById(targetId));
+      } else {
+        (state.notes || []).forEach(visit);
+        (state.exploreNotes || []).forEach(visit);
+        if (state.exploreNotesArchive instanceof Map) state.exploreNotesArchive.forEach(visit);
+        if (typeof getNoteById === 'function') visit(getNoteById(targetId));
+      }
+    }
+    function captureProfileReplyDeleteSnapshot(kind, targetId) {
+      const commentsByObj = [];
+      eachProfileReplyParent(kind, targetId, function (obj) {
+        commentsByObj.push({ obj: obj, comments: Array.isArray(obj.comments) ? obj.comments.slice() : obj.comments, repliesCount: obj.replies });
+      });
+      const cacheMaps = {};
+      if (window._remoteUserProfilesCache) {
+        Object.keys(window._remoteUserProfilesCache).forEach(function (u) {
+          const cached = window._remoteUserProfilesCache[u];
+          if (cached && cached.commentsMap && typeof cached.commentsMap === 'object') {
+            try { cacheMaps[u] = JSON.parse(JSON.stringify(cached.commentsMap)); } catch (e) { cacheMaps[u] = cached.commentsMap; }
+          }
+        });
+      }
+      let lastMap = null;
+      if (window._lastRemoteCommentsMap && typeof window._lastRemoteCommentsMap === 'object') {
+        try { lastMap = JSON.parse(JSON.stringify(window._lastRemoteCommentsMap)); } catch (e) { lastMap = window._lastRemoteCommentsMap; }
+      }
+      return {
+        deletedReplyIds: state.deletedReplyIds ? new Set(Array.from(state.deletedReplyIds)) : new Set(),
+        replies: Array.isArray(state.replies) ? state.replies.slice() : state.replies,
+        commentsByObj: commentsByObj,
+        cacheMaps: cacheMaps,
+        lastMap: lastMap
+      };
+    }
+    function restoreProfileReplyDeleteSnapshot(snap) {
+      if (!snap) return;
+      state.deletedReplyIds = snap.deletedReplyIds;
+      state.replies = snap.replies;
+      (snap.commentsByObj || []).forEach(function (entry) {
+        if (!entry || !entry.obj) return;
+        entry.obj.comments = entry.comments;
+        if (entry.repliesCount !== undefined) entry.obj.replies = entry.repliesCount;
+      });
+      if (snap.lastMap && window._lastRemoteCommentsMap) {
+        const keys = Object.keys(window._lastRemoteCommentsMap);
+        keys.forEach(function (k) { delete window._lastRemoteCommentsMap[k]; });
+        Object.keys(snap.lastMap).forEach(function (k) { window._lastRemoteCommentsMap[k] = snap.lastMap[k]; });
+      }
+      if (window._remoteUserProfilesCache) {
+        Object.keys(snap.cacheMaps || {}).forEach(function (u) {
+          if (window._remoteUserProfilesCache[u]) window._remoteUserProfilesCache[u].commentsMap = snap.cacheMaps[u];
+        });
+      }
+    }
+    function applyLocalProfileReplyDelete(kind, targetId, commentId, replyId) {
       if (!state.deletedReplyIds) state.deletedReplyIds = new Set();
       const delTargetId = replyId ? String(replyId) : String(commentId);
       if (delTargetId) {
         state.deletedReplyIds.add(delTargetId);
         if (!isNaN(Number(delTargetId))) state.deletedReplyIds.add(Number(delTargetId));
       }
-      if (window._lastRemoteCommentsMap) {
-        const mapKey = (kind === 'post' ? 'post:' : 'note:') + String(targetId);
-        if (Array.isArray(window._lastRemoteCommentsMap[mapKey])) {
-          if (replyId) {
-            window._lastRemoteCommentsMap[mapKey].forEach(c => {
-              if (String(c.id) === String(commentId) && Array.isArray(c.replies)) {
-                c.replies = c.replies.filter(r => String(r.id) !== String(replyId));
-              }
-            });
-          } else {
-            window._lastRemoteCommentsMap[mapKey] = window._lastRemoteCommentsMap[mapKey].filter(c => String(c.id) !== String(commentId));
-          }
-        }
+      patchCommentsMapObject(window._lastRemoteCommentsMap, kind, targetId, commentId, replyId);
+      if (window._remoteUserProfilesCache) {
+        Object.keys(window._remoteUserProfilesCache).forEach(function (u) {
+          const cached = window._remoteUserProfilesCache[u];
+          if (cached) patchCommentsMapObject(cached.commentsMap, kind, targetId, commentId, replyId);
+        });
       }
       window._lastLocalCommentsWriteTs = Date.now();
-      const removeFromList = (items) => {
-        (items || []).forEach(obj => {
-          if (String(obj.id) !== String(targetId) || !Array.isArray(obj.comments)) return;
-          if (replyId) {
-            obj.comments.forEach(c => {
-              if (String(c.id) === String(commentId) && Array.isArray(c.replies)) {
-                const before = c.replies.length;
-                c.replies = c.replies.filter(r => String(r.id) !== String(replyId));
-                if (c.replies.length < before) deleted = true;
-              }
-            });
-          } else {
-            const before = obj.comments.length;
-            obj.comments = obj.comments.filter(c => String(c.id) !== String(commentId));
-            if (obj.comments.length < before) deleted = true;
-          }
-          if (kind === 'note' && deleted && typeof obj.replies === 'number' && obj.replies > 0) {
-            obj.replies = Math.max(0, obj.replies - 1);
-          }
-        });
-      };
-
-      if (kind === 'post') {
-        removeFromList(state.posts);
-        removeFromList(state.explorePosts);
-        if (deleted) {
-          const updatedPost = (state.posts || []).find(p => String(p.id) === String(targetId))
-            || (state.explorePosts || []).find(p => String(p.id) === String(targetId));
-          if (updatedPost && typeof persistPostToFirebase === 'function') {
-            persistPostToFirebase(updatedPost);
-          }
+      window._commentsDirty = true;
+      eachProfileReplyParent(kind, targetId, function (obj) {
+        if (!Array.isArray(obj.comments)) return;
+        const before = obj.comments.length;
+        obj.comments = removeCommentOrReplyFromList(obj.comments, commentId, replyId);
+        if (kind === 'note' && !replyId && obj.comments.length < before && typeof obj.replies === 'number' && obj.replies > 0) {
+          obj.replies = Math.max(0, obj.replies - 1);
         }
-      } else {
-        removeFromList(state.notes);
-        if (state.exploreNotesArchive instanceof Map) {
-          state.exploreNotesArchive.forEach(n => removeFromList([n]));
-        }
-        if (deleted && window.firebaseReady && window.firebase) {
-          try {
-            const { db, doc, setDoc } = window.firebase;
-            const curU = normalizeUsername((state.currentUser && state.currentUser.username) || 'bradley_hansen');
-            setDoc(doc(db, 'users', curU), { notes: state.notes || [], lastUpdated: Date.now() }, { merge: true }).catch(() => {});
-          } catch(e) {}
-        }
-      }
-
-      if (deleted) {
-        if (typeof persistState === 'function') persistState();
-        renderReplies();
-        if (typeof renderFeed === 'function') renderFeed();
-        if (typeof renderNotes === 'function') renderNotes();
-        if (typeof showToast === 'function') showToast('Reply deleted');
+      });
+      if (Array.isArray(state.replies) && delTargetId) {
+        state.replies = state.replies.filter(function (r) { return r && String(r.id) !== delTargetId && String(r.commentId || '') !== delTargetId; });
       }
     }
+    function markProfileReplyDeleting(kind, targetId, commentId, replyId) {
+      const sel = '.btn-delete-profile-reply[data-kind="' + String(kind) + '"][data-target-id="' + String(targetId) + '"][data-comment-id="' + String(commentId || '') + '"][data-reply-id="' + String(replyId || '') + '"]';
+      document.querySelectorAll(sel).forEach(function (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Deleting\u2026';
+        btn.classList.add('opacity-60', 'pointer-events-none');
+      });
+    }
+    async function persistProfileReplyDeleteToCloud(kind, targetId, commentId, replyId) {
+      if (!(window.firebaseReady && window.firebase && window.firebase.db)) return true;
+      const { db, doc, setDoc } = window.firebase;
+      const getDoc = window.firebase.getDoc;
+      if (kind === 'post') {
+        const ref = doc(db, 'posts', String(targetId));
+        let comments = null;
+        let localPost = null;
+        eachProfileReplyParent('post', targetId, function (obj) { if (!localPost) localPost = obj; });
+        if (localPost && Array.isArray(localPost.comments)) comments = localPost.comments;
+        if (typeof getDoc === 'function') {
+          const snap = await getDoc(ref);
+          if (snap && typeof snap.exists === 'function' && snap.exists()) {
+            const data = snap.data() || {};
+            const cloudComments = Array.isArray(data.comments) ? data.comments : [];
+            comments = removeCommentOrReplyFromList(cloudComments, commentId, replyId);
+          }
+        }
+        if (comments != null) {
+          await setDoc(ref, { comments: comments }, { merge: true });
+        }
+      } else {
+        const curU = (typeof getActiveFirestoreUsername === 'function' && getActiveFirestoreUsername())
+          || (typeof normalizeUsername === 'function' ? normalizeUsername(state.currentUser && state.currentUser.username) : '')
+          || (state.currentUser && state.currentUser.username) || '';
+        let ownNote = (state.notes || []).find(function (n) { return n && String(n.id) === String(targetId); });
+        if (ownNote && curU) {
+          await setDoc(doc(db, 'users', curU), { notes: state.notes || [], lastUpdated: Date.now() }, { merge: true });
+        }
+      }
+      const curU = (typeof getActiveFirestoreUsername === 'function' && getActiveFirestoreUsername())
+        || (typeof normalizeUsername === 'function' ? normalizeUsername(state.currentUser && state.currentUser.username) : '')
+        || (state.currentUser && state.currentUser.username) || '';
+      if (curU) {
+        await setDoc(doc(db, 'users', curU), {
+          deletedReplyIds: Array.from(state.deletedReplyIds || []).map(String),
+          lastUpdated: Date.now()
+        }, { merge: true });
+      }
+      return true;
+    }
+    function refreshAfterProfileReplyDelete() {
+      if (typeof renderReplies === 'function') renderReplies();
+      if (typeof renderFeed === 'function') renderFeed();
+      if (typeof renderNotes === 'function') renderNotes();
+      if (typeof renderExplore === 'function') renderExplore();
+      if (state.currentModalPostId && typeof openPostDetailModal === 'function') openPostDetailModal(state.currentModalPostId);
+      if (state.currentModalNoteId && typeof getNoteById === 'function' && typeof renderNoteModalComments === 'function') {
+        const n = getNoteById(state.currentModalNoteId);
+        if (n) renderNoteModalComments(n);
+      }
+    }
+    let _profileReplyDeleteInFlight = null;
+    function requestDeleteProfileReplyConfirm(btnOrKind, targetId, commentId, replyId) {
+      let kind = btnOrKind, tid = targetId, cid = commentId || '', rid = replyId || '';
+      if (btnOrKind && typeof btnOrKind.getAttribute === 'function') {
+        kind = btnOrKind.getAttribute('data-kind') || 'post';
+        tid = btnOrKind.getAttribute('data-target-id');
+        cid = btnOrKind.getAttribute('data-comment-id') || '';
+        rid = btnOrKind.getAttribute('data-reply-id') || '';
+      }
+      if (!tid || (!cid && !rid)) return;
+      if (_profileReplyDeleteInFlight) return;
+      window._pendingDeleteProfileReply = { kind: kind, targetId: tid, commentId: cid, replyId: rid };
+      const m = document.getElementById('modal-delete-comment-confirm');
+      if (!m) { deleteProfileReplyItem(kind, tid, cid, rid); return; }
+      const confirmBtn = document.getElementById('btn-confirm-delete-comment');
+      if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = 'Delete'; }
+      m.classList.remove('hidden');
+      m.style.display = 'flex';
+      const cancel = document.getElementById('btn-cancel-delete-comment');
+      if (cancel) { try { cancel.focus(); } catch (e) {} }
+    }
+    function cancelDeleteProfileReplyConfirm() {
+      window._pendingDeleteProfileReply = null;
+      const m = document.getElementById('modal-delete-comment-confirm');
+      if (m) { m.classList.add('hidden'); m.style.display = 'none'; }
+      const confirmBtn = document.getElementById('btn-confirm-delete-comment');
+      if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = 'Delete'; }
+    }
+    function confirmDeleteProfileReplyConfirm() {
+      const pending = window._pendingDeleteProfileReply;
+      const confirmBtn = document.getElementById('btn-confirm-delete-comment');
+      if (!pending || _profileReplyDeleteInFlight) return;
+      if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = 'Deleting\u2026'; }
+      markProfileReplyDeleting(pending.kind, pending.targetId, pending.commentId, pending.replyId);
+      window._pendingDeleteProfileReply = null;
+      const m = document.getElementById('modal-delete-comment-confirm');
+      if (m) { m.classList.add('hidden'); m.style.display = 'none'; }
+      _profileReplyDeleteInFlight = pending;
+      return Promise.resolve(deleteProfileReplyItem(pending.kind, pending.targetId, pending.commentId, pending.replyId)).finally(function () {
+        _profileReplyDeleteInFlight = null;
+        if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = 'Delete'; }
+      });
+    }
+    async function deleteProfileReplyItem(kind, targetId, commentId, replyId) {
+      if (!targetId || (!commentId && !replyId)) return;
+      const snapshot = captureProfileReplyDeleteSnapshot(kind, targetId);
+      markProfileReplyDeleting(kind, targetId, commentId, replyId);
+      try {
+        applyLocalProfileReplyDelete(kind, targetId, commentId, replyId);
+        if (typeof persistState === 'function') persistState();
+        refreshAfterProfileReplyDelete();
+        await persistProfileReplyDeleteToCloud(kind, targetId, commentId, replyId);
+        if (typeof showToast === 'function') showToast('Reply deleted');
+      } catch (e) {
+        restoreProfileReplyDeleteSnapshot(snapshot);
+        if (typeof persistState === 'function') persistState();
+        refreshAfterProfileReplyDelete();
+        if (typeof showToast === 'function') showToast("Couldn't delete the comment. Try again.");
+      }
+    }
+    window.requestDeleteProfileReplyConfirm = requestDeleteProfileReplyConfirm;
+    window.cancelDeleteProfileReplyConfirm = cancelDeleteProfileReplyConfirm;
+    window.confirmDeleteProfileReplyConfirm = confirmDeleteProfileReplyConfirm;
     window.deleteProfileReplyItem = deleteProfileReplyItem;
 
 
@@ -19808,7 +20984,9 @@ function syncLikedStateToPosts() {
             followingCount: following.length
           });
           window._remoteUserProfilesCache = window._remoteUserProfilesCache || {};
-          window._remoteUserProfilesCache[u] = Object.assign({}, window._remoteUserProfilesCache[u] || {}, d, { userStories: activeUserStories });
+          const cacheRec = Object.assign({}, window._remoteUserProfilesCache[u] || {}, d, { userStories: activeUserStories });
+          cacheRec.profileLabel = (typeof normalizeProfileLabel === 'function') ? normalizeProfileLabel(d.profileLabel) : (d.profileLabel || '');
+          window._remoteUserProfilesCache[u] = cacheRec;
           if (typeof notePrivacyFromDoc === 'function') notePrivacyFromDoc(u, d);
           (Array.isArray(d.notes) ? d.notes : []).forEach(n => {
             if (!n || n.id === undefined || n.id === null || !n.text) return;
@@ -20536,6 +21714,174 @@ function syncLikedStateToPosts() {
       container.classList.remove('hidden');
     }
 
+    // ---- Explore source pills: Pixlynote (default) and TikTok are live; X, Instagram, Rednote and + say "Coming soon".
+    // The TikTok list is a static file (platform-feeds/tiktok.json) of public video ids played by TikTok's official
+    // embed player (www.tiktok.com/player/v1/{id}). No TikTok secret is used or needed in the app.
+    const TIKTOK_FEED_URLS = ['platform-feeds/tiktok.json', 'https://pixlynote.com/platform-feeds/tiktok.json'];
+    const EXPLORE_PILL_BASE = 'shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold border transition whitespace-nowrap cursor-pointer';
+    const EXPLORE_PILL_ON = EXPLORE_PILL_BASE + ' bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white border-transparent shadow-xs';
+    const EXPLORE_PILL_OFF = EXPLORE_PILL_BASE + ' bg-white border-neutral-200 text-neutral-800 hover:bg-neutral-50';
+    const EXPLORE_SOON_NAMES = { x: 'X', instagram: 'Instagram', rednote: 'Rednote', more: 'More sources' };
+    window._tiktokFeed = window._tiktokFeed || { status: 'idle', items: [], gen: 0 };
+    let _exploreSoonTimer = null;
+
+    function parseTikTokFeed(data) {
+      const list = data && Array.isArray(data.videos) ? data.videos : null;
+      if (!list) return null;
+      const out = [];
+      const seen = new Set();
+      list.forEach((v) => {
+        if (!v) return;
+        const id = String(v.id || '').trim();
+        if (!/^\d{6,25}$/.test(id) || seen.has(id)) return;
+        seen.add(id);
+        let user = String(v.username || '').replace(/^@/, '').trim();
+        if (!/^[A-Za-z0-9._]{1,40}$/.test(user)) user = '';
+        out.push({ id, username: user, title: String(v.title || '').trim().slice(0, 140) });
+      });
+      return out;
+    }
+
+    async function fetchTikTokFeedList() {
+      let lastErr = null;
+      for (const url of TIKTOK_FEED_URLS) {
+        try {
+          const res = await fetch(url, { cache: 'no-cache' });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const items = parseTikTokFeed(await res.json());
+          if (items) return items;
+          throw new Error('bad feed file');
+        } catch (e) { lastErr = e; }
+      }
+      throw lastErr || new Error('feed unavailable');
+    }
+
+    function loadTikTokFeed(force) {
+      const f = window._tiktokFeed;
+      if (f.status === 'loading') return;
+      if ((f.status === 'ready' || f.status === 'empty') && !force) return;
+      f.status = 'loading';
+      const gen = ++f.gen;
+      renderTikTokFeed();
+      fetchTikTokFeedList().then((items) => {
+        if (gen !== f.gen) return;
+        f.items = items; f.status = items.length ? 'ready' : 'empty';
+      }).catch((e) => {
+        if (gen !== f.gen) return;
+        console.warn('TikTok feed unavailable', e);
+        f.items = []; f.status = 'error';
+      }).then(() => { if (gen === f.gen) renderTikTokFeed(); });
+    }
+    window.loadTikTokFeed = loadTikTokFeed;
+
+    function tiktokCardHtml(v) {
+      const u = v.username ? exploreEsc(v.username) : '';
+      const head = v.username
+        ? `<a href="https://www.tiktok.com/@${u}" target="_blank" rel="noopener noreferrer" class="text-xs font-semibold text-neutral-800 hover:underline">@${u}</a>`
+        : `<span class="text-xs font-semibold text-neutral-800">TikTok</span>`;
+      const link = v.username ? `<a href="https://www.tiktok.com/@${u}/video/${v.id}" target="_blank" rel="noopener noreferrer" class="text-[11px] font-medium text-neutral-500 hover:text-neutral-800">Open on TikTok</a>` : '';
+      return `<article class="explore-tiktok-card bg-white border border-neutral-200 rounded-xl p-3" data-tiktok-id="${v.id}">
+        <div class="flex items-center justify-between mb-2">${head}${link}</div>
+        ${v.title ? `<p class="text-xs text-neutral-600 mb-2 truncate">${exploreEsc(v.title)}</p>` : ''}
+        <div class="explore-tiktok-frame-wrap" style="position:relative;width:100%;aspect-ratio:9/16;background:#f5f5f5;border-radius:10px;overflow:hidden">
+          <iframe class="explore-tiktok-frame" title="TikTok video${u ? ' by @' + u : ''}" src="https://www.tiktok.com/player/v1/${v.id}?description=1&music_info=1&rel=0" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen; gyroscope; picture-in-picture; web-share" allowfullscreen style="position:absolute;inset:0;width:100%;height:100%;border:0"></iframe>
+        </div>
+      </article>`;
+    }
+
+    function renderTikTokFeed() {
+      const list = document.getElementById('explore-tiktok-list');
+      if (!list) return;
+      const f = window._tiktokFeed;
+      let html = '';
+      if (f.status === 'idle' || f.status === 'loading') {
+        html = `<div class="py-12 text-center text-xs text-neutral-400 explore-tiktok-loading">Loading TikTok videos…</div>`;
+      } else if (f.status === 'error') {
+        html = `<div class="py-12 text-center explore-tiktok-error"><p class="text-xs text-neutral-500">Couldn't load TikTok videos. Check your connection and try again.</p><button type="button" id="btn-explore-tiktok-retry" onclick="loadTikTokFeed(true)" class="mt-3 px-3 py-1.5 text-xs font-semibold text-neutral-700 bg-neutral-100 hover:bg-neutral-200 rounded-lg cursor-pointer">Try again</button></div>`;
+      } else if (f.status === 'empty') {
+        html = `<div class="py-12 text-center text-xs text-neutral-400 explore-tiktok-empty">No TikTok videos yet</div>`;
+      } else {
+        html = `<div class="explore-tiktok-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px">${f.items.map(tiktokCardHtml).join('')}</div><p class="text-center text-[11px] text-neutral-400 pt-3">Videos play from TikTok.</p>`;
+      }
+      list.innerHTML = html;
+    }
+    window.renderTikTokFeed = renderTikTokFeed;
+
+    function setExploreSource(src) {
+      src = (src === 'tiktok') ? 'tiktok' : 'pixlynote';
+      state.exploreSource = src;
+      const pix = document.getElementById('explore-pixlynote-content');
+      const panel = document.getElementById('explore-tiktok-panel');
+      const bPix = document.getElementById('explore-pill-pixlynote');
+      const bTik = document.getElementById('explore-pill-tiktok');
+      const onTik = src === 'tiktok';
+      if (bPix) { bPix.className = onTik ? EXPLORE_PILL_OFF : EXPLORE_PILL_ON; bPix.setAttribute('aria-pressed', onTik ? 'false' : 'true'); }
+      if (bTik) { bTik.className = onTik ? EXPLORE_PILL_ON : EXPLORE_PILL_OFF; bTik.setAttribute('aria-pressed', onTik ? 'true' : 'false'); }
+      if (pix) { pix.classList.toggle('hidden', onTik); pix.style.display = onTik ? 'none' : ''; }
+      if (panel) { panel.classList.toggle('hidden', !onTik); panel.style.display = onTik ? 'block' : 'none'; }
+      hideExploreComingSoon();
+      if (onTik) { loadTikTokFeed(false); renderTikTokFeed(); }
+      else { const l = document.getElementById('explore-tiktok-list'); if (l) l.innerHTML = ''; }  // drops the players so nothing keeps playing
+    }
+    window.setExploreSource = setExploreSource;
+
+    function hideExploreComingSoon() {
+      const el = document.getElementById('explore-coming-soon');
+      if (_exploreSoonTimer) { clearTimeout(_exploreSoonTimer); _exploreSoonTimer = null; }
+      if (el) { el.classList.add('hidden'); el.textContent = ''; }
+    }
+    function showExploreComingSoon(name) {
+      const el = document.getElementById('explore-coming-soon');
+      if (!el) return;
+      el.textContent = name + ' is coming soon.';
+      el.classList.remove('hidden');
+      if (_exploreSoonTimer) clearTimeout(_exploreSoonTimer);
+      _exploreSoonTimer = setTimeout(hideExploreComingSoon, 2800);
+    }
+
+    function initExploreSourcePills() {
+      const row = document.getElementById('explore-source-row');
+      if (!row || row.dataset.bound === '1') return;
+      row.dataset.bound = '1';
+      row.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-explore-source]');
+        if (!b) return;
+        const src = b.getAttribute('data-explore-source');
+        if (src === 'pixlynote' || src === 'tiktok') setExploreSource(src);
+        else showExploreComingSoon(EXPLORE_SOON_NAMES[src] || 'This');
+      });
+      // When Explore is hidden (another tab opens) stop any playing video; bring the players back when it returns.
+      const panel = document.getElementById('explore-tiktok-panel');
+      if (panel && 'IntersectionObserver' in window) {
+        new IntersectionObserver(() => {
+          const l = document.getElementById('explore-tiktok-list');
+          if (!l || state.exploreSource !== 'tiktok') return;
+          const shown = panel.offsetParent !== null || panel.getClientRects().length > 0;
+          if (!shown && l.querySelector('iframe')) l.innerHTML = '';
+          else if (shown && !l.querySelector('iframe')) { loadTikTokFeed(false); renderTikTokFeed(); }
+        }).observe(panel);
+      }
+    }
+    window.initExploreSourcePills = initExploreSourcePills;
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initExploreSourcePills);
+    else initExploreSourcePills();
+
+    // TikTok's player reports a video that is gone (error 1001) by postMessage; swap that card's player for a plain note.
+    window.addEventListener('message', (ev) => {
+      if (ev.origin !== 'https://www.tiktok.com') return;
+      const d = ev.data;
+      if (!d || typeof d !== 'object' || d.type !== 'onPlayerError') return;
+      const val = d.value;
+      const code = val && typeof val === 'object' ? (val.errorCode != null ? val.errorCode : val.code) : val;
+      const type = val && typeof val === 'object' ? val.errorType : '';
+      if (Number(code) !== 1001 && type !== 'INVALID_VIDEO') return;
+      document.querySelectorAll('#explore-tiktok-list iframe.explore-tiktok-frame').forEach((fr) => {
+        if (fr.contentWindow !== ev.source) return;
+        const wrap = fr.closest('.explore-tiktok-frame-wrap');
+        if (wrap) wrap.innerHTML = `<div class="explore-tiktok-gone" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;text-align:center"><span class="text-xs text-neutral-500">This TikTok video isn't available anymore.</span></div>`;
+      });
+    });
+
     function renderExplore(filterQuery = '') {
       filterQuery = String(filterQuery || '');
       const q = filterQuery.toLowerCase().trim();
@@ -20869,6 +22215,8 @@ function syncLikedStateToPosts() {
         postModalEl.classList.add('hidden');
         postModalEl.style.display = 'none';
         postModalEl.removeAttribute('data-post-id');
+        postModalEl.removeAttribute('data-viewer');
+        if (typeof clearPostLinkFromUrl === 'function') clearPostLinkFromUrl();
         if (typeof pixlyPaintAiLabels === 'function') { try { pixlyPaintAiLabels(); } catch (e) {} }
       }
       state.currentModalPostId = null;
@@ -21010,6 +22358,7 @@ function syncLikedStateToPosts() {
         if (svg) svg.classList.add('animate-spin');
         setTimeout(() => { if (svg) svg.classList.remove('animate-spin'); }, 600);
       }
+      if (state.exploreSource === 'tiktok' && typeof loadTikTokFeed === 'function') loadTikTokFeed(true);
       repopulateExploreContent();
       if (typeof window.refreshExploreRealData === 'function') window.refreshExploreRealData();
       const currentQuery = document.getElementById('explore-search-input') ? document.getElementById('explore-search-input').value : '';
@@ -22637,7 +23986,9 @@ function syncLikedStateToPosts() {
 
         const currentUsername = (state.currentUser.username || 'bradley_hansen').replace(/^@/, '');
         const currentFullName = (typeof currentPublicAuthorName === 'function') ? (currentPublicAuthorName() || state.currentUser.fullName || 'Bradley Hansen') : (state.currentUser.fullName || 'Bradley Hansen');
-        const currentAvatar = state.currentUser.avatar || (PRESET_IMAGES && PRESET_IMAGES[0] ? PRESET_IMAGES[0].path : '');
+        const currentAvatar = (typeof resolveOwnerAvatarForNewPost === 'function')
+          ? resolveOwnerAvatarForNewPost()
+          : ((state.currentUser && state.currentUser.avatar) || '');
 
         // Anti-duplicate protection: prevent duplicate post created within 2500ms
         const now = Date.now();
@@ -25916,21 +27267,105 @@ function syncLikedStateToPosts() {
     }
     window.getCreatorInfo = getCreatorInfo;
 
-    // Guaranteed helper to retrieve accurate post author avatar
+    // Live photo from the author's current cloud/profile cache (not a stock placeholder).
+    function liveAuthorAvatar(username) {
+      const u = (typeof normalizeUsername === 'function') ? normalizeUsername(username || '') : String(username || '').toLowerCase().replace(/^@/, '');
+      if (!u) return '';
+      try {
+        const rc = window._remoteUserProfilesCache && window._remoteUserProfilesCache[u];
+        const fromCache = rc && (rc.avatar || rc.photoURL);
+        if (fromCache && (typeof isPlaceholderAuthorAvatar === 'function' ? !isPlaceholderAuthorAvatar(fromCache) : !!fromCache)) return fromCache;
+        const dir = window._exploreUserDir;
+        const rec = dir && dir.users && (typeof dir.users.get === 'function' ? dir.users.get(u) : dir.users[u]);
+        const fromDir = rec && (rec.avatar || rec.photoURL);
+        if (fromDir && (typeof isPlaceholderAuthorAvatar === 'function' ? !isPlaceholderAuthorAvatar(fromDir) : !!fromDir)) return fromDir;
+      } catch (e) {}
+      return '';
+    }
+    window.liveAuthorAvatar = liveAuthorAvatar;
+
+    // Owner photo to stamp on a new post (including Privileged Access). Never a stock preset or blank.
+    function resolveOwnerAvatarForNewPost() {
+      const u = (typeof normalizeUsername === 'function')
+        ? normalizeUsername((state.currentUser && state.currentUser.username) || '')
+        : String((state.currentUser && state.currentUser.username) || '').toLowerCase().replace(/^@/, '');
+      if (state.currentUser && (typeof isPlaceholderAuthorAvatar === 'function' ? !isPlaceholderAuthorAvatar(state.currentUser.avatar) : !!(state.currentUser.avatar))) {
+        return state.currentUser.avatar;
+      }
+      const live = liveAuthorAvatar(u);
+      if (live) return live;
+      try {
+        const stored = localStorage.getItem('pixly_account_' + u);
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (parsed && (typeof isPlaceholderAuthorAvatar === 'function' ? !isPlaceholderAuthorAvatar(parsed.avatar) : !!parsed.avatar)) return parsed.avatar;
+        }
+        const accts = JSON.parse(localStorage.getItem('pixly_accounts') || '{}');
+        if (accts[u] && (typeof isPlaceholderAuthorAvatar === 'function' ? !isPlaceholderAuthorAvatar(accts[u].avatar) : !!accts[u].avatar)) return accts[u].avatar;
+      } catch (e) {}
+      return '';
+    }
+    window.resolveOwnerAvatarForNewPost = resolveOwnerAvatarForNewPost;
+
+    function scheduleAuthorAvatarHydration(username) {
+      const u = (typeof normalizeUsername === 'function') ? normalizeUsername(username || '') : String(username || '').toLowerCase().replace(/^@/, '');
+      if (!u) return;
+      window._authorAvatarHydrateRequested = window._authorAvatarHydrateRequested || {};
+      if (window._authorAvatarHydrateRequested[u]) return;
+      if (liveAuthorAvatar(u)) return;
+      window._authorAvatarHydrateRequested[u] = true;
+      try {
+        if (typeof loadExploreUserDirectory === 'function') {
+          Promise.resolve(loadExploreUserDirectory()).then(function () {
+            if (!liveAuthorAvatar(u)) return;
+            if (typeof renderFeed === 'function') renderFeed();
+            if (typeof renderProfile === 'function') renderProfile();
+            if (typeof renderLikes === 'function') renderLikes();
+            if (state.currentModalPostId && typeof openPostDetailModal === 'function') openPostDetailModal(state.currentModalPostId);
+          }).catch(function () {});
+        }
+      } catch (e) {}
+    }
+
+    // Prefer the author's current profile photo, then the photo stamped on the post.
+    // Stock community illustrations (including the blue "surf" placeholder) must not
+    // hide a real photo, which is what happened on Privileged Access posts in the feed.
     function getPostAuthorAvatar(post) {
       if (!post) return BRADLEY_AVATAR_IMAGE;
       const authorClean = normalizeUsername(post.author || '');
       const curU = normalizeUsername(state.currentUser && state.currentUser.username ? state.currentUser.username : '');
+      const isPh = (typeof isPlaceholderAuthorAvatar === 'function') ? isPlaceholderAuthorAvatar : function (a) {
+        return !(typeof a === 'string' && a.length > 20 && a !== 'undefined');
+      };
 
-      // 1. If author is active logged-in user, return active avatar
-      if (curU && authorClean === curU && state.currentUser.avatar) {
+      // 1. If author is the active logged-in user and they have a real photo, use it
+      if (curU && authorClean === curU && state.currentUser.avatar && !isPh(state.currentUser.avatar)) {
         return state.currentUser.avatar;
       }
 
-      // 2. Specific brand accounts
+      // 2. Author's current cloud/profile photo (heals older posts when they change it)
+      const live = liveAuthorAvatar(authorClean);
+      if (live) return live;
+
+      // 3. Registered accounts in storage, only when the stored photo is real
+      try {
+        const stored = localStorage.getItem('pixly_account_' + authorClean);
+        if (stored) {
+          const parsedAcc = JSON.parse(stored);
+          if (parsedAcc && parsedAcc.avatar && !isPh(parsedAcc.avatar)) return parsedAcc.avatar;
+        }
+      } catch(e) {}
+
+      // 4. Photo stamped on the post
+      if (post.authorAvatar && !isPh(post.authorAvatar)) {
+        scheduleAuthorAvatarHydration(authorClean);
+        return post.authorAvatar;
+      }
+
+      // 5. Specific brand accounts (baked photos) when nothing live or stamped is usable
       if (authorClean === 'bradley_hansen') {
         const bradSaved = localStorage.getItem('pixly_avatar');
-        if (bradSaved) return bradSaved;
+        if (bradSaved && !isPh(bradSaved)) return bradSaved;
         return BRADLEY_AVATAR_IMAGE;
       }
       if (authorClean === 'pixlynote') {
@@ -25940,26 +27375,13 @@ function syncLikedStateToPosts() {
         return DIGITAL_ASSET_PRO_AVATAR;
       }
 
-      // 3. Registered accounts in storage
-      try {
-        const stored = localStorage.getItem('pixly_account_' + authorClean);
-        if (stored) {
-          const parsedAcc = JSON.parse(stored);
-          if (parsedAcc && parsedAcc.avatar) return parsedAcc.avatar;
-        }
-      } catch(e) {}
-
-      // 4. Creator directory lookup
+      // 6. Creator directory — only a real photo, not a stock community illustration
       const info = getCreatorInfo(authorClean);
-      if (info && info.avatar) {
+      if (info && info.avatar && !isPh(info.avatar)) {
         return info.avatar;
       }
 
-      // 5. Post explicit authorAvatar if valid
-      if (post.authorAvatar && typeof post.authorAvatar === 'string' && post.authorAvatar.length > 20 && !post.authorAvatar.includes('Lake Moraine') && !post.authorAvatar.includes('banff') && !post.authorAvatar.includes('unsplash.com/photo-1506744038136')) {
-        return post.authorAvatar;
-      }
-
+      scheduleAuthorAvatarHydration(authorClean);
       return COMMUNITY_IMAGES[0];
     }
     window.getPostAuthorAvatar = getPostAuthorAvatar;
@@ -27063,9 +28485,10 @@ function syncLikedStateToPosts() {
         businessVerificationLegacyExempt: false,
         profileLabel: ''
       };
-      function assign(d) {
+      function assign(d, fromLiveUserDoc) {
         if (!d) return;
         if (d.profileLabel !== undefined) flags.profileLabel = d.profileLabel || '';
+        else if (fromLiveUserDoc) flags.profileLabel = '';
         if (d.isVerified !== undefined) flags.isVerified = d.isVerified === true;
         if (d.isPlus !== undefined) flags.isPlus = d.isPlus === true;
         if (d.isBusinessPlus !== undefined) flags.isBusinessPlus = d.isBusinessPlus === true;
@@ -27079,12 +28502,13 @@ function syncLikedStateToPosts() {
       }
       if (cleanU) {
         // Weak default from the caller (may be a stale post/comment), then live user docs overwrite.
+        // A live doc that omits profileLabel means None — do not keep a stale Fan value from src or cache.
         assign(src);
-        assign(window._exploreUserDir && window._exploreUserDir.users && window._exploreUserDir.users.get(cleanU));
-        assign(window._remoteUserProfilesCache && window._remoteUserProfilesCache[cleanU]);
-        if (window._viewedConn && window._viewedConn.user === cleanU) assign(window._viewedConn.doc);
+        assign(window._exploreUserDir && window._exploreUserDir.users && window._exploreUserDir.users.get(cleanU), true);
+        assign(window._remoteUserProfilesCache && window._remoteUserProfilesCache[cleanU], true);
+        if (window._viewedConn && window._viewedConn.user === cleanU) assign(window._viewedConn.doc, true);
         if (typeof getCreatorInfo === 'function') assign(getCreatorInfo(cleanU));
-        if (state.currentUser && normalizeUsername(state.currentUser.username) === cleanU) assign(state.currentUser);
+        if (state.currentUser && normalizeUsername(state.currentUser.username) === cleanU) assign(state.currentUser, true);
       }
       return flags;
     }
@@ -27309,8 +28733,11 @@ function syncLikedStateToPosts() {
       Object.keys(fields).forEach((k) => { state.currentUser[k] = fields[k]; });
       try {
         const u = (typeof normalizeUsername === 'function') ? normalizeUsername(state.currentUser.username) : String(state.currentUser.username || '').toLowerCase();
-        localStorage.setItem('pixlynote_user_' + u, JSON.stringify(state.currentUser));
-        if (u === 'bradley_hansen') localStorage.setItem('pixlynote_user', JSON.stringify(state.currentUser));
+        const rec = Object.assign({}, state.currentUser);
+        const recU = (typeof normalizeUsername === 'function') ? normalizeUsername(rec.username || u) : String(rec.username || u || '').toLowerCase();
+        if (recU !== u) delete rec.profileLabel;
+        localStorage.setItem('pixlynote_user_' + u, JSON.stringify(rec));
+        if (u === 'bradley_hansen') localStorage.setItem('pixlynote_user', JSON.stringify(rec));
       } catch (e) {}
       if (typeof persistState === 'function') { try { persistState(); } catch (e) {} }
     }
@@ -28123,36 +29550,78 @@ function syncLikedStateToPosts() {
     }
     function hydrateViewedAccountFromCloud(cleanU, renderCreatorNotes) {
       if (!cleanU) return;
-      const stillViewing = () => state.viewedCreator && normalizeUsername(state.viewedCreator.username) === cleanU;
+      const myGen = ++_profileLookupGen;
+      const stillViewing = () => myGen === _profileLookupGen && state.viewedCreator && normalizeUsername(state.viewedCreator.username) === cleanU;
+      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const inUrlLookup = () => {
+        const tab = document.getElementById('tab-user-profile');
+        return !!(tab && tab.getAttribute('data-profile-lookup') === 'loading');
+      };
+      const mark = (mode) => {
+        // Only replace a cold /@username lookup. An in-app profile already on screen
+        // (local or seed data, no cloud doc) must stay visible.
+        if (!inUrlLookup()) return;
+        if (typeof setUserProfileLookupStatus === 'function') setUserProfileLookupStatus(cleanU, mode);
+        else if (mode === 'missing' && typeof showUserProfileNotFound === 'function') showUserProfileNotFound(cleanU);
+      };
       const run = async () => {
         if (!stillViewing()) return;
-        if (!window.firebase || !window.firebase.db) return;
+        if (!window.firebase || !window.firebase.db || !window.firebase.getDoc || !window.firebase.doc) {
+          mark('error');
+          return;
+        }
         const { db, doc, getDoc, getDocs, collection, query, where } = window.firebase;
         let userData = null;
-        try {
-          if (getDoc && doc) {
+        let resolved = false;
+        let lastErr = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          if (!stillViewing()) return;
+          try {
             const snap = await getDoc(doc(db, 'users', cleanU));
+            lastErr = null;
             if (!stillViewing()) return;
-            if (snap && snap.exists()) {
-              const d = snap.data() || {};
-              userData = d;
-              if (d.deactivated === true) {
-                if (d.scheduledDeletionAt && Date.now() >= d.scheduledDeletionAt) {
-                  permanentlyDeleteAccount(cleanU);
-                  showToast(`@${cleanU} has been permanently deleted.`);
-                  if (typeof closeUserProfileModal === 'function') closeUserProfileModal();
-                  return;
-                }
-                showToast(`@${cleanU}'s account is currently deactivated.`);
-                if (typeof closeUserProfileModal === 'function') closeUserProfileModal();
+            if (!snap || !snap.exists()) {
+              mark('missing');
+              resolved = true;
+              break;
+            }
+            const d = snap.data() || {};
+            userData = d;
+            if (d.deactivated === true) {
+              if (d.scheduledDeletionAt && Date.now() >= d.scheduledDeletionAt) {
+                if (typeof permanentlyDeleteAccount === 'function') permanentlyDeleteAccount(cleanU);
+                if (typeof showToast === 'function') showToast(`@${cleanU} has been permanently deleted.`);
+                mark('unavailable');
                 return;
               }
-              window._remoteUserProfilesCache = window._remoteUserProfilesCache || {};
-              window._remoteUserProfilesCache[cleanU] = d;
-              if (typeof applyViewedProfileDoc === 'function') applyViewedProfileDoc(cleanU, d);
+              if (!viewerCanSeeDeactivatedProfile()) {
+                if (typeof showToast === 'function') showToast(`@${cleanU}'s account is currently deactivated.`);
+                mark('unavailable');
+                return;
+              }
+              if (typeof showToast === 'function') showToast(`@${cleanU}'s account is disabled and hidden from the public.`);
             }
+            window._remoteUserProfilesCache = window._remoteUserProfilesCache || {};
+            window._remoteUserProfilesCache[cleanU] = d;
+            const wasMissing = !!(document.getElementById('tab-user-profile') && document.getElementById('tab-user-profile').classList.contains('profile-not-found'));
+            if (wasMissing && typeof viewUserProfile === 'function') {
+              viewUserProfile(cleanU, state.previousTab || '');
+              return;
+            }
+            if (typeof applyViewedProfileDoc === 'function') applyViewedProfileDoc(cleanU, d);
+            resolved = true;
+            break;
+          } catch (e) {
+            lastErr = e;
+            await wait(400 * (attempt + 1));
           }
-        } catch (e) {}
+        }
+        if (!stillViewing()) return;
+        if (lastErr && !resolved) {
+          mark('error');
+          return;
+        }
+        if (!userData) return;
         let collectionPosts = [];
         try {
           if (getDocs && collection && query && where) {
@@ -28176,17 +29645,28 @@ function syncLikedStateToPosts() {
           renderCreatorNotes(userData && Array.isArray(userData.notes) ? userData.notes : null);
         }
       };
-      if (window.firebaseReady && window.firebase) {
-        run();
+      const start = () => { if (stillViewing()) run(); };
+      if (window.firebaseReady && window.firebase && window.firebase.db) {
+        start();
       } else if (typeof whenFirebaseReady === 'function') {
-        whenFirebaseReady(() => { if (stillViewing()) run(); });
+        whenFirebaseReady(start);
+        setTimeout(function () {
+          if (!stillViewing()) return;
+          if (!(window.firebaseReady && window.firebase && window.firebase.db)) mark('error');
+        }, 12000);
+      } else {
+        mark('error');
       }
     }
 
-    function viewUserProfile(username, fromTab = '') {
+    function viewUserProfile(username, fromTab = '', opts) {
       if (!username) return;
-      const cleanU = (username || '').toLowerCase().replace(/^@/, '');
-      
+      opts = opts || {};
+      const cleanU = (typeof normalizeUsername === 'function')
+        ? normalizeUsername(username)
+        : (username || '').toLowerCase().replace(/^@/, '');
+      const fromUrl = !!opts.fromUrl;
+
       if (fromTab) {
         state.previousTab = fromTab;
       } else if (state.activeTab && state.activeTab !== 'user-profile') {
@@ -28208,10 +29688,25 @@ function syncLikedStateToPosts() {
 
       if (state.isLoggedIn && state.currentUser && state.currentUser.username && state.currentUser.username.toLowerCase() === cleanU) {
         closeFollowingModal();
+        if (typeof hideUserProfileNotFound === 'function') hideUserProfileNotFound();
         switchMainTab('profile');
         return;
       }
 
+      if (fromUrl && typeof isLocallyKnownProfileUsername === 'function' && !isLocallyKnownProfileUsername(cleanU)) {
+        closeFollowingModal();
+        state.viewedCreator = { username: cleanU };
+        if (typeof setUserProfileLookupStatus === 'function') setUserProfileLookupStatus(cleanU, 'loading');
+        else if (typeof showUserProfileNotFound === 'function') showUserProfileNotFound(cleanU);
+        if (typeof setOwnerAvatarEditorVisible === 'function') setOwnerAvatarEditorVisible(false);
+        switchMainTab('user-profile');
+        if (typeof hydrateViewedAccountFromCloud === 'function') {
+          hydrateViewedAccountFromCloud(cleanU, function () {});
+        }
+        return;
+      }
+
+      if (typeof hideUserProfileNotFound === 'function') hideUserProfileNotFound();
       if (typeof setOwnerAvatarEditorVisible === 'function') setOwnerAvatarEditorVisible(false);
       const creator = getCreatorInfo(cleanU);
       state.viewedCreator = creator;
@@ -29590,6 +31085,7 @@ function syncLikedStateToPosts() {
       if (loginPwInp) loginPwInp.value = '';
 
       state.isLoggedIn = false;
+      try { if (state.currentUser) state.currentUser.profileLabel = ''; } catch (eLbl) {}
       try { if (typeof updateGeminiCaptionButtonVisibility === 'function') updateGeminiCaptionButtonVisibility(); } catch (eCap) {}
       try { if (typeof updatePixlySeo === 'function') updatePixlySeo(); } catch (eSeo) {}
       const authView = document.getElementById('auth-view');
@@ -30989,9 +32485,14 @@ function syncLikedStateToPosts() {
       try { if (typeof renderFeed === 'function') renderFeed(); } catch (e) {}
       try { if (typeof renderNotes === 'function') renderNotes(); } catch (e) {}
     }
+    function profileLabelHistoryText(k) {
+      const n = normalizeProfileLabel(k);
+      return n ? PROFILE_LABEL_TEXT[n] : 'None';
+    }
     async function saveProfileLabel(value) {
       const next = normalizeProfileLabel(value);
       const curU = normalizeUsername((state.currentUser && state.currentUser.username) || '');
+      const prevLabel = normalizeProfileLabel(state.currentUser && state.currentUser.profileLabel);
       const fail = function (msg) {
         paintProfileLabelChoices(state.currentUser && state.currentUser.profileLabel, false);
         setProfileLabelMsg(msg, 'error');
@@ -31024,12 +32525,19 @@ function syncLikedStateToPosts() {
       if (normalizeUsername((state.currentUser && state.currentUser.username) || '') !== curU) return ok;
       if (!ok) return fail('Profile label not saved. Check your connection and try again.');
       state.currentUser.profileLabel = next;
-      if (window._remoteUserProfilesCache && window._remoteUserProfilesCache[curU]) window._remoteUserProfilesCache[curU].profileLabel = next;
+      window._remoteUserProfilesCache = window._remoteUserProfilesCache || {};
+      window._remoteUserProfilesCache[curU] = Object.assign({}, window._remoteUserProfilesCache[curU] || {}, { username: curU, profileLabel: next });
       const dirRec = window._exploreUserDir && window._exploreUserDir.users && window._exploreUserDir.users.get && window._exploreUserDir.users.get(curU);
       if (dirRec) dirRec.profileLabel = next;
+      let histOk = true;
+      if (prevLabel !== next && typeof recordProfileHistory === 'function') {
+        try {
+          histOk = !!(await recordProfileHistory(curU, [{ field: 'profileLabel', from: profileLabelHistoryText(prevLabel), to: profileLabelHistoryText(next), at: Date.now() }]));
+        } catch (eHist) { histOk = false; }
+      }
       paintProfileLabelChoices(next, false);
-      setProfileLabelMsg('Saved', 'ok');
-      if (typeof showToast === 'function') showToast('Profile label saved');
+      setProfileLabelMsg(histOk ? 'Saved' : "Saved, but it couldn't be saved to Profile History.", 'ok');
+      if (typeof showToast === 'function') showToast(histOk ? 'Profile label saved' : "Profile label saved. It couldn't be saved to Profile History.");
       refreshProfileLabelSurfaces();
       return true;
     }
@@ -31151,7 +32659,7 @@ function syncLikedStateToPosts() {
     // ---- Profile History: profileHistory/{username} = { username, updatedAt, fields: { name:[{from,to,at}], ... } } ----
     // Kept in its own small doc (not users/{u}, which is already large for some accounts). Newest first, 20 per field.
     // 'status' = Public / Private account changes (recorded by setAccountPrivacy).
-    const PROFILE_HISTORY_FIELDS = ['name', 'username', 'email', 'phone', 'bio', 'website', 'status', 'google'];
+    const PROFILE_HISTORY_FIELDS = ['name', 'username', 'email', 'phone', 'bio', 'website', 'status', 'google', 'profileLabel'];
     const PROFILE_HISTORY_CAP = 20;
     const PROFILE_HISTORY_MAXLEN = 500;
     function normalizeProfileHistory(raw) {
@@ -31296,7 +32804,15 @@ function syncLikedStateToPosts() {
         list.appendChild(empty);
         return;
       }
-      const show = (v) => v === '' ? (field === 'google' ? '(not linked)' : '(empty)') : (field === 'username' ? '@' + v : v);
+      const show = (v) => {
+        if (field === 'profileLabel') {
+          const k = (typeof normalizeProfileLabel === 'function') ? normalizeProfileLabel(v) : String(v || '').trim().toLowerCase();
+          if (v === 'None' || v === '') return 'None';
+          if (typeof PROFILE_LABEL_TEXT !== 'undefined' && PROFILE_LABEL_TEXT[k]) return PROFILE_LABEL_TEXT[k];
+          return String(v == null ? '' : v);
+        }
+        return v === '' ? (field === 'google' ? '(not linked)' : '(empty)') : (field === 'username' ? '@' + v : v);
+      };
       entries.forEach(e => {
         const row = document.createElement('div');
         row.className = 'ac-history-entry px-4 py-3 space-y-1';
@@ -36743,6 +38259,7 @@ function syncLikedStateToPosts() {
         } catch(e) {}
       }
       state.isLoggedIn = false;
+      try { if (state.currentUser) state.currentUser.profileLabel = ''; } catch (eLbl) {}
       try { if (typeof updateGeminiCaptionButtonVisibility === 'function') updateGeminiCaptionButtonVisibility(); } catch (eCap) {}
       try { if (typeof updatePixlySeo === 'function') updatePixlySeo(); } catch (eSeo) {}
       try {
@@ -36859,6 +38376,8 @@ function syncLikedStateToPosts() {
           if (savedU && typeof performLogin === 'function') performLogin(savedU);
         }
       } catch (e) {}
+      try { if (typeof openSharedProfileFromUrl === 'function') openSharedProfileFromUrl(); } catch (eProf) {}
+      try { if (typeof openSharedPostFromUrl === 'function') openSharedPostFromUrl(); } catch (ePost) {}
       try {
         const authView = document.getElementById('auth-view');
         const mainView = document.getElementById('main-view');
@@ -37736,9 +39255,8 @@ function syncLikedStateToPosts() {
         const btnShareUserProfile = document.getElementById('btn-share-user-profile');
         if (btnShareUserProfile) {
           btnShareUserProfile.addEventListener('click', () => {
-            const u = state.viewedCreator ? state.viewedCreator.username : 'creator';
-            const url = buildProfileShareUrl(u);
-            copyToClipboard(url, 'Profile link copied: ' + url.replace(/^https:\/\//, ''));
+            const u = state.viewedCreator ? state.viewedCreator.username : '';
+            if (typeof openShareProfilePopover === 'function') openShareProfilePopover(u, btnShareUserProfile);
           });
         }
 
@@ -41208,22 +42726,20 @@ function syncLikedStateToPosts() {
         bind('btn-cancel-edit-profile', 'click', closeEditProfileModal);
         bind('btn-profile-pic', 'click', () => openStoryViewer(0));
         bind('btn-share-profile', 'click', () => {
-          const url = buildProfileShareUrl(state.currentUser && state.currentUser.username);
-          if (navigator.share) {
-            navigator.share({
-              title: `${state.currentUser.fullName} (@${state.currentUser.username}) on Pixlynote`,
-              text: `Check out @${state.currentUser.username} on Pixlynote!`,
-              url
-            }).catch(() => {});
-          } else {
-            try {
-              navigator.clipboard.writeText(url);
-              showToast('Profile link copied to clipboard!');
-            } catch(e) {
-              showToast('Profile link: ' + url.replace(/^https:\/\//, ''));
-            }
-          }
+          const u = state.currentUser && state.currentUser.username;
+          const btn = document.getElementById('btn-share-profile');
+          if (typeof openShareProfilePopover === 'function') openShareProfilePopover(u, btn);
         });
+        bind('btn-share-profile-close', 'click', () => { if (typeof closeShareProfilePopover === 'function') closeShareProfilePopover(); });
+        bind('share-profile-backdrop', 'click', () => { if (typeof closeShareProfilePopover === 'function') closeShareProfilePopover(); });
+        bind('btn-share-profile-copy-field', 'click', () => { if (typeof copyShareProfileLink === 'function') copyShareProfileLink(); });
+        bind('btn-share-profile-copy-link', 'click', () => { if (typeof shareProfileVia === 'function') shareProfileVia('copy'); });
+        bind('btn-share-profile-messages', 'click', () => { if (typeof shareProfileVia === 'function') shareProfileVia('sms'); });
+        bind('btn-share-profile-x', 'click', () => { if (typeof shareProfileVia === 'function') shareProfileVia('x'); });
+        bind('btn-share-profile-facebook', 'click', () => { if (typeof shareProfileVia === 'function') shareProfileVia('facebook'); });
+        bind('btn-share-profile-email', 'click', () => { if (typeof shareProfileVia === 'function') shareProfileVia('email'); });
+        bind('btn-share-profile-whatsapp', 'click', () => { if (typeof shareProfileVia === 'function') shareProfileVia('whatsapp'); });
+        bind('btn-share-profile-native', 'click', () => { if (typeof shareProfileViaNative === 'function') shareProfileViaNative(); });
 
         // Highlight story launches
         document.querySelectorAll('.highlight-item').forEach((hItem, hIdx) => {
@@ -41637,7 +43153,33 @@ function syncLikedStateToPosts() {
         bind('btn-confirm-delete-note', 'click', (e) => { if (e) e.preventDefault(); confirmDeleteNoteConfirm(); });
         const delNoteConfirmModal = document.getElementById('modal-delete-note-confirm');
         if (delNoteConfirmModal) delNoteConfirmModal.addEventListener('click', (e) => { if (e.target === delNoteConfirmModal) cancelDeleteNoteConfirm(); });
+        bind('btn-cancel-delete-comment', 'click', (e) => { if (e) e.preventDefault(); cancelDeleteProfileReplyConfirm(); });
+        bind('btn-confirm-delete-comment', 'click', (e) => { if (e) e.preventDefault(); confirmDeleteProfileReplyConfirm(); });
+        const delCommentConfirmModal = document.getElementById('modal-delete-comment-confirm');
+        if (delCommentConfirmModal) delCommentConfirmModal.addEventListener('click', (e) => { if (e.target === delCommentConfirmModal) cancelDeleteProfileReplyConfirm(); });
         bind('btn-close-post-modal', 'click', closePostDetailModal);
+        bind('btn-modal-signed-out-signin', 'click', function () {
+          if (state.isLoggedIn) return;
+          const pid = (typeof postLinkId === 'function' && postLinkId()) || String(state.currentModalPostId || '');
+          closePostDetailModal();
+          if (typeof setAuthMode === 'function') setAuthMode('login');
+          // After they sign in, bring them back to the post they came for.
+          let n = 0;
+          const t = setInterval(function () {
+            n++;
+            if (state.isLoggedIn) {
+              clearInterval(t);
+              setTimeout(function () {
+                try {
+                  const u = new URL(window.location.href);
+                  u.searchParams.set('post', pid);
+                  window.history.replaceState(window.history.state, document.title, u.pathname + u.search + u.hash);
+                  openSharedPostFromUrl();
+                } catch (e) {}
+              }, 800);
+            } else if (n > 600) clearInterval(t);
+          }, 500);
+        });
         const modal = document.getElementById('modal-post-detail');
         if (modal) modal.addEventListener('click', (e) => { if (e.target.id === 'modal-post-detail') closePostDetailModal(); });
 
@@ -46638,7 +48180,8 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       var p = '';
       try { p = String(window.location.pathname || ''); } catch (e) { return false; }
       p = p.replace(/\/index\.html$/i, '').replace(/\/+$/, '') || '/';
-      return p === '/' || p === '/terms' || p === '/privacy' || p === '/terms.html' || p === '/privacy.html';
+      const isProfile = /^\/@[^/]+(?:\/note\/[^/]+)?$/.test(p);
+      return p === '/' || p === '/terms' || p === '/privacy' || p === '/terms.html' || p === '/privacy.html' || isProfile;
     }
     function homeUrlKeepingExtraQuery() {
       var qs = '';
@@ -46713,11 +48256,12 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
           modal.classList.add('hidden');
           modal.style.display = 'none';
         }
+        if (typeof applyProfileLocation === 'function') applyProfileLocation();
       }
       try { updatePixlySeo(); } catch (eSeo) {}
     });
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { openLegalFromLocation(); try { updatePixlySeo(); } catch (eSeo) {} });
-    else { openLegalFromLocation(); try { updatePixlySeo(); } catch (eSeo) {} }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { openLegalFromLocation(); if (typeof openSharedProfileFromUrl === 'function') openSharedProfileFromUrl(); try { updatePixlySeo(); } catch (eSeo) {} });
+    else { openLegalFromLocation(); if (typeof openSharedProfileFromUrl === 'function') openSharedProfileFromUrl(); try { updatePixlySeo(); } catch (eSeo) {} }
 
     function bindCancelMembershipUi() {
       if (window._pixlyCancelMembershipBound) return;
@@ -48713,6 +50257,20 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
           <svg class="w-4 h-4 text-neutral-400 group-hover:text-violet-600 group-hover:translate-x-0.5 transition" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
         </button>
 
+        <!-- Archive Option (Archive > Stories) -->
+        <button type="button" id="btn-drawer-archive" onclick="openArchiveModal()" class="w-full flex items-center justify-between p-3.5 rounded-2xl hover:bg-violet-50/70 border border-transparent hover:border-violet-100 transition text-left group cursor-pointer shadow-2xs">
+          <div class="flex items-center space-x-3">
+            <div class="w-10 h-10 rounded-xl bg-orange-100 text-orange-700 flex items-center justify-center font-bold text-lg group-hover:scale-105 transition shadow-2xs">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4"/></svg>
+            </div>
+            <div>
+              <div class="font-bold text-xs text-neutral-900 group-hover:text-violet-800 transition">Archive</div>
+              <div class="text-[10px] text-neutral-500">Your expired stories</div>
+            </div>
+          </div>
+          <svg class="w-4 h-4 text-neutral-400 group-hover:text-violet-600 group-hover:translate-x-0.5 transition" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+        </button>
+
         <!-- Settings and Info Accordion Toggle -->
         <button type="button" onclick="toggleDrawerSettingsInfo()" class="w-full flex items-center justify-between p-3.5 rounded-2xl hover:bg-violet-50/70 border border-transparent hover:border-violet-100 transition text-left group cursor-pointer shadow-2xs">
           <div class="flex items-center space-x-3">
@@ -48802,6 +50360,66 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
 
 
     </div>
+  </div>
+
+  <!-- ========================================================================= -->
+  <!-- ARCHIVE (Archive > Stories): owner-only; stories after their 24 hours are up -->
+  <!-- ========================================================================= -->
+  <div id="modal-archive" role="dialog" aria-modal="true" aria-labelledby="archive-title" class="hidden fixed inset-0 z-[60] bg-white flex-col" style="display: none;">
+    <div class="px-4 py-3.5 border-b border-neutral-100 flex items-center justify-between bg-neutral-50/80 flex-shrink-0">
+      <div class="flex items-center gap-2">
+        <button type="button" id="btn-archive-back" onclick="archiveBack()" class="p-1.5 -ml-1.5 text-neutral-500 hover:text-neutral-800 rounded-full hover:bg-neutral-200/60 transition cursor-pointer" title="Back" aria-label="Back">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
+        </button>
+        <h3 id="archive-title" class="text-sm font-bold text-neutral-900">Archive</h3>
+      </div>
+      <button type="button" id="btn-archive-close" onclick="closeArchiveModal()" class="p-1.5 text-neutral-400 hover:text-neutral-700 rounded-full hover:bg-neutral-200/60 transition cursor-pointer" title="Close" aria-label="Close">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="flex-1 overflow-y-auto p-4 w-full max-w-lg mx-auto">
+      <div id="archive-error" class="hidden mb-3 p-3 rounded-2xl bg-rose-50 border border-rose-100 text-[11px] text-rose-700 flex items-center justify-between gap-2" role="alert">
+        <span>Couldn't load your archive.</span>
+        <button type="button" id="btn-archive-retry" onclick="refreshArchiveStories()" class="font-bold underline cursor-pointer">Try again</button>
+      </div>
+      <div id="archive-view-home" class="space-y-2">
+        <button type="button" id="btn-archive-folder-stories" onclick="openArchiveStoriesFolder()" class="w-full flex items-center justify-between p-3.5 rounded-2xl hover:bg-violet-50/70 border border-neutral-100 hover:border-violet-100 transition text-left group cursor-pointer shadow-2xs">
+          <div class="flex items-center space-x-3">
+            <div class="w-10 h-10 rounded-xl bg-orange-100 text-orange-700 flex items-center justify-center group-hover:scale-105 transition shadow-2xs">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/></svg>
+            </div>
+            <div>
+              <div class="font-bold text-xs text-neutral-900 group-hover:text-violet-800 transition">Stories</div>
+              <div id="archive-stories-count" class="text-[10px] text-neutral-500">0 stories</div>
+            </div>
+          </div>
+          <svg class="w-4 h-4 text-neutral-400 group-hover:text-violet-600 group-hover:translate-x-0.5 transition" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+        </button>
+        <p class="px-1 pt-1 text-[10px] text-neutral-400 leading-relaxed">Stories move here after their 24 hours are up. Only you can see your archive.</p>
+      </div>
+      <div id="archive-view-stories" class="hidden">
+        <div id="archive-stories-loading" class="hidden text-center text-[11px] text-neutral-400 py-6">Loading…</div>
+        <div id="archive-stories-empty" class="hidden text-center py-12 px-4">
+          <div class="text-sm font-bold text-neutral-800">No archived stories yet</div>
+          <div class="mt-1 text-[11px] text-neutral-500 leading-relaxed">When a story you share runs out its 24 hours, it will show up here. Only you can see it.</div>
+        </div>
+        <div id="archive-stories-grid" class="grid grid-cols-3 gap-2.5"></div>
+      </div>
+    </div>
+  </div>
+  <div id="modal-archive-story" role="dialog" aria-modal="true" aria-label="Archived story" class="hidden fixed inset-0 z-[70] bg-black/95 flex-col items-center justify-center" style="display: none;">
+    <div class="absolute top-0 inset-x-0 p-4 flex items-center justify-between">
+      <div id="archive-story-date" class="text-xs font-semibold text-white/90"></div>
+      <button type="button" id="btn-archive-story-close" onclick="closeArchiveStoryViewer()" class="p-1.5 text-white/80 hover:text-white rounded-full hover:bg-white/10 transition cursor-pointer" title="Close" aria-label="Close">
+        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="flex items-center justify-center w-full px-2 gap-1" style="max-height:80vh">
+      <button type="button" id="btn-archive-story-prev" onclick="archiveStoryStep(-1)" class="p-2 text-white/70 hover:text-white cursor-pointer" title="Newer" aria-label="Newer story"><svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg></button>
+      <img id="archive-story-img" alt="Archived story" class="max-h-[78vh] max-w-full rounded-2xl object-contain" style="max-width:min(100%,420px)">
+      <button type="button" id="btn-archive-story-next" onclick="archiveStoryStep(1)" class="p-2 text-white/70 hover:text-white cursor-pointer" title="Older" aria-label="Older story"><svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg></button>
+    </div>
+    <div id="archive-story-caption" class="hidden mt-3 px-6 text-center text-sm text-white/90 max-w-md"></div>
   </div>
 
   <!-- ========================================================================= -->
@@ -49394,6 +51012,20 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
         min-height: 0 !important;
       }
     }
+  </style>
+  <style id="post-link-signed-out-css">
+    /* Signed-out visitor on a shared ?post= link: read-only post viewer. */
+    #modal-post-detail[data-viewer="signed-out"] #post-detail-header-actions,
+    #modal-post-detail[data-viewer="signed-out"] #btn-modal-like,
+    #modal-post-detail[data-viewer="signed-out"] #btn-modal-focus-comment,
+    #modal-post-detail[data-viewer="signed-out"] #btn-modal-dm-share,
+    #modal-post-detail[data-viewer="signed-out"] #modal-pixai-slot,
+    #modal-post-detail[data-viewer="signed-out"] #btn-modal-save,
+    #modal-post-detail[data-viewer="signed-out"] #modal-comment-form,
+    #modal-post-detail[data-viewer="signed-out"] #modal-comments-list button {
+      display: none !important;
+    }
+    #modal-post-detail[data-viewer="signed-out"] #modal-signed-out-bar { display: flex !important; }
   </style>
   <style id="post-viewer-header-fit-css">
     /* Phone post viewer: if avatar + name + badges + Promote/Edit/Delete cannot

@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Page not found — Pixlynote</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="This page does not exist on Pixlynote.">
+  <meta name="robots" content="noindex,nofollow">
+  <link rel="canonical" href="https://pixlynote.com/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Pixlynote">
+  <meta property="og:title" content="Pixlynote">
+  <meta property="og:description" content="Pixlynote is a social photo app for photos, stories, and the people you care about.">
+  <meta property="og:url" content="https://pixlynote.com/">
+  <meta property="og:image" content="https://pixlynote.com/assets/og-image.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Pixlynote">
+  <meta name="twitter:description" content="Pixlynote is a social photo app for photos, stories, and the people you care about.">
+  <meta name="twitter:image" content="https://pixlynote.com/assets/og-image.png">
+  <script>
+    // GitHub Pages has no rewrite rules, so unknown paths (including /@username)
+    // are served as this 404.html with HTTP 404. For public profile and note share
+    // URLs, boot the app without changing the address bar. Other unknown paths
+    // keep a real "Page not found" page.
+    (function () {
+      var path = '';
+      try { path = String(location.pathname || ''); } catch (e) { return; }
+      path = path.replace(/\/index\.html$/i, '');
+      if (!/^\/@[^/]+(?:\/note\/[^/]+)?\/?$/.test(path)) return;
+      try { document.title = 'Pixlynote'; } catch (e2) {}
+      try { document.documentElement.setAttribute('data-pixly-boot-profile', '1'); } catch (e3) {}
+      fetch('/index.html', { credentials: 'same-origin', cache: 'no-cache' })
+        .then(function (res) {
+          if (!res.ok) throw new Error('app-load-failed');
+          return res.text();
+        })
+        .then(function (html) {
+          document.open('text/html', 'replace');
+          document.write(html);
+          document.close();
+        })
+        .catch(function () {
+          var el = document.getElementById('pixly-404-msg');
+          if (el) el.textContent = 'We could not load this profile. Open Pixlynote from the home page and try again.';
+        });
+    })();
+  </script>
+  <style>
+    :root { color-scheme: light; }
+    body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: #fafafa; color: #171717; }
+    main { max-width: 28rem; padding: 2rem 1.5rem; text-align: center; }
+    h1 { font-size: 1.5rem; margin: 0 0 0.5rem; }
+    p { margin: 0 0 1rem; color: #525252; line-height: 1.5; }
+    a { color: #6d28d9; font-weight: 600; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    html[data-pixly-boot-profile] body { visibility: hidden; }
+  </style>
+</head>
+<body>
+  <main id="pixly-404-page">
+    <h1>Page not found</h1>
+    <p id="pixly-404-msg">This page does not exist.</p>
+    <p><a href="/">Go to Pixlynote</a></p>
+  </main>
+</body>
+</html>

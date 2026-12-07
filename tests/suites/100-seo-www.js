@@ -196,16 +196,23 @@ module.exports = {
       }
     },
     {
-      name: 'Failure: unknown app paths still 404 (no catch-all that would index the app)',
+      name: 'Failure: unknown app paths still 404; /@name is a 404 trampoline that boots the app',
       accounts: ['signed-out'],
       async run({ page, a }) {
         const origin = originOf(page);
         const feed = await get(origin + '/feed');
         const explore = await get(origin + '/explore');
         const profile = await get(origin + '/@bradley_hansen');
+        const note = await get(origin + '/@bradley_hansen/note/n1');
         a.equal(feed.status, 404, '/feed stays 404, got ' + feed.status);
         a.equal(explore.status, 404, '/explore stays 404, got ' + explore.status);
-        a.equal(profile.status, 404, '/@bradley_hansen stays 404 (public profile URLs are not routed yet), got ' + profile.status);
+        a.ok(/id="pixly-404-page"/.test(feed.body || '') && /Page not found/.test(feed.body || ''), '/feed is the real not-found page');
+        a.ok(/id="pixly-404-page"/.test(explore.body || ''), '/explore is the real not-found page');
+        a.equal(profile.status, 404, 'GitHub Pages serves /@bradley_hansen as HTTP 404 (custom 404.html), got ' + profile.status);
+        a.ok((profile.body || '').indexOf('data-pixly-boot-profile') !== -1 && (profile.body || '').indexOf("fetch('/index.html'") !== -1,
+          '/@bradley_hansen 404.html includes the profile boot trampoline');
+        a.equal(note.status, 404, '/@user/note/id is also HTTP 404 with the trampoline, got ' + note.status);
+        a.ok((note.body || '').indexOf("fetch('/index.html'") !== -1, '/@user/note/id 404.html includes the same boot trampoline');
         a.ok(!/www\.pixlynote/.test(INDEX.split('</head>')[0]), 'head still has no www canonical');
       }
     }
