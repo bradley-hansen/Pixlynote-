@@ -503,7 +503,10 @@ module.exports = {
           a.equal(new Set(data.posts.map((p) => p.url)).size, data.posts.length, file + ': no duplicates');
           a.ok(data.posts.every((p) => typeof p.title === 'string' && p.title.length > 3), file + ': every post has a caption');
           if (key === 'x') a.ok(data.posts.every((p) => { const m = p.url.match(/^https:\/\/x\.com\/([A-Za-z0-9_]+)\/status\/(\d{18,20})$/); return m && BRANDS.has(m[1].toLowerCase()); }), file + ': only vetted brand accounts, x.com status urls');
-          else a.ok(data.posts.every((p) => /^https:\/\/www\.instagram\.com\/p\/[A-Za-z0-9_-]{8,15}\/$/.test(p.url)), file + ': instagram.com/p/ urls');
+          else {
+            a.ok(data.posts.every((p) => /^https:\/\/www\.instagram\.com\/p\/[A-Za-z0-9_-]{8,15}\/$/.test(p.url)), file + ': instagram.com/p/ urls');
+            a.ok(data.posts.every((p) => BRANDS.has(String(p.username || '').toLowerCase())), file + ': every Instagram post has a vetted brand username');
+          }
         }
         await setup(page, h);
         const st = await stubEmbeds(page);
@@ -515,6 +518,9 @@ module.exports = {
           await page.click('#explore-pill-pixlynote');
           await openTab(page, 'instagram'); await settled(page, 'instagram');
           a.equal(await cardCount(page, 'instagram'), ni, 'the app shows every Instagram post in the shipping file');
+          const igHandles = await page.evaluate(() => Array.from(document.querySelectorAll('#explore-instagram-list .pixly-embed-card')).map((c) => (c.querySelector('a') || {}).textContent || ''));
+          a.ok(igHandles.every((h) => /^@(natgeo|nasa|duolingo|nba)$/.test(h)), 'Instagram cards show @natgeo / @nasa / @duolingo / @nba, not a bare Instagram label (got ' + igHandles.slice(0,4).join(',') + ')');
+          a.ok(!(await listText(page, 'instagram')).split('\n').includes('Instagram'), 'no card falls back to a bare Instagram header');
         } finally { await st.off(); await teardown(page); }
       }
     },
