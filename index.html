@@ -718,6 +718,10 @@
     #btn-note-modal-pixai:hover { color: #0284c7; }
     .hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
     .hide-scrollbar::-webkit-scrollbar { display: none; width: 0; height: 0; }
+    /* Explore source pills: never show a scrollbar, and let the last embed clear the floating bottom nav */
+    #explore-source-row { scrollbar-width: none; -ms-overflow-style: none; }
+    #explore-source-row::-webkit-scrollbar { display: none; width: 0; height: 0; }
+    #explore-tiktok-panel, .explore-embed-panel { margin-bottom: 96px !important; }  /* !important: the space-y-* parent resets child margins */
 
 
     body.privileged-read-only #privileged-readonly-banner { display: block !important; }
@@ -2517,14 +2521,14 @@
           </button>
         </form>
 
-        <!-- Explore source pills: Pixlynote (default) and TikTok work; X, Instagram, Rednote and + say "Coming soon" -->
+        <!-- Explore source pills: Pixlynote (default), X, Instagram and TikTok work; Rednote and + say "Coming soon" -->
         <div class="relative">
           <div id="explore-source-row" role="group" aria-label="Explore sources" class="flex items-center gap-2 overflow-x-auto hide-scrollbar py-0.5" style="-webkit-overflow-scrolling:touch">
             <button type="button" id="explore-pill-pixlynote" data-explore-source="pixlynote" aria-pressed="true" class="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold border transition whitespace-nowrap cursor-pointer bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white border-transparent shadow-xs">
               <img src="pixlynote_icon.png" width="14" height="14" alt="" class="w-3.5 h-3.5 rounded-full object-cover" loading="lazy" decoding="async"><span>Pixlynote</span>
             </button>
             <button type="button" id="explore-pill-x" data-explore-source="x" aria-pressed="false" class="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold border transition whitespace-nowrap cursor-pointer bg-white border-neutral-200 text-neutral-800 hover:bg-neutral-50">
-              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg><span>X</span>
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg><span class="sr-only">X</span>
             </button>
             <button type="button" id="explore-pill-instagram" data-explore-source="instagram" aria-pressed="false" class="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold border transition whitespace-nowrap cursor-pointer bg-white border-neutral-200 text-neutral-800 hover:bg-neutral-50">
               <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="#d62976" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1" fill="#d62976" stroke="none"/></svg><span>Instagram</span>
@@ -2587,6 +2591,16 @@
         <!-- Explore > TikTok panel (shown when the TikTok pill is selected) -->
         <div id="explore-tiktok-panel" class="hidden bg-white border border-neutral-200 rounded-xl p-3 shadow-xs" style="display:none">
           <div id="explore-tiktok-list"></div>
+        </div>
+
+        <!-- Explore > X panel (shown when the X pill is selected) -->
+        <div id="explore-x-panel" class="explore-embed-panel hidden bg-white border border-neutral-200 rounded-xl p-3 shadow-xs" style="display:none">
+          <div id="explore-x-list"></div>
+        </div>
+
+        <!-- Explore > Instagram panel (shown when the Instagram pill is selected) -->
+        <div id="explore-instagram-panel" class="explore-embed-panel hidden bg-white border border-neutral-200 rounded-xl p-3 shadow-xs" style="display:none">
+          <div id="explore-instagram-list"></div>
         </div>
       </section>
 
@@ -2972,7 +2986,7 @@
           <div class="text-xs font-bold text-emerald-800">Delivery Guarantee</div>
           <p id="promote-guarantee-text" class="text-[11px] text-emerald-900 leading-snug mt-0.5"></p>
         </div>
-        <p class="text-[11px] text-neutral-500 leading-snug">Promote buys views only. It never buys likes, comments, or followers. Promoted posts are labeled "Promoted". A view is counted once per person per browser session. All purchases are final: there are no refunds. If the guaranteed views aren't reached in time, the boost keeps running at no extra cost. Payment is handled by Stripe.</p>
+        <p class="text-[11px] text-neutral-500 leading-snug">Promote buys views only. It never buys likes, comments, or followers. Promoted posts are labeled "Promoted". A view is counted once per person per browser session. All purchases are final: there are no refunds. If the guaranteed views aren't reached in time, the boost keeps running at no extra cost. <span id="promote-pay-note">Payment is handled by Stripe.</span></p>
         <p id="promote-error" class="hidden text-xs font-semibold text-rose-700"></p>
         <button type="button" id="btn-promote-checkout" onclick="startPromoteCheckout()" class="w-full py-3 text-sm font-bold text-white rounded-2xl bg-gradient-to-r from-violet-600 to-fuchsia-600 hover:opacity-95 active:scale-[0.99] transition shadow-sm cursor-pointer">Continue to secure checkout · $25</button>
       </div>
@@ -7084,6 +7098,30 @@
           if (user.uid === d.uid) {
             window._pixlyAuthUsername = u; linkUidIndex(u);
             if (window.pixlyOwnerSessions && typeof window.pixlyOwnerSessions.remember === 'function') window.pixlyOwnerSessions.remember(u).catch(function () {});
+          } else if (typeof window.isPrivilegedReadOnly === 'function' && !window.isPrivilegedReadOnly() && typeof window.setPrivilegedReadOnlySession === 'function') {
+            // Delegate Auth on an owner-looking session with no banner: restore Privileged Access
+            // instead of showing a direct login as the target account.
+            var viewer = '';
+            try {
+              var rawPriv = (typeof window.readPrivilegedSessionRaw === 'function') ? window.readPrivilegedSessionRaw() : null;
+              var recPriv = rawPriv ? JSON.parse(rawPriv) : null;
+              if (recPriv && recPriv.viewer) viewer = String(recPriv.viewer).toLowerCase().replace(/^@/, '');
+            } catch (ePriv) {}
+            if (!viewer && window._pixlyAuthUsername && normU(window._pixlyAuthUsername) !== u) viewer = normU(window._pixlyAuthUsername);
+            if (!viewer && typeof window.getSessionAccounts === 'function') {
+              (window.getSessionAccounts() || []).forEach(function (a) {
+                var vu = normU(a && a.username);
+                if (!viewer && vu && vu !== u && typeof window.hasAcceptedPrivilegedAccess === 'function' && window.hasAcceptedPrivilegedAccess(vu, u)) viewer = vu;
+              });
+            }
+            if (!viewer) {
+              var known = (window.pixlyGuard && window.pixlyGuard.knownUids) || {};
+              Object.keys(known).forEach(function (k) {
+                if (!viewer && known[k] && known[k].uid === user.uid && normU(k) !== u) viewer = normU(k);
+              });
+            }
+            var grants = (typeof window.privilegedGrantsFromOwnerDoc === 'function') ? window.privilegedGrantsFromOwnerDoc(d, viewer) : [];
+            window.setPrivilegedReadOnlySession(u, viewer, grants);
           }
           return 'ok';
         }
@@ -13186,7 +13224,7 @@ function syncLikedStateToPosts() {
       },
       activeTab: "feed", // "feed", "profile", "explore"
       exploreSubTab: "posts", // "posts", "notes"
-      exploreSource: "pixlynote", // "pixlynote", "tiktok"
+      exploreSource: "pixlynote", // "pixlynote", "tiktok", "x", "instagram"
       explorePosts: [
         {
           id: 201,
@@ -21714,14 +21752,14 @@ function syncLikedStateToPosts() {
       container.classList.remove('hidden');
     }
 
-    // ---- Explore source pills: Pixlynote (default) and TikTok are live; X, Instagram, Rednote and + say "Coming soon".
+    // ---- Explore source pills: Pixlynote (default), X, Instagram and TikTok are live; Rednote and + say "Coming soon".
     // The TikTok list is a static file (platform-feeds/tiktok.json) of public video ids played by TikTok's official
     // embed player (www.tiktok.com/player/v1/{id}). No TikTok secret is used or needed in the app.
     const TIKTOK_FEED_URLS = ['platform-feeds/tiktok.json', 'https://pixlynote.com/platform-feeds/tiktok.json'];
     const EXPLORE_PILL_BASE = 'shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold border transition whitespace-nowrap cursor-pointer';
     const EXPLORE_PILL_ON = EXPLORE_PILL_BASE + ' bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white border-transparent shadow-xs';
     const EXPLORE_PILL_OFF = EXPLORE_PILL_BASE + ' bg-white border-neutral-200 text-neutral-800 hover:bg-neutral-50';
-    const EXPLORE_SOON_NAMES = { x: 'X', instagram: 'Instagram', rednote: 'Rednote', more: 'More sources' };
+    const EXPLORE_SOON_NAMES = { rednote: 'Rednote', more: 'More sources' };
     window._tiktokFeed = window._tiktokFeed || { status: 'idle', items: [], gen: 0 };
     let _exploreSoonTimer = null;
 
@@ -21807,21 +21845,302 @@ function syncLikedStateToPosts() {
     }
     window.renderTikTokFeed = renderTikTokFeed;
 
+    // ---- Unified embed loader (X and Instagram feeds; TikTok keeps its own player flow above).
+    // Feed files hold curated post URLs. PixlyEmbeds works out the platform from a URL, gets the embed markup
+    // (X: publish.x.com oEmbed, no key; Instagram: the official blockquote snippet, because its oEmbed needs a token),
+    // keeps oEmbed answers in memory + sessionStorage so switching tabs never refetches, loads each platform's widget
+    // script once and only after its pill is first opened, re-runs hydration after every render, and swaps in an
+    // "Open on X / Instagram / TikTok" card when an embed fails, was deleted or is blocked (timeout).
+    const PixlyEmbeds = (() => {
+      const CACHE_KEY = 'pixly_embed_cache_v1';
+      const NAMES = { x: 'X', instagram: 'Instagram', tiktok: 'TikTok' };
+      const SCRIPTS = { x: 'https://platform.twitter.com/widgets.js', instagram: 'https://www.instagram.com/embed.js' };
+      const mem = new Map();
+      const scripts = {};
+      let store = null;
+
+      function detect(raw) {
+        let u;
+        try { u = new URL(String(raw || '').trim()); } catch (e) { return null; }
+        if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+        const host = u.hostname.toLowerCase().replace(/^(www|mobile|m)\./, '');
+        const parts = u.pathname.split('/').filter(Boolean);
+        let m;
+        if (host === 'x.com' || host === 'twitter.com') {
+          if (parts.length >= 3 && parts[0] === 'i' && parts[1] === 'status' && /^\d{6,25}$/.test(parts[2]))
+            return { platform: 'x', id: parts[2], username: '', url: 'https://x.com/i/status/' + parts[2] };
+          if (parts.length >= 3 && parts[1] === 'status' && /^\d{6,25}$/.test(parts[2]) && /^[A-Za-z0-9_]{1,15}$/.test(parts[0]))
+            return { platform: 'x', id: parts[2], username: parts[0], url: 'https://x.com/' + parts[0] + '/status/' + parts[2] };
+          return null;
+        }
+        if (host === 'instagram.com') {
+          let i = 0, user = '';
+          if (parts.length >= 3 && /^[A-Za-z0-9._]{1,30}$/.test(parts[0]) && !['p', 'reel', 'reels', 'tv'].includes(parts[0])) { user = parts[0]; i = 1; }
+          const kind = parts[i];
+          const code = parts[i + 1];
+          if (['p', 'reel', 'reels', 'tv'].includes(kind) && /^[A-Za-z0-9_-]{5,30}$/.test(code || ''))
+            return { platform: 'instagram', id: code, username: user, url: 'https://www.instagram.com/' + (kind === 'p' ? 'p' : 'reel') + '/' + code + '/' };
+          return null;
+        }
+        if (host === 'tiktok.com') {
+          if (parts.length >= 3 && /^@[A-Za-z0-9._]{1,40}$/.test(parts[0]) && parts[1] === 'video' && /^\d{6,25}$/.test(parts[2]))
+            return { platform: 'tiktok', id: parts[2], username: parts[0].slice(1), url: 'https://www.tiktok.com/' + parts[0] + '/video/' + parts[2] };
+          return null;
+        }
+        return null;
+      }
+
+      function readStore() {
+        if (store) return store;
+        store = {};
+        try { const r = window.sessionStorage.getItem(CACHE_KEY); if (r) { const o = JSON.parse(r); if (o && typeof o === 'object') store = o; } } catch (e) {}
+        return store;
+      }
+      function writeStore() { try { window.sessionStorage.setItem(CACHE_KEY, JSON.stringify(store || {})); } catch (e) {} }
+
+      // Keep only the blockquote from an oEmbed answer: no scripts, no iframes, no handlers.
+      function cleanOembedHtml(html) {
+        const doc = new DOMParser().parseFromString('<body>' + String(html || '') + '</body>', 'text/html');
+        const bq = doc.querySelector('blockquote.twitter-tweet');
+        if (!bq) return '';
+        bq.querySelectorAll('script,iframe,object,embed,style').forEach((n) => n.remove());
+        bq.querySelectorAll('*').forEach((n) => Array.from(n.attributes).forEach((a) => { if (/^on/i.test(a.name) || /^\s*javascript:/i.test(a.value)) n.removeAttribute(a.name); }));
+        Array.from(bq.attributes).forEach((a) => { if (/^on/i.test(a.name)) bq.removeAttribute(a.name); });
+        return bq.outerHTML;
+      }
+
+      function snippet(info) {
+        const url = info.url;
+        if (info.platform === 'x') return '<blockquote class="twitter-tweet"><a href="' + exploreEsc(url.replace('https://x.com/', 'https://twitter.com/')) + '">View this post on X</a></blockquote>';
+        const perma = url + '?utm_source=ig_embed&amp;utm_campaign=loading';
+        return '<blockquote class="instagram-media" data-instgrm-captioned data-instgrm-permalink="' + perma + '" data-instgrm-version="14" style="background:#FFF;border:0;border-radius:3px;box-shadow:0 0 1px 0 rgba(0,0,0,0.5),0 1px 10px 0 rgba(0,0,0,0.15);margin:1px;max-width:540px;min-width:280px;padding:0;width:99.375%"><a href="' + exploreEsc(url) + '" target="_blank" rel="noopener noreferrer" style="display:block;padding:16px;font:14px Arial,sans-serif;color:#262626">View this post on Instagram</a></blockquote>';
+      }
+
+      // Resolves { html, source } for a post URL; rejects with err.gone = true when the post no longer exists.
+      async function getEmbed(rawUrl) {
+        const info = typeof rawUrl === 'string' ? detect(rawUrl) : rawUrl;
+        if (!info) throw new Error('unsupported url');
+        const key = info.url;
+        if (mem.has(key)) return { info, html: mem.get(key), source: 'memory' };
+        const st = readStore();
+        if (st[key] && st[key].html) { mem.set(key, st[key].html); return { info, html: st[key].html, source: 'session' }; }
+        let html = '';
+        let source = 'snippet';
+        if (info.platform === 'x') {
+          try {
+            const res = await fetch('https://publish.x.com/oembed?omit_script=true&dnt=true&url=' + encodeURIComponent(info.url));
+            if (res.status === 404 || res.status === 403 || res.status === 410) { const e = new Error('post gone'); e.gone = true; throw e; }
+            if (res.ok) { const j = await res.json(); html = cleanOembedHtml(j && j.html); if (html) source = 'oembed'; }
+          } catch (e) { if (e && e.gone) throw e; }
+        }
+        if (!html) html = snippet(info);
+        mem.set(key, html);
+        if (source === 'oembed') { st[key] = { html, t: Date.now() }; writeStore(); }
+        return { info, html, source };
+      }
+
+      function loadScript(platform) {
+        const g = platform === 'x' ? () => window.twttr && window.twttr.widgets && typeof window.twttr.widgets.load === 'function'
+          : () => window.instgrm && window.instgrm.Embeds && typeof window.instgrm.Embeds.process === 'function';
+        if (g()) return Promise.resolve();
+        if (scripts[platform]) return scripts[platform];
+        scripts[platform] = new Promise((resolve, reject) => {
+          const el = document.createElement('script');
+          el.src = SCRIPTS[platform]; el.async = true; el.charset = 'utf-8'; el.id = platform + '-embed-script';
+          el.onload = () => (g() ? resolve() : reject(new Error('widget missing')));
+          el.onerror = () => { el.remove(); reject(new Error('script blocked')); };
+          document.head.appendChild(el);
+        }).catch((e) => { scripts[platform] = null; throw e; });
+        return scripts[platform];
+      }
+
+      const timeoutMs = () => (Number(window.PIXLY_EMBED_TIMEOUT_MS) > 0 ? Number(window.PIXLY_EMBED_TIMEOUT_MS) : 10000);
+      const isRendered = (card) => !!card.querySelector('iframe, .twitter-tweet-rendered, .instagram-media-rendered');
+
+      function fallbackHtml(info, reason) {
+        const name = NAMES[info.platform] || 'the original site';
+        const text = reason === 'gone' ? "This post isn't available anymore." : "This post can't be shown here.";
+        return '<div class="pixly-embed-fallback flex flex-col items-center justify-center text-center gap-3 p-4" style="min-height:140px"><span class="text-xs text-neutral-500">' + text + '</span><a href="' + exploreEsc(info.url) + '" target="_blank" rel="noopener noreferrer" class="px-3 py-1.5 text-xs font-semibold text-neutral-700 bg-neutral-100 hover:bg-neutral-200 rounded-lg">Open on ' + name + '</a></div>';
+      }
+      function showFallback(card, info, reason) {
+        const host = card.querySelector('.pixly-embed-host');
+        if (!host || !card.isConnected) return;
+        host.innerHTML = fallbackHtml(info, reason);
+        card.dataset.embedState = 'fallback';
+      }
+
+      // Runs the platform's widget over everything in container; cards that never render become fallback cards.
+      async function hydrate(platform, container) {
+        const cards = () => Array.from(container.querySelectorAll('.pixly-embed-card[data-embed-state="pending"]'));
+        const infoOf = (c) => ({ platform, url: c.dataset.embedUrl });
+        if (!cards().length) return;
+        try {
+          await loadScript(platform);
+          if (platform === 'x') window.twttr.widgets.load(container);
+          else window.instgrm.Embeds.process();
+        } catch (e) {
+          cards().forEach((c) => showFallback(c, infoOf(c), 'blocked'));
+          return;
+        }
+        const t0 = Date.now();
+        const tick = () => {
+          if (!container.isConnected) return;
+          let left = 0;
+          cards().forEach((c) => {
+            if (isRendered(c)) { c.dataset.embedState = 'ready'; const l = c.querySelector('.pixly-embed-loading'); if (l) l.remove(); }
+            else left++;
+          });
+          if (!left) return;
+          if (Date.now() - t0 >= timeoutMs()) { cards().forEach((c) => { if (!isRendered(c)) showFallback(c, infoOf(c), 'blocked'); }); return; }
+          setTimeout(tick, 250);
+        };
+        tick();
+      }
+
+      return { detect, getEmbed, hydrate, loadScript, fallbackHtml, showFallback, names: NAMES, _mem: mem, _resetMemory() { mem.clear(); store = null; }, _resetScripts() { scripts.x = null; scripts.instagram = null; } };
+    })();
+    window.PixlyEmbeds = PixlyEmbeds;
+
+    // Curated feeds for X and Instagram: platform-feeds/x.json and platform-feeds/instagram.json
+    const EMBED_FEEDS = {
+      x: { name: 'X', urls: ['platform-feeds/x.json', 'https://pixlynote.com/platform-feeds/x.json'], listId: 'explore-x-list', panelId: 'explore-x-panel', link: 'Open on X' },
+      instagram: { name: 'Instagram', urls: ['platform-feeds/instagram.json', 'https://pixlynote.com/platform-feeds/instagram.json'], listId: 'explore-instagram-list', panelId: 'explore-instagram-panel', link: 'Open on Instagram' }
+    };
+    window._embedFeeds = window._embedFeeds || { x: { status: 'idle', items: [], gen: 0 }, instagram: { status: 'idle', items: [], gen: 0 } };
+
+    function parseEmbedFeed(key, data) {
+      const list = data && Array.isArray(data.posts) ? data.posts : null;
+      if (!list) return null;
+      const out = [];
+      const seen = new Set();
+      list.forEach((v) => {
+        const url = typeof v === 'string' ? v : (v && v.url);
+        const info = PixlyEmbeds.detect(url);
+        if (!info || info.platform !== key || seen.has(info.id)) return;
+        seen.add(info.id);
+        out.push({ id: info.id, url: info.url, username: info.username || (v && v.username ? String(v.username).replace(/^@/, '').trim() : ''), title: String((v && v.title) || '').trim().slice(0, 140) });
+      });
+      return out;
+    }
+
+    async function fetchEmbedFeedList(key) {
+      let lastErr = null;
+      for (const url of EMBED_FEEDS[key].urls) {
+        try {
+          const res = await fetch(url, { cache: 'no-cache' });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const items = parseEmbedFeed(key, await res.json());
+          if (items) return items;
+          throw new Error('bad feed file');
+        } catch (e) { lastErr = e; }
+      }
+      throw lastErr || new Error('feed unavailable');
+    }
+
+    function loadEmbedFeed(key, force) {
+      const f = window._embedFeeds[key];
+      if (f.status === 'loading') return;
+      if ((f.status === 'ready' || f.status === 'empty') && !force) return;
+      f.status = 'loading';
+      const gen = ++f.gen;
+      renderEmbedFeed(key);
+      fetchEmbedFeedList(key).then((items) => {
+        if (gen !== f.gen) return;
+        f.items = items; f.status = items.length ? 'ready' : 'empty';
+      }).catch((e) => {
+        if (gen !== f.gen) return;
+        console.warn(EMBED_FEEDS[key].name + ' feed unavailable', e);
+        f.items = []; f.status = 'error';
+      }).then(() => { if (gen === f.gen) renderEmbedFeed(key); });
+    }
+
+    function embedCardHtml(key, v) {
+      const cfg = EMBED_FEEDS[key];
+      const u = v.username ? exploreEsc(v.username) : '';
+      const profile = key === 'x' ? 'https://x.com/' : 'https://www.instagram.com/';
+      const head = v.username
+        ? `<a href="${profile}${u}" target="_blank" rel="noopener noreferrer" class="text-xs font-semibold text-neutral-800 hover:underline">@${u}</a>`
+        : `<span class="text-xs font-semibold text-neutral-800">${cfg.name}</span>`;
+      const link = `<a href="${exploreEsc(v.url)}" target="_blank" rel="noopener noreferrer" class="pixly-embed-open text-[11px] font-medium text-neutral-500 hover:text-neutral-800">${cfg.link}</a>`;
+      return `<article class="pixly-embed-card explore-${key}-card bg-white border border-neutral-200 rounded-xl p-3" data-embed-platform="${key}" data-embed-id="${exploreEsc(v.id)}" data-embed-url="${exploreEsc(v.url)}" data-embed-state="idle">
+        <div class="flex items-center justify-between mb-2">${head}${link}</div>
+        ${v.title ? `<p class="text-xs text-neutral-600 mb-2 truncate">${exploreEsc(v.title)}</p>` : ''}
+        <div class="pixly-embed-host" style="min-height:200px;display:flex;justify-content:center;overflow:hidden"><div class="pixly-embed-loading text-[11px] text-neutral-400 self-center">Loading post…</div></div>
+      </article>`;
+    }
+
+    function embedTheme() {
+      const root = document.documentElement;
+      return (root.classList.contains('dark') || root.getAttribute('data-theme') === 'dark') ? 'dark' : 'light';
+    }
+
+    // Fills each card with its embed markup (cached after the first time), then runs the platform widget over the list.
+    async function mountEmbedCards(key, gen) {
+      const list = document.getElementById(EMBED_FEEDS[key].listId);
+      if (!list) return;
+      const cards = Array.from(list.querySelectorAll('.pixly-embed-card'));
+      await Promise.all(cards.map(async (card) => {
+        const info = PixlyEmbeds.detect(card.dataset.embedUrl);
+        const host = card.querySelector('.pixly-embed-host');
+        try {
+          const e = await PixlyEmbeds.getEmbed(info);
+          if (!card.isConnected || gen !== window._embedFeeds[key].gen) return;
+          host.insertAdjacentHTML('beforeend', e.html);
+          const bq = host.querySelector('blockquote');
+          if (bq && key === 'x') bq.setAttribute('data-theme', embedTheme());
+          if (bq && key === 'x') bq.setAttribute('data-dnt', 'true');
+          card.dataset.embedState = 'pending';
+        } catch (err) {
+          if (card.isConnected) PixlyEmbeds.showFallback(card, info, err && err.gone ? 'gone' : 'blocked');
+        }
+      }));
+      if (!list.isConnected || gen !== window._embedFeeds[key].gen || state.exploreSource !== key) return;
+      PixlyEmbeds.hydrate(key, list);
+    }
+
+    function renderEmbedFeed(key) {
+      const cfg = EMBED_FEEDS[key];
+      const list = document.getElementById(cfg.listId);
+      if (!list) return;
+      const f = window._embedFeeds[key];
+      let html = '';
+      if (f.status === 'idle' || f.status === 'loading') {
+        html = `<div class="py-12 text-center text-xs text-neutral-400 explore-embed-loading explore-${key}-loading">Loading ${cfg.name} posts…</div>`;
+      } else if (f.status === 'error') {
+        html = `<div class="py-12 text-center explore-embed-error explore-${key}-error"><p class="text-xs text-neutral-500">Couldn't load ${cfg.name} posts. Check your connection and try again.</p><button type="button" id="btn-explore-${key}-retry" onclick="loadEmbedFeed('${key}', true)" class="mt-3 px-3 py-1.5 text-xs font-semibold text-neutral-700 bg-neutral-100 hover:bg-neutral-200 rounded-lg cursor-pointer">Try again</button></div>`;
+      } else if (f.status === 'empty') {
+        html = `<div class="py-12 text-center text-xs text-neutral-400 explore-embed-empty explore-${key}-empty">No ${cfg.name} posts yet</div>`;
+      } else {
+        html = `<div class="explore-embed-grid explore-${key}-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;align-items:start">${f.items.map((v) => embedCardHtml(key, v)).join('')}</div><p class="text-center text-[11px] text-neutral-400 pt-3">Posts are shown by ${cfg.name}.</p>`;
+      }
+      list.innerHTML = html;
+      if (f.status === 'ready') mountEmbedCards(key, f.gen);
+    }
+    window.loadEmbedFeed = loadEmbedFeed;
+    window.renderEmbedFeed = renderEmbedFeed;
+    window.loadXFeed = (force) => loadEmbedFeed('x', force);
+    window.loadInstagramFeed = (force) => loadEmbedFeed('instagram', force);
+
     function setExploreSource(src) {
-      src = (src === 'tiktok') ? 'tiktok' : 'pixlynote';
+      src = (src === 'tiktok' || src === 'x' || src === 'instagram') ? src : 'pixlynote';
       state.exploreSource = src;
       const pix = document.getElementById('explore-pixlynote-content');
-      const panel = document.getElementById('explore-tiktok-panel');
-      const bPix = document.getElementById('explore-pill-pixlynote');
-      const bTik = document.getElementById('explore-pill-tiktok');
-      const onTik = src === 'tiktok';
-      if (bPix) { bPix.className = onTik ? EXPLORE_PILL_OFF : EXPLORE_PILL_ON; bPix.setAttribute('aria-pressed', onTik ? 'false' : 'true'); }
-      if (bTik) { bTik.className = onTik ? EXPLORE_PILL_ON : EXPLORE_PILL_OFF; bTik.setAttribute('aria-pressed', onTik ? 'true' : 'false'); }
-      if (pix) { pix.classList.toggle('hidden', onTik); pix.style.display = onTik ? 'none' : ''; }
-      if (panel) { panel.classList.toggle('hidden', !onTik); panel.style.display = onTik ? 'block' : 'none'; }
+      const panels = { tiktok: 'explore-tiktok-panel', x: 'explore-x-panel', instagram: 'explore-instagram-panel' };
+      const paint = (b, on) => { if (b) { b.className = on ? EXPLORE_PILL_ON : EXPLORE_PILL_OFF; b.setAttribute('aria-pressed', on ? 'true' : 'false'); } };
+      ['pixlynote', 'x', 'instagram', 'tiktok'].forEach((k) => paint(document.getElementById('explore-pill-' + k), k === src));
+      if (pix) { pix.classList.toggle('hidden', src !== 'pixlynote'); pix.style.display = src === 'pixlynote' ? '' : 'none'; }
+      Object.keys(panels).forEach((k) => {
+        const el = document.getElementById(panels[k]);
+        if (el) { el.classList.toggle('hidden', k !== src); el.style.display = k === src ? 'block' : 'none'; }
+      });
       hideExploreComingSoon();
-      if (onTik) { loadTikTokFeed(false); renderTikTokFeed(); }
-      else { const l = document.getElementById('explore-tiktok-list'); if (l) l.innerHTML = ''; }  // drops the players so nothing keeps playing
+      // tabs that are not showing are emptied, so nothing keeps playing or loading in the background
+      if (src === 'tiktok') { loadTikTokFeed(false); renderTikTokFeed(); }
+      else { const l = document.getElementById('explore-tiktok-list'); if (l) l.innerHTML = ''; }
+      ['x', 'instagram'].forEach((k) => {
+        if (k === src) { loadEmbedFeed(k, false); renderEmbedFeed(k); }
+        else { const l = document.getElementById(EMBED_FEEDS[k].listId); if (l) l.innerHTML = ''; }
+      });
     }
     window.setExploreSource = setExploreSource;
 
@@ -21847,7 +22166,7 @@ function syncLikedStateToPosts() {
         const b = e.target.closest('[data-explore-source]');
         if (!b) return;
         const src = b.getAttribute('data-explore-source');
-        if (src === 'pixlynote' || src === 'tiktok') setExploreSource(src);
+        if (src === 'pixlynote' || src === 'tiktok' || src === 'x' || src === 'instagram') setExploreSource(src);
         else showExploreComingSoon(EXPLORE_SOON_NAMES[src] || 'This');
       });
       // When Explore is hidden (another tab opens) stop any playing video; bring the players back when it returns.
@@ -21861,6 +22180,17 @@ function syncLikedStateToPosts() {
           else if (shown && !l.querySelector('iframe')) { loadTikTokFeed(false); renderTikTokFeed(); }
         }).observe(panel);
       }
+      ['x', 'instagram'].forEach((k) => {
+        const ep = document.getElementById(EMBED_FEEDS[k].panelId);
+        if (!ep || !('IntersectionObserver' in window)) return;
+        new IntersectionObserver(() => {
+          const l = document.getElementById(EMBED_FEEDS[k].listId);
+          if (!l || state.exploreSource !== k) return;
+          const shown = ep.offsetParent !== null || ep.getClientRects().length > 0;
+          if (!shown && l.querySelector('.pixly-embed-card')) l.innerHTML = '';
+          else if (shown && !l.querySelector('.pixly-embed-card') && window._embedFeeds[k].status === 'ready') renderEmbedFeed(k);
+        }).observe(ep);
+      });
     }
     window.initExploreSourcePills = initExploreSourcePills;
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initExploreSourcePills);
@@ -22359,6 +22689,7 @@ function syncLikedStateToPosts() {
         setTimeout(() => { if (svg) svg.classList.remove('animate-spin'); }, 600);
       }
       if (state.exploreSource === 'tiktok' && typeof loadTikTokFeed === 'function') loadTikTokFeed(true);
+      if ((state.exploreSource === 'x' || state.exploreSource === 'instagram') && typeof loadEmbedFeed === 'function') loadEmbedFeed(state.exploreSource, true);
       repopulateExploreContent();
       if (typeof window.refreshExploreRealData === 'function') window.refreshExploreRealData();
       const currentQuery = document.getElementById('explore-search-input') ? document.getElementById('explore-search-input').value : '';
@@ -37636,6 +37967,7 @@ function syncLikedStateToPosts() {
           state.privilegedOwner = '';
           state.privilegedViewer = '';
           try { sessionStorage.removeItem('pixly_priv_readonly_session'); } catch (e) {}
+          try { localStorage.removeItem('pixly_priv_readonly_session'); } catch (e) {}
         }
       } else if (restorePrivileged) {
         // Keep the stored session, but do not block persistState during login hydration.
@@ -38321,6 +38653,42 @@ function syncLikedStateToPosts() {
     }
 
     // --- Wire All Static DOM Events on Window Load ---
+    // Privileged Access: the banner flags must last as long as the saved username.
+    // They used to live only in sessionStorage. A reload called performLogin(savedU)
+    // without restorePrivileged, which cleared that record, and a new tab never had
+    // it, so the app looked signed in as the target account with no banner.
+    function pixlyPrivSessionKey() { return 'pixly_priv_readonly_session'; }
+    function readPrivilegedSessionRaw() {
+      try {
+        const s = sessionStorage.getItem(pixlyPrivSessionKey());
+        if (s) return s;
+      } catch (e) {}
+      try { return localStorage.getItem(pixlyPrivSessionKey()); } catch (e2) {}
+      return null;
+    }
+    function writePrivilegedSessionRaw(raw) {
+      try { sessionStorage.setItem(pixlyPrivSessionKey(), raw); } catch (e) {}
+      try { localStorage.setItem(pixlyPrivSessionKey(), raw); } catch (e2) {}
+    }
+    function clearPrivilegedSessionRaw() {
+      try { sessionStorage.removeItem(pixlyPrivSessionKey()); } catch (e) {}
+      try { localStorage.removeItem(pixlyPrivSessionKey()); } catch (e2) {}
+    }
+    function restoreSavedLoginSession() {
+      try {
+        if (state.isLoggedIn) return false;
+        if (localStorage.getItem('pixly_is_logged_in') !== '1') return false;
+        const savedU = localStorage.getItem('pixly_active_username');
+        if (!savedU || typeof performLogin !== 'function') return false;
+        performLogin(savedU, '', '', null, null, null, null, { restorePrivileged: true });
+        return true;
+      } catch (e) { return false; }
+    }
+    window.readPrivilegedSessionRaw = readPrivilegedSessionRaw;
+    window.writePrivilegedSessionRaw = writePrivilegedSessionRaw;
+    window.clearPrivilegedSessionRaw = clearPrivilegedSessionRaw;
+    window.restoreSavedLoginSession = restoreSavedLoginSession;
+
     function initializePixlyApp() {
       // Auto-purge stale or corrupted Bradley fields from @pixlynote cache
       try {
@@ -38372,8 +38740,11 @@ function syncLikedStateToPosts() {
       // does not leave a signed-in user on "Join Pixlynote".
       try {
         if (!state.isLoggedIn && localStorage.getItem('pixly_is_logged_in') === '1') {
-          const savedU = localStorage.getItem('pixly_active_username');
-          if (savedU && typeof performLogin === 'function') performLogin(savedU);
+          if (typeof restoreSavedLoginSession === 'function') restoreSavedLoginSession();
+          else {
+            const savedU = localStorage.getItem('pixly_active_username');
+            if (savedU && typeof performLogin === 'function') performLogin(savedU, '', '', null, null, null, null, { restorePrivileged: true });
+          }
         }
       } catch (e) {}
       try { if (typeof openSharedProfileFromUrl === 'function') openSharedProfileFromUrl(); } catch (eProf) {}
@@ -38549,8 +38920,11 @@ function syncLikedStateToPosts() {
         if (typeof updateChatHeadBadge === 'function') updateChatHeadBadge();
         try {
           if (!state.isLoggedIn && localStorage.getItem('pixly_is_logged_in') === '1') {
-            const savedU = localStorage.getItem('pixly_active_username');
-            if (savedU && typeof performLogin === 'function') performLogin(savedU);
+            if (typeof restoreSavedLoginSession === 'function') restoreSavedLoginSession();
+            else {
+              const savedU = localStorage.getItem('pixly_active_username');
+              if (savedU && typeof performLogin === 'function') performLogin(savedU, '', '', null, null, null, null, { restorePrivileged: true });
+            }
           }
         } catch(e) {}
       } catch(e) {}
@@ -46505,7 +46879,14 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       state.privilegedViewer = v;
       state.privilegedGrants = g;
       state.privilegedOwnerPreview = preview;
-      try { sessionStorage.setItem(PIXLY_PRIV_READONLY_KEY, JSON.stringify({ owner: o, viewer: v, grants: g, ownerPreview: preview })); } catch (e) {}
+      try {
+        const raw = JSON.stringify({ owner: o, viewer: v, grants: g, ownerPreview: preview });
+        if (typeof writePrivilegedSessionRaw === 'function') writePrivilegedSessionRaw(raw);
+        else {
+          sessionStorage.setItem(PIXLY_PRIV_READONLY_KEY, raw);
+          try { localStorage.setItem(PIXLY_PRIV_READONLY_KEY, raw); } catch (e2) {}
+        }
+      } catch (e) {}
       applyPrivilegedReadOnlyUi();
     }
     window.setPrivilegedReadOnlySession = setPrivilegedReadOnlySession;
@@ -46515,19 +46896,32 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       state.privilegedViewer = '';
       state.privilegedGrants = [];
       state.privilegedOwnerPreview = false;
-      try { sessionStorage.removeItem(PIXLY_PRIV_READONLY_KEY); } catch (e) {}
+      if (typeof clearPrivilegedSessionRaw === 'function') clearPrivilegedSessionRaw();
+      else {
+        try { sessionStorage.removeItem(PIXLY_PRIV_READONLY_KEY); } catch (e) {}
+        try { localStorage.removeItem(PIXLY_PRIV_READONLY_KEY); } catch (e2) {}
+      }
       applyPrivilegedReadOnlyUi();
     }
     window.clearPrivilegedReadOnlySession = clearPrivilegedReadOnlySession;
     function restorePrivilegedReadOnlySession(username) {
       try {
-        const raw = sessionStorage.getItem(PIXLY_PRIV_READONLY_KEY);
+        const raw = (typeof readPrivilegedSessionRaw === 'function')
+          ? readPrivilegedSessionRaw()
+          : (function () {
+              try {
+                const s = sessionStorage.getItem(PIXLY_PRIV_READONLY_KEY);
+                if (s) return s;
+              } catch (e) {}
+              try { return localStorage.getItem(PIXLY_PRIV_READONLY_KEY); } catch (e2) {}
+              return null;
+            })();
         if (!raw) { clearPrivilegedReadOnlySession(); return false; }
         const rec = JSON.parse(raw);
         const u = (typeof normalizeUsername === 'function') ? normalizeUsername(username) : String(username || '').toLowerCase();
         const owner = rec && rec.owner ? String(rec.owner).toLowerCase().replace(/^@/, '') : '';
-        if (rec && owner && owner === u && rec.viewer) {
-          setPrivilegedReadOnlySession(rec.owner, rec.viewer, rec.grants, { ownerPreview: !!rec.ownerPreview });
+        if (rec && owner && owner === u) {
+          setPrivilegedReadOnlySession(rec.owner, rec.viewer || '', rec.grants, { ownerPreview: !!rec.ownerPreview });
           return true;
         }
       } catch (e) {}
@@ -48446,6 +48840,62 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       return _promoteAnchors;
     }
     window.loadPromoteTiers = loadPromoteTiers;
+    // Free-list wording (t1948u): the list itself is admin-only in Firestore, so the client
+    // asks the Worker (same promoteIsExempt check used to skip Stripe). Tests may set
+    // window.__pixlyPromoteFree. Fail soft to paid wording if the lookup is unavailable.
+    let _promoteFree = false, _promoteFreeAt = 0, _promoteCheckoutBusy = false;
+    function isPromoteFreeListed() {
+      if (window.__PIXLY_REGRESSION === true && typeof window.__pixlyPromoteFree === 'boolean') return window.__pixlyPromoteFree;
+      return _promoteFree === true;
+    }
+    window.isPromoteFreeListed = isPromoteFreeListed;
+    function paintPromoteCheckoutCopy() {
+      const free = isPromoteFreeListed();
+      const note = document.getElementById('promote-pay-note');
+      if (note) note.textContent = free ? 'Free \u2014 you won\'t be charged.' : 'Payment is handled by Stripe.';
+      const co = document.getElementById('btn-promote-checkout');
+      if (co && !_promoteCheckoutBusy) {
+        if (free) co.textContent = 'Promote for free';
+        else {
+          const sl = document.getElementById('promote-amount-slider');
+          const plan = promotePlan(sl ? sl.value : 25);
+          co.textContent = 'Continue to secure checkout \u00b7 $' + (plan ? plan.amount : 25);
+        }
+      }
+    }
+    window.paintPromoteCheckoutCopy = paintPromoteCheckoutCopy;
+    async function loadPromoteFreeStatus(force) {
+      if (!force && _promoteFreeAt && Date.now() - _promoteFreeAt < 60000) return isPromoteFreeListed();
+      if (window.__PIXLY_REGRESSION === true && typeof window.__pixlyPromoteFree === 'boolean') {
+        _promoteFree = window.__pixlyPromoteFree;
+        _promoteFreeAt = Date.now();
+        return _promoteFree;
+      }
+      const me = promoMe();
+      if (!me) { _promoteFree = false; _promoteFreeAt = Date.now(); return false; }
+      let idToken = '';
+      try {
+        const fb = window.firebase;
+        const cu = fb && fb.auth && fb.auth.currentUser;
+        if (cu && typeof cu.getIdToken === 'function') idToken = await cu.getIdToken();
+      } catch (e) { idToken = ''; }
+      if (!idToken && window.__PIXLY_REGRESSION === true && typeof window.__pixlyPromoteIdToken === 'function') {
+        try { idToken = await window.__pixlyPromoteIdToken(); } catch (e) { idToken = ''; }
+      }
+      if (!idToken) { _promoteFree = false; _promoteFreeAt = Date.now(); return false; }
+      try {
+        const res = await fetch(PIXLYNOTE_API_ENDPOINT + '/promote/eligibility', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: me, idToken: idToken })
+        });
+        const data = await res.json().catch(() => null);
+        _promoteFree = !!(data && data.ok === true && data.free === true);
+      } catch (e) { _promoteFree = false; }
+      _promoteFreeAt = Date.now();
+      return _promoteFree;
+    }
+    window.loadPromoteFreeStatus = loadPromoteFreeStatus;
     function promoteMoney(n) { return '$' + Number(n).toLocaleString('en-US'); }
     function paintPromoteBounds() {
       const A = _promoteAnchors;
@@ -48655,12 +49105,17 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       if (co) { co.disabled = !!blocked; co.classList.toggle('opacity-50', !!blocked); }
       modal.classList.remove('hidden');
       modal.style.display = 'flex';
+      paintPromoteCheckoutCopy();
       // Pick up tier changes from Admin Promote Settings (keeps the amount the person chose when still in range).
       const before = JSON.stringify(_promoteAnchors);
       loadPromoteTiers(false).then(function () {
         if (JSON.stringify(_promoteAnchors) === before || modal.classList.contains('hidden')) return;
         const sl = document.getElementById('promote-amount-slider');
         setPromoteAmount(sl ? sl.value : _promoteAnchors[1][0]);
+      });
+      loadPromoteFreeStatus(false).then(function () {
+        if (modal.classList.contains('hidden')) return;
+        paintPromoteCheckoutCopy();
       });
       return true;
     }
@@ -48689,8 +49144,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       set('promote-placement', promoteTierLabel(plan.tier));
       set('promote-guarantee-text', 'If your post doesn\'t reach ' + plan.targetImpressions.toLocaleString('en-US') + ' views in ' + promoteDurationLabel(plan.durationHours)
         + ', the boost keeps running at no extra cost until it does.');
-      const co = document.getElementById('btn-promote-checkout');
-      if (co) co.textContent = 'Continue to secure checkout \u00b7 $' + plan.amount;
+      paintPromoteCheckoutCopy();
       const cta = document.getElementById('promote-cta-section');
       if (cta) cta.classList.toggle('hidden', plan.tier !== 'cta');
       const ctaLock = document.getElementById('promote-cta-locked');
@@ -48725,7 +49179,6 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       not_found: 'We couldn\'t find this post yet. Wait a moment and try again. You weren\'t charged.',
       rate_limited: 'Too many tries. Wait a few minutes and try again. You weren\'t charged.'
     };
-    let _promoteCheckoutBusy = false;
     async function startPromoteCheckout() {
       if (typeof privilegedActionBlocked === 'function' && privilegedActionBlocked('promote')) return false;
       const tgt = window._promoteTarget;
@@ -48747,7 +49200,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       }
       const btn = document.getElementById('btn-promote-checkout');
       _promoteCheckoutBusy = true;
-      if (btn) { btn.disabled = true; btn.textContent = 'Opening secure checkout\u2026'; }
+      if (btn) { btn.disabled = true; btn.textContent = isPromoteFreeListed() ? 'Starting promotion\u2026' : 'Opening secure checkout\u2026'; }
       const done = (msg) => {
         _promoteCheckoutBusy = false;
         if (btn) btn.disabled = false;
@@ -48780,6 +49233,17 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
         _promoteCheckoutBusy = false;
         if (btn) btn.disabled = false;
         paintPromotePlan(plan.amount);
+        const used = (data.plan && typeof data.plan === 'object') ? data.plan : plan;
+        ingestPromotionDoc(tgt.kind, tgt.id, {
+          author: promoMe(),
+          isPromoted: true,
+          promotedUntil: Date.now() + (Number(used.durationHours) || plan.durationHours) * 3600000,
+          targetImpressions: Number(used.targetImpressions) || plan.targetImpressions,
+          promotedImpressionsCount: 0,
+          promotionTier: used.tier || plan.tier,
+          promotedAt: Date.now()
+        });
+        if (typeof paintPromoteButton === 'function') paintPromoteButton(tgt.kind, tgt.id, true);
         closePromoteModal();
         if (typeof showToast === 'function') showToast('Promotion started. No charge: this account promotes for free.');
         setTimeout(function () { loadPixlyPromotions(true); }, 1500);

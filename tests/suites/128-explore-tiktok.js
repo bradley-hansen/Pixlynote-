@@ -2,8 +2,8 @@
 
 /**
  * Explore source pills + TikTok (COS-128). A white-pill row sits under the Explore search box: Pixlynote (default,
- * purple gradient), X, Instagram, TikTok, Rednote and a + circle. Pixlynote and TikTok work; X, Instagram, Rednote and +
- * show a short "coming soon" note. TikTok shows TikTok's official embed players for the video ids in
+ * purple gradient), X, Instagram, TikTok, Rednote and a + circle. Pixlynote, X, Instagram and TikTok work (X and Instagram
+ * are tested in suite 129); Rednote and + show a short "coming soon" note. TikTok shows TikTok's official embed players for the video ids in
  * platform-feeds/tiktok.json. The feed file and the players are routed locally: nothing here depends on TikTok being up,
  * except the one screenshot test, which lets the real players load and never asserts on what TikTok renders.
  */
@@ -127,13 +127,13 @@ module.exports = {
       }
     },
     {
-      name: 'X, Instagram, Rednote and + only show a "coming soon" note; nothing else changes',
+      name: 'Rednote and + only show a "coming soon" note; nothing else changes',
       accounts: ['personal'],
-      covers: ['el:#explore-pill-x', 'el:#explore-pill-instagram', 'el:#explore-pill-rednote', 'el:#explore-pill-more', 'el:#explore-coming-soon'],
+      covers: ['el:#explore-pill-rednote', 'el:#explore-pill-more', 'el:#explore-coming-soon'],
       async run({ page, h, a }) {
         await setup(page, h);
         try {
-          const want = { x: 'X is coming soon.', instagram: 'Instagram is coming soon.', rednote: 'Rednote is coming soon.', more: 'More sources is coming soon.' };
+          const want = { rednote: 'Rednote is coming soon.', more: 'More sources is coming soon.' };
           for (const k of Object.keys(want)) {
             await page.click('#explore-pill-' + k);
             await page.waitForTimeout(80);
@@ -148,7 +148,7 @@ module.exports = {
           }
           await page.waitForTimeout(3100);
           a.ok(await page.evaluate(() => document.getElementById('explore-coming-soon').classList.contains('hidden')), 'note goes away by itself');
-          await page.click('#explore-pill-x');
+          await page.click('#explore-pill-rednote');
           await page.click('#explore-pill-tiktok');
           await page.waitForTimeout(150);
           a.ok(await page.evaluate(() => document.getElementById('explore-coming-soon').classList.contains('hidden')), 'note clears when TikTok is chosen');
