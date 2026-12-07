@@ -397,6 +397,262 @@ module.exports = {
           await restore(page);
         }
       }
+    },
+    {
+      name: 'Stale Fan from a previous account or localStorage is cleared when the cloud user doc has no profileLabel',
+      accounts: ['personal'],
+      covers: ['handler:applyActiveUserDocData', 'handler:lookupCreatorFlags', 'handler:resetProfileStateForAccountSwitch', 'el:#profile-label-pill'],
+      async run({ page, a }) {
+        try {
+          const r = await page.evaluate(() => {
+            const me = normalizeUsername(state.currentUser.username);
+            state.currentUser.profileLabel = 'fan';
+            window._remoteUserProfilesCache = window._remoteUserProfilesCache || {};
+            window._remoteUserProfilesCache[me] = Object.assign({}, window._remoteUserProfilesCache[me] || {}, { username: me, profileLabel: 'fan' });
+            try {
+              const key = (typeof getAccountStorageKey === 'function') ? getAccountStorageKey('pixlynote_user', me) : ('pixlynote_user_' + me);
+              const prev = JSON.parse(localStorage.getItem(key) || '{}') || {};
+              localStorage.setItem(key, JSON.stringify(Object.assign({}, prev, { username: me, profileLabel: 'fan' })));
+              if (me === 'bradley_hansen') localStorage.setItem('pixlynote_user', JSON.stringify(Object.assign({}, prev, { username: me, profileLabel: 'fan' })));
+            } catch (e) {}
+            if (typeof renderProfile === 'function') renderProfile();
+            const before = {
+              mine: state.currentUser.profileLabel,
+              flags: lookupCreatorFlags(me).profileLabel,
+              pill: (() => { const p = document.getElementById('profile-label-pill'); return { shown: !!(p && !p.classList.contains('hidden') && p.style.display !== 'none'), text: p ? p.textContent : '' }; })()
+            };
+            if (typeof resetProfileStateForAccountSwitch === 'function') resetProfileStateForAccountSwitch(me);
+            state.currentUser.username = me;
+            state.isLoggedIn = true;
+            window._lastLocalProfileWriteTs = 0;
+            window._profileLabelSaving = false;
+            // Leftover still on the in-memory user (simulating a pre-fix carry-over) plus a stale cache entry.
+            state.currentUser.profileLabel = 'fan';
+            window._remoteUserProfilesCache[me] = Object.assign({}, window._remoteUserProfilesCache[me] || {}, { username: me, profileLabel: 'fan' });
+            if (typeof applyActiveUserDocData === 'function') {
+              applyActiveUserDocData(me, { username: me, fullName: state.currentUser.fullName || me }, false);
+            }
+            if (typeof renderProfile === 'function') renderProfile();
+            const after = {
+              mine: state.currentUser.profileLabel,
+              flags: lookupCreatorFlags(me).profileLabel,
+              pill: (() => { const p = document.getElementById('profile-label-pill'); return { shown: !!(p && !p.classList.contains('hidden') && p.style.display !== 'none'), text: p ? p.textContent : '' }; })()
+            };
+            return { me, before, after };
+          });
+          a.equal(r.before.mine, 'fan', 'setup: stale Fan is on the signed-in user');
+          a.ok(r.before.pill.shown && r.before.pill.text === 'Fan account', 'setup: own header shows Fan account: ' + JSON.stringify(r.before.pill));
+          a.equal(r.after.mine, '', 'cloud doc with no profileLabel clears the signed-in user to None');
+          a.ok(!r.after.flags || r.after.flags === '', 'lookupCreatorFlags does not keep stale Fan: ' + JSON.stringify(r.after.flags));
+          a.ok(!r.after.pill.shown && !r.after.pill.text, 'own header pill is gone: ' + JSON.stringify(r.after.pill));
+        } finally {
+          await page.evaluate(() => {
+            try {
+              const me = normalizeUsername((state.currentUser && state.currentUser.username) || '');
+              const key = (typeof getAccountStorageKey === 'function') ? getAccountStorageKey('pixlynote_user', me) : ('pixlynote_user_' + me);
+              const raw = localStorage.getItem(key);
+              if (raw) {
+                const rec = JSON.parse(raw);
+                if (rec && rec.profileLabel === 'fan') { delete rec.profileLabel; localStorage.setItem(key, JSON.stringify(rec)); }
+              }
+              if (me === 'bradley_hansen') {
+                const legacy = localStorage.getItem('pixlynote_user');
+                if (legacy) {
+                  const rec = JSON.parse(legacy);
+                  if (rec && rec.profileLabel === 'fan') { delete rec.profileLabel; localStorage.setItem('pixlynote_user', JSON.stringify(rec)); }
+                }
+              }
+            } catch (e) {}
+          });
+          await restore(page);
+        }
+      }
+    },
+    {
+      name: 'Account switch: setting Fan on the second account does not put the pill on the first; only the second keeps Fan',
+      accounts: ['personal'],
+      covers: ['handler:saveProfileLabel', 'handler:performLogin', 'handler:applyActiveUserDocData', 'handler:resetProfileStateForAccountSwitch', 'el:#profile-label-pill'],
+      async run({ page, a, account }) {
+        const accA = {
+          username: account.username,
+          fullName: account.fullName || account.username,
+          email: account.email || '',
+          phone: account.phone || '',
+          accountType: account.accountType || 'personal'
+        };
+        const accB = { username: 'usd_daily_t84', fullName: 'USD Daily T84', email: '', phone: '', accountType: 'personal' };
+        const pill = () => page.evaluate(() => {
+          const p = document.getElementById('profile-label-pill');
+          return { shown: !!(p && !p.classList.contains('hidden') && p.style.display !== 'none' && p.textContent), text: p ? p.textContent : '', mine: state.currentUser && state.currentUser.profileLabel, who: state.currentUser && state.currentUser.username };
+        });
+        const switchTo = async (acc, doc) => {
+          await page.evaluate(({ acc, doc }) => {
+            window._lastLocalProfileWriteTs = 0;
+            window._profileLabelSaving = false;
+            performLogin(acc.username, acc.fullName, acc.email, null, acc.phone, acc.accountType, acc);
+            const u = normalizeUsername(acc.username);
+            if (typeof applyActiveUserDocData === 'function') applyActiveUserDocData(u, Object.assign({ username: u, fullName: acc.fullName }, doc || {}), false);
+            if (typeof renderProfile === 'function') renderProfile();
+          }, { acc, doc: doc || {} });
+        };
+        try {
+          await page.evaluate(installPixlyMockFirestore, {
+            ['users/' + accA.username]: { username: accA.username, fullName: accA.fullName, accountType: accA.accountType },
+            ['users/' + accB.username]: { username: accB.username, fullName: accB.fullName, accountType: accB.accountType }
+          });
+          await switchTo(accA, {});
+          const start = await pill();
+          a.ok(!start.shown && !start.mine, 'start on the first account with no label: ' + JSON.stringify(start));
+
+          await switchTo(accB, {});
+          const mid = await page.evaluate(() => normalizeUsername(state.currentUser.username));
+          a.equal(mid, accB.username, 'switched to the second account');
+          const saved = await page.evaluate(() => saveProfileLabel('fan'));
+          a.ok(saved === true, 'Fan saved on the second account');
+          await page.evaluate((b) => {
+            window._lastLocalProfileWriteTs = 0;
+            if (typeof applyActiveUserDocData === 'function') {
+              applyActiveUserDocData(b, { username: b, fullName: 'USD Daily T84', profileLabel: 'fan' }, false);
+            }
+            try { if (typeof persistState === 'function') persistState(); } catch (e) {}
+            if (typeof renderProfile === 'function') renderProfile();
+          }, accB.username);
+          const onB = await pill();
+          a.ok(onB.shown && onB.text === 'Fan account' && onB.mine === 'fan', 'second account shows Fan account: ' + JSON.stringify(onB));
+          const writes = await page.evaluate(({ a, b }) => {
+            const users = (window.__pfs.writes || []).filter((w) => String(w.path || '').startsWith('users/'));
+            const labelOf = (w) => w && w.data && Object.prototype.hasOwnProperty.call(w.data, 'profileLabel') ? w.data.profileLabel : undefined;
+            return {
+              aDoc: (window.__pfs.docs['users/' + a] || {}).profileLabel,
+              bDoc: (window.__pfs.docs['users/' + b] || {}).profileLabel,
+              aLabelWrites: users.filter((w) => w.path === 'users/' + a).map(labelOf).filter((v) => v !== undefined),
+              bLabelWrites: users.filter((w) => w.path === 'users/' + b).map(labelOf).filter((v) => v !== undefined)
+            };
+          }, { a: accA.username, b: accB.username });
+          a.ok(writes.aDoc === undefined, 'first account cloud doc was not given a profileLabel: ' + JSON.stringify(writes.aDoc));
+          a.equal(writes.bDoc, 'fan', 'second account cloud doc is fan');
+          a.ok(!writes.aLabelWrites.length, 'no write set a profileLabel on users/{first}: ' + JSON.stringify(writes.aLabelWrites));
+          a.ok(writes.bLabelWrites.includes('fan'), 'saveProfileLabel wrote fan only to users/{second}: ' + JSON.stringify(writes.bLabelWrites));
+
+          // Same sequence as Bradley: set Fan on usd.daily, then switch back to the first account.
+          await switchTo(accA, {});
+          const back = await pill();
+          const flags = await page.evaluate(({ a, b }) => ({
+            a: lookupCreatorFlags(a).profileLabel,
+            b: lookupCreatorFlags(b).profileLabel,
+            who: normalizeUsername(state.currentUser.username),
+            aStore: (() => { try { const raw = localStorage.getItem(getAccountStorageKey('pixlynote_user', a)); return raw ? JSON.parse(raw).profileLabel : undefined; } catch (e) { return 'err'; } })(),
+            bStore: (() => { try { const raw = localStorage.getItem(getAccountStorageKey('pixlynote_user', b)); return raw ? JSON.parse(raw).profileLabel : undefined; } catch (e) { return 'err'; } })()
+          }), { a: accA.username, b: accB.username });
+          a.equal(flags.who, accA.username, 'switched back to the first account');
+          a.ok(!back.shown && !back.text && !back.mine, 'first account does not show Fan after the switch back: ' + JSON.stringify(back));
+          a.ok(!flags.a, 'lookupCreatorFlags(first) is empty');
+          a.equal(flags.b, 'fan', 'lookupCreatorFlags(second) is still fan');
+          a.ok(!flags.aStore, 'first account localStorage is not Fan: ' + JSON.stringify(flags.aStore));
+          a.equal(flags.bStore, 'fan', 'second account localStorage keeps fan');
+
+          await switchTo(accB, { profileLabel: 'fan' });
+          const again = await pill();
+          a.ok(again.shown && again.text === 'Fan account' && again.mine === 'fan', 'switching back to the second account still shows Fan account: ' + JSON.stringify(again));
+        } finally {
+          await page.evaluate(({ b }) => {
+            try { localStorage.removeItem(getAccountStorageKey('pixlynote_user', b)); } catch (e) {}
+            try { localStorage.removeItem('pixly_profile_history_' + b); } catch (e) {}
+          }, { b: accB.username });
+          await restore(page);
+        }
+      }
+    },
+    {
+      name: 'Profile History: Show dropdown has Profile label; a successful save is recorded newest first; a failed save records nothing; last 20 kept',
+      accounts: ['personal'],
+      covers: ['handler:saveProfileLabel', 'el:#ac-history-field', 'el:#btn-ac-info-tab-history'],
+      async run({ page, h, a }) {
+        const me = await page.evaluate(() => normalizeUsername(state.currentUser.username));
+        await page.evaluate((me) => { try { localStorage.removeItem('pixly_profile_history_' + me); } catch (e) {} window._profileHistory = null; }, me);
+        try {
+          await page.evaluate(installPixlyMockFirestore, {});
+          const opts = await page.evaluate(() => {
+            if (typeof openAccountCenterModal === 'function') openAccountCenterModal();
+            if (typeof setAccountCenterView === 'function') setAccountCenterView('accountInfo');
+            if (typeof setAccountInfoTab === 'function') setAccountInfoTab('history');
+            const sel = document.getElementById('ac-history-field');
+            return Array.from(sel.options).map((o) => [o.value, o.textContent.trim(), o.id || '']);
+          });
+          const pl = opts.find((o) => o[0] === 'profileLabel');
+          a.ok(pl && pl[1] === 'Profile label', 'Show dropdown has a Profile label option: ' + JSON.stringify(opts));
+          a.ok(opts.some((o) => o[0] === 'name' && o[1] === 'Name changes'), 'existing options kept');
+          a.ok(opts.some((o) => o[0] === 'status' && o[1] === 'Profile status'), 'Profile status kept');
+
+          const empty = await page.evaluate(() => {
+            const sel = document.getElementById('ac-history-field');
+            sel.value = 'profileLabel';
+            sel.dispatchEvent(new Event('change', { bubbles: true }));
+            const list = document.getElementById('ac-history-list');
+            return { text: list.innerText.trim(), rows: list.querySelectorAll('.ac-history-entry').length };
+          });
+          a.equal(empty.rows, 0, 'no entries yet');
+          a.equal(empty.text, 'No changes yet', 'empty state');
+
+          const savedFan = await page.evaluate(() => saveProfileLabel('fan'));
+          a.ok(savedFan === true, 'Fan saved');
+          const savedParody = await page.evaluate(() => saveProfileLabel('parody'));
+          a.ok(savedParody === true, 'Parody saved');
+
+          const okHist = await page.evaluate((me) => {
+            if (typeof setAccountInfoTab === 'function') setAccountInfoTab('history');
+            const sel = document.getElementById('ac-history-field');
+            sel.value = 'profileLabel';
+            sel.dispatchEvent(new Event('change', { bubbles: true }));
+            const rows = Array.from(document.querySelectorAll('#ac-history-list .ac-history-entry')).map((row) => ({
+              from: row.querySelector('.ac-history-from').textContent,
+              to: row.querySelector('.ac-history-to').textContent,
+              at: Number(row.querySelector('.ac-history-at').getAttribute('data-at')),
+              when: row.querySelector('.ac-history-at').textContent
+            }));
+            const doc = window.__pfs.docs['profileHistory/' + me];
+            sel.value = 'name';
+            sel.dispatchEvent(new Event('change', { bubbles: true }));
+            const nameRows = document.querySelectorAll('#ac-history-list .ac-history-entry').length;
+            return { rows, cloud: doc && doc.fields && doc.fields.profileLabel, nameRows, mine: state.currentUser.profileLabel };
+          }, me);
+          a.equal(okHist.mine, 'parody', 'label save itself succeeded');
+          a.equal(okHist.rows.length, 2, 'two profile label changes listed');
+          a.equal(okHist.rows[0].from + '>' + okHist.rows[0].to, 'Fan account>Parody', 'newest first: Fan account to Parody');
+          a.equal(okHist.rows[1].from + '>' + okHist.rows[1].to, 'None>Fan account', 'then None to Fan account');
+          a.ok(okHist.rows[0].at >= okHist.rows[1].at, 'ordered by time');
+          a.ok(/\d{1,2}:\d{2}/.test(okHist.rows[0].when) && /\d{4}/.test(okHist.rows[0].when), 'shows date and time: ' + okHist.rows[0].when);
+          a.ok(Array.isArray(okHist.cloud) && okHist.cloud.length === 2, 'saved to the owner-only profileHistory doc');
+          a.equal(okHist.nameRows, 0, 'profile label changes do not show under Name changes');
+
+          const beforeFail = okHist.cloud.length;
+          await page.evaluate(() => { window.__pfs.failWrites = true; });
+          const savedFail = await page.evaluate(() => saveProfileLabel('commentary'));
+          a.ok(savedFail === false, 'Commentary save rejected');
+          const failed = await page.evaluate((me) => ({
+            mine: state.currentUser.profileLabel,
+            cloudUsers: (window.__pfs.docs['users/' + me] || {}).profileLabel,
+            hist: ((window.__pfs.docs['profileHistory/' + me] || {}).fields || {}).profileLabel,
+            local: (typeof getLocalProfileHistory === 'function') ? (getLocalProfileHistory(me).profileLabel || []).length : -1
+          }), me);
+          a.equal(failed.mine, 'parody', 'failed save keeps the old label');
+          a.equal(failed.cloudUsers, 'parody', 'users doc unchanged after failed save');
+          a.equal((failed.hist || []).length, beforeFail, 'failed save records nothing in Profile History');
+          a.equal(failed.local, beforeFail, 'local history unchanged after failed save');
+
+          const cap = await page.evaluate(() => {
+            const changes = [];
+            for (let i = 0; i < 25; i++) changes.push({ field: 'profileLabel', from: i % 2 ? 'Fan account' : 'None', to: i % 2 ? 'None' : 'Fan account', at: 1000 + i });
+            const merged = mergeProfileHistory({}, changes);
+            return { capped: merged.profileLabel.length, newest: merged.profileLabel[0].at };
+          });
+          a.equal(cap.capped, 20, 'keeps last 20');
+          a.equal(cap.newest, 1024, 'newest kept first');
+        } finally {
+          await page.evaluate((me) => { try { localStorage.removeItem('pixly_profile_history_' + me); } catch (e) {} window._profileHistory = null; }, me);
+          await restore(page);
+        }
+      }
     }
   ]
 };

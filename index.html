@@ -5258,7 +5258,7 @@
           <div id="ac-business-history-list" class="rounded-2xl border border-neutral-200 bg-white divide-y divide-neutral-100 overflow-hidden" aria-live="polite"></div>
         </div>
         <div id="ac-info-panel-history" class="hidden space-y-3">
-          <p class="text-[11px] text-neutral-500 leading-relaxed px-1">Changes you save in Edit profile are listed here, newest first. Only you can see this tab. The last 20 changes per item are kept.</p>
+          <p class="text-[11px] text-neutral-500 leading-relaxed px-1">Changes you save in Edit profile and in Tags are listed here, newest first. Only you can see this tab. The last 20 changes per item are kept.</p>
           <label for="ac-history-field" class="block text-[11px] font-bold text-neutral-700 px-1">Show</label>
           <select id="ac-history-field" onchange="renderProfileHistoryPanel()" class="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2.5 text-sm font-semibold text-neutral-900 focus:outline-none focus:ring-2 focus:ring-neutral-300">
             <option value="name">Name changes</option>
@@ -5269,6 +5269,7 @@
             <option value="bio">Bio changes</option>
             <option value="website">Website changes</option>
             <option value="status">Profile status</option>
+            <option value="profileLabel" id="ac-history-opt-profile-label">Profile label</option>
           </select>
           <div id="ac-history-list" class="rounded-2xl border border-neutral-200 bg-white divide-y divide-neutral-100 overflow-hidden"></div>
         </div>
@@ -6208,9 +6209,13 @@
             // profile fields into state or localStorage (that fight causes field flicker).
             if (!hasPendingWrites && !recentlyMutatedProfile && !editingProfile) {
               let profileChanged = false;
-              if (d.profileLabel !== undefined && !window._profileLabelSaving && typeof normalizeProfileLabel === 'function') {
+              // Cloud is the source of truth. A missing profileLabel field means None — never keep a
+              // stale Fan/Parody/Commentary value left over from a previous account or localStorage.
+              if (!window._profileLabelSaving && typeof normalizeProfileLabel === 'function') {
                 const pl = normalizeProfileLabel(d.profileLabel);
                 if (pl !== normalizeProfileLabel(state.currentUser.profileLabel)) { state.currentUser.profileLabel = pl; profileChanged = true; }
+                window._remoteUserProfilesCache = window._remoteUserProfilesCache || {};
+                window._remoteUserProfilesCache[cleanU] = Object.assign({}, window._remoteUserProfilesCache[cleanU] || {}, { username: cleanU, profileLabel: pl });
               }
               if (typeof mergeStoredProfileFields === 'function') {
                 profileChanged = !!mergeStoredProfileFields(state.currentUser, d, { replace: true, protectContact: true });
@@ -6305,6 +6310,13 @@
                       }
                     });
                     const nextUserRec = Object.assign({}, updatedRec, subFields);
+                    if (typeof normalizeProfileLabel === 'function') {
+                      const recU = (typeof normalizeUsername === 'function')
+                        ? normalizeUsername((nextUserRec && nextUserRec.username) || cleanU)
+                        : String((nextUserRec && nextUserRec.username) || cleanU || '').toLowerCase().replace(/^@/, '');
+                      if (recU === cleanU) nextUserRec.profileLabel = normalizeProfileLabel(state.currentUser && state.currentUser.profileLabel);
+                      else delete nextUserRec.profileLabel;
+                    }
                     preserveNonEmptyContactFields(nextUserRec, readStoredUserRecord(cleanU) || existingRec);
                     localStorage.setItem(getAccountStorageKey('pixlynote_user', cleanU), JSON.stringify(nextUserRec));
                   }
@@ -8408,7 +8420,7 @@
     function resetProfileStateForAccountSwitch(nextUsername) {
       if (typeof state !== 'undefined' && state && state.currentUser) {
         clearStoredProfileFields(state.currentUser);
-        const switchClear = ['uid', 'id', '_avatarPendingIdb'];
+        const switchClear = ['uid', 'id', '_avatarPendingIdb', 'profileLabel'];
         (typeof STORED_ACCOUNT_FLAG_FIELDS !== 'undefined' ? STORED_ACCOUNT_FLAG_FIELDS : [
           'isBusinessPlus', 'verificationType', 'verificationStatus', 'governmentBadgeColor',
           'associatedBusinessUsername', 'associatedBusinessFullName', 'associatedBusinessAvatar',
@@ -12246,6 +12258,13 @@ function syncLikedStateToPosts() {
         } else if (state.currentUser._loadedProfileFields && state.currentUser._loadedProfileFields.dbaName) {
           cleanUser.dbaName = String(state.currentUser.dbaName || '');
         }
+        if (typeof normalizeProfileLabel === 'function') {
+          const recU = (typeof normalizeUsername === 'function')
+            ? normalizeUsername(cleanUser.username || curU)
+            : String(cleanUser.username || curU || '').toLowerCase().replace(/^@/, '');
+          if (recU && recU === curU) cleanUser.profileLabel = normalizeProfileLabel(state.currentUser && state.currentUser.profileLabel);
+          else delete cleanUser.profileLabel;
+        }
         const userStr = JSON.stringify(cleanUser);
         try { localStorage.setItem(k('pixlynote_user'), userStr); } catch(e) {}
         try {
@@ -12960,6 +12979,9 @@ function syncLikedStateToPosts() {
             const parsed = JSON.parse(savedUser);
             if (parsed && typeof parsed === 'object' && (!parsed.username || normalizeUsername(parsed.username) === curU)) {
               Object.assign(state.currentUser, parsed);
+              // profileLabel is always taken from the live users/{u} doc (missing = None). A leftover
+              // Fan/Parody/Commentary value from another account must not be restored from localStorage.
+              delete state.currentUser.profileLabel;
               if (typeof markStoredProfileFieldsLoaded === 'function') markStoredProfileFieldsLoaded(state.currentUser, parsed);
               if (typeof isBlankProfileField === 'function' && isBlankProfileField(parsed.phone) && savedPhone) {
                 state.currentUser.phone = savedPhone;
@@ -20937,7 +20959,9 @@ function syncLikedStateToPosts() {
             followingCount: following.length
           });
           window._remoteUserProfilesCache = window._remoteUserProfilesCache || {};
-          window._remoteUserProfilesCache[u] = Object.assign({}, window._remoteUserProfilesCache[u] || {}, d, { userStories: activeUserStories });
+          const cacheRec = Object.assign({}, window._remoteUserProfilesCache[u] || {}, d, { userStories: activeUserStories });
+          cacheRec.profileLabel = (typeof normalizeProfileLabel === 'function') ? normalizeProfileLabel(d.profileLabel) : (d.profileLabel || '');
+          window._remoteUserProfilesCache[u] = cacheRec;
           if (typeof notePrivacyFromDoc === 'function') notePrivacyFromDoc(u, d);
           (Array.isArray(d.notes) ? d.notes : []).forEach(n => {
             if (!n || n.id === undefined || n.id === null || !n.text) return;
@@ -28430,9 +28454,10 @@ function syncLikedStateToPosts() {
         businessVerificationLegacyExempt: false,
         profileLabel: ''
       };
-      function assign(d) {
+      function assign(d, fromLiveUserDoc) {
         if (!d) return;
         if (d.profileLabel !== undefined) flags.profileLabel = d.profileLabel || '';
+        else if (fromLiveUserDoc) flags.profileLabel = '';
         if (d.isVerified !== undefined) flags.isVerified = d.isVerified === true;
         if (d.isPlus !== undefined) flags.isPlus = d.isPlus === true;
         if (d.isBusinessPlus !== undefined) flags.isBusinessPlus = d.isBusinessPlus === true;
@@ -28446,12 +28471,13 @@ function syncLikedStateToPosts() {
       }
       if (cleanU) {
         // Weak default from the caller (may be a stale post/comment), then live user docs overwrite.
+        // A live doc that omits profileLabel means None — do not keep a stale Fan value from src or cache.
         assign(src);
-        assign(window._exploreUserDir && window._exploreUserDir.users && window._exploreUserDir.users.get(cleanU));
-        assign(window._remoteUserProfilesCache && window._remoteUserProfilesCache[cleanU]);
-        if (window._viewedConn && window._viewedConn.user === cleanU) assign(window._viewedConn.doc);
+        assign(window._exploreUserDir && window._exploreUserDir.users && window._exploreUserDir.users.get(cleanU), true);
+        assign(window._remoteUserProfilesCache && window._remoteUserProfilesCache[cleanU], true);
+        if (window._viewedConn && window._viewedConn.user === cleanU) assign(window._viewedConn.doc, true);
         if (typeof getCreatorInfo === 'function') assign(getCreatorInfo(cleanU));
-        if (state.currentUser && normalizeUsername(state.currentUser.username) === cleanU) assign(state.currentUser);
+        if (state.currentUser && normalizeUsername(state.currentUser.username) === cleanU) assign(state.currentUser, true);
       }
       return flags;
     }
@@ -28676,8 +28702,11 @@ function syncLikedStateToPosts() {
       Object.keys(fields).forEach((k) => { state.currentUser[k] = fields[k]; });
       try {
         const u = (typeof normalizeUsername === 'function') ? normalizeUsername(state.currentUser.username) : String(state.currentUser.username || '').toLowerCase();
-        localStorage.setItem('pixlynote_user_' + u, JSON.stringify(state.currentUser));
-        if (u === 'bradley_hansen') localStorage.setItem('pixlynote_user', JSON.stringify(state.currentUser));
+        const rec = Object.assign({}, state.currentUser);
+        const recU = (typeof normalizeUsername === 'function') ? normalizeUsername(rec.username || u) : String(rec.username || u || '').toLowerCase();
+        if (recU !== u) delete rec.profileLabel;
+        localStorage.setItem('pixlynote_user_' + u, JSON.stringify(rec));
+        if (u === 'bradley_hansen') localStorage.setItem('pixlynote_user', JSON.stringify(rec));
       } catch (e) {}
       if (typeof persistState === 'function') { try { persistState(); } catch (e) {} }
     }
@@ -31025,6 +31054,7 @@ function syncLikedStateToPosts() {
       if (loginPwInp) loginPwInp.value = '';
 
       state.isLoggedIn = false;
+      try { if (state.currentUser) state.currentUser.profileLabel = ''; } catch (eLbl) {}
       try { if (typeof updateGeminiCaptionButtonVisibility === 'function') updateGeminiCaptionButtonVisibility(); } catch (eCap) {}
       try { if (typeof updatePixlySeo === 'function') updatePixlySeo(); } catch (eSeo) {}
       const authView = document.getElementById('auth-view');
@@ -32424,9 +32454,14 @@ function syncLikedStateToPosts() {
       try { if (typeof renderFeed === 'function') renderFeed(); } catch (e) {}
       try { if (typeof renderNotes === 'function') renderNotes(); } catch (e) {}
     }
+    function profileLabelHistoryText(k) {
+      const n = normalizeProfileLabel(k);
+      return n ? PROFILE_LABEL_TEXT[n] : 'None';
+    }
     async function saveProfileLabel(value) {
       const next = normalizeProfileLabel(value);
       const curU = normalizeUsername((state.currentUser && state.currentUser.username) || '');
+      const prevLabel = normalizeProfileLabel(state.currentUser && state.currentUser.profileLabel);
       const fail = function (msg) {
         paintProfileLabelChoices(state.currentUser && state.currentUser.profileLabel, false);
         setProfileLabelMsg(msg, 'error');
@@ -32459,12 +32494,19 @@ function syncLikedStateToPosts() {
       if (normalizeUsername((state.currentUser && state.currentUser.username) || '') !== curU) return ok;
       if (!ok) return fail('Profile label not saved. Check your connection and try again.');
       state.currentUser.profileLabel = next;
-      if (window._remoteUserProfilesCache && window._remoteUserProfilesCache[curU]) window._remoteUserProfilesCache[curU].profileLabel = next;
+      window._remoteUserProfilesCache = window._remoteUserProfilesCache || {};
+      window._remoteUserProfilesCache[curU] = Object.assign({}, window._remoteUserProfilesCache[curU] || {}, { username: curU, profileLabel: next });
       const dirRec = window._exploreUserDir && window._exploreUserDir.users && window._exploreUserDir.users.get && window._exploreUserDir.users.get(curU);
       if (dirRec) dirRec.profileLabel = next;
+      let histOk = true;
+      if (prevLabel !== next && typeof recordProfileHistory === 'function') {
+        try {
+          histOk = !!(await recordProfileHistory(curU, [{ field: 'profileLabel', from: profileLabelHistoryText(prevLabel), to: profileLabelHistoryText(next), at: Date.now() }]));
+        } catch (eHist) { histOk = false; }
+      }
       paintProfileLabelChoices(next, false);
-      setProfileLabelMsg('Saved', 'ok');
-      if (typeof showToast === 'function') showToast('Profile label saved');
+      setProfileLabelMsg(histOk ? 'Saved' : "Saved, but it couldn't be saved to Profile History.", 'ok');
+      if (typeof showToast === 'function') showToast(histOk ? 'Profile label saved' : "Profile label saved. It couldn't be saved to Profile History.");
       refreshProfileLabelSurfaces();
       return true;
     }
@@ -32586,7 +32628,7 @@ function syncLikedStateToPosts() {
     // ---- Profile History: profileHistory/{username} = { username, updatedAt, fields: { name:[{from,to,at}], ... } } ----
     // Kept in its own small doc (not users/{u}, which is already large for some accounts). Newest first, 20 per field.
     // 'status' = Public / Private account changes (recorded by setAccountPrivacy).
-    const PROFILE_HISTORY_FIELDS = ['name', 'username', 'email', 'phone', 'bio', 'website', 'status', 'google'];
+    const PROFILE_HISTORY_FIELDS = ['name', 'username', 'email', 'phone', 'bio', 'website', 'status', 'google', 'profileLabel'];
     const PROFILE_HISTORY_CAP = 20;
     const PROFILE_HISTORY_MAXLEN = 500;
     function normalizeProfileHistory(raw) {
@@ -32731,7 +32773,15 @@ function syncLikedStateToPosts() {
         list.appendChild(empty);
         return;
       }
-      const show = (v) => v === '' ? (field === 'google' ? '(not linked)' : '(empty)') : (field === 'username' ? '@' + v : v);
+      const show = (v) => {
+        if (field === 'profileLabel') {
+          const k = (typeof normalizeProfileLabel === 'function') ? normalizeProfileLabel(v) : String(v || '').trim().toLowerCase();
+          if (v === 'None' || v === '') return 'None';
+          if (typeof PROFILE_LABEL_TEXT !== 'undefined' && PROFILE_LABEL_TEXT[k]) return PROFILE_LABEL_TEXT[k];
+          return String(v == null ? '' : v);
+        }
+        return v === '' ? (field === 'google' ? '(not linked)' : '(empty)') : (field === 'username' ? '@' + v : v);
+      };
       entries.forEach(e => {
         const row = document.createElement('div');
         row.className = 'ac-history-entry px-4 py-3 space-y-1';
@@ -38148,6 +38198,7 @@ function syncLikedStateToPosts() {
         } catch(e) {}
       }
       state.isLoggedIn = false;
+      try { if (state.currentUser) state.currentUser.profileLabel = ''; } catch (eLbl) {}
       try { if (typeof updateGeminiCaptionButtonVisibility === 'function') updateGeminiCaptionButtonVisibility(); } catch (eCap) {}
       try { if (typeof updatePixlySeo === 'function') updatePixlySeo(); } catch (eSeo) {}
       try {
