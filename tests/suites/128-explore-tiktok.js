@@ -73,7 +73,7 @@ const pillState = (page) => page.evaluate(() => {
   const o = {};
   ['pixlynote', 'x', 'instagram', 'tiktok', 'rednote', 'more'].forEach((k) => {
     const b = document.getElementById('explore-pill-' + k);
-    o[k] = b ? { pressed: b.getAttribute('aria-pressed'), purple: /from-violet-600/.test(b.className), text: b.textContent.trim(), hasIcon: !!b.querySelector('svg,img') } : null;
+    o[k] = b ? { pressed: b.getAttribute('aria-pressed'), purple: /from-violet-600/.test(b.className), text: ((b.querySelector('span') || b).textContent || '').trim(), hasIcon: !!b.querySelector('svg,img') } : null;
   });
   return o;
 });
