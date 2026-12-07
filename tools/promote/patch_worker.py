@@ -527,7 +527,10 @@ async function handlePromoteFreeStatus(req, env, cors, body) {
   if (!rl.ok) return json({ ok: false, error: "rate_limited" }, 429, cors);
   const username = normStripeUser(body && body.username);
   if (!USER_RE.test(username)) return json({ ok: false, error: "invalid_username" }, 400, cors);
-  const uid = await verifyFirebaseIdToken(env, body && body.idToken);
+  // Same token check as /promote/checkout. The web-key accounts:lookup is refused for server-side calls
+  // (the site's web key is referrer-restricted), so verifyFirebaseIdToken here answered 401 for every signed-in user.
+  let uid = "";
+  try { uid = await tfaVerifyIdToken(env, body && body.idToken); } catch (e) { return json({ ok: false, error: "auth_unavailable" }, 503, cors); }
   if (!uid) return json({ ok: false, error: "sign_in_required" }, 401, cors);
   let user;
   try { user = await fsGetDocAdmin(env, "users/" + encodeURIComponent(username)); } catch (e) { return json({ ok: false, error: "lookup_failed" }, 502, cors); }
