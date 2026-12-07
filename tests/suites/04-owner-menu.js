@@ -1,13 +1,13 @@
 'use strict';
 
 const { ALL_ACCOUNT_KEYS } = require('../helpers/harness');
-const EXPECT = ['Profile', 'Subscription', 'Settings and info', 'Help Center', 'Info & about'];
+const EXPECT = ['Profile', 'Subscription', 'Archive', 'Settings and info', 'Help Center', 'Info & about'];
 
 module.exports = {
   name: 'Owner menu',
   tests: [
     {
-      name: 'Owner menu: username with nothing under it, four items in order, no version footer',
+      name: 'Owner menu: username with nothing under it, six items in order, no version footer',
       accounts: ALL_ACCOUNT_KEYS,
       covers: ['el:#btn-profile-row-menu', 'el:#btn-profile-menu', 'el:#modal-profile-drawer', 'el:#drawer-username', 'handler:openProfileMenu', 'handler:handleDrawerProfileClick', 'handler:handleDrawerSubscriptionClick', 'handler:toggleDrawerSettingsInfo', 'handler:openProfileInfoAbout', 'el:#btn-drawer-info-about'],
       async run(ctx) {
