@@ -55,6 +55,12 @@ async function watchRednote(page) {
 
 async function setup(page, h, width, height) {
   await page.setViewportSize({ width: width || 390, height: height || 844 });
+  // Earlier suites on the same page (e.g. 13 New Chat) can leave window._exploreUserDir without a notes array,
+  // which makes the app's renderExplore throw when Explore opens. Give it an empty notes list for this suite only.
+  await page.evaluate(() => {
+    const d = window._exploreUserDir;
+    if (d && !Array.isArray(d.notes)) window._exploreUserDir = Object.assign({}, d, { notes: [] });
+  }).catch(() => {});
   await h.gotoMainTab(page, 'explore');
   await page.waitForTimeout(250);
   await page.evaluate(() => {
