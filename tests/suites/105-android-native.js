@@ -1670,7 +1670,7 @@ const GOOGLE_BROWSER_TESTS = [
     }
   },
   {
-    name: 'Android app Google: native fallback wiring (plugin allow-list, manifest filter, version 1.0.5)',
+    name: 'Android app Google: native fallback wiring (plugin allow-list, manifest filter, version 1.0.6)',
     accounts: ['signed-out'],
     covers: [],
     async run({ a }) {
@@ -1687,7 +1687,7 @@ const GOOGLE_BROWSER_TESTS = [
       a.ok(/registerPlugin\(PixlyGoogleBrowserPlugin\.class\);[\s\S]{0,500}super\.onCreate/.test(main), 'registered before super.onCreate');
       a.ok(/android:scheme="com\.pixlynote\.app" android:host="google-auth"/.test(man), 'return link filter');
       a.ok(!/android:autoVerify|android:scheme="https"/.test(man), 'no https app link claimed (pixlynote.com still opens in the browser)');
-      a.ok(/versionCode 6\b/.test(gradle) && /versionName "1\.0\.5"/.test(gradle), 'versionCode 6 / 1.0.5');
+      a.ok(/versionCode 7\b/.test(gradle) && /versionName "1\.0\.6"/.test(gradle), 'versionCode 7 / 1.0.6');
     }
   }
 ];
