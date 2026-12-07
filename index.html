@@ -7079,6 +7079,30 @@
           if (user.uid === d.uid) {
             window._pixlyAuthUsername = u; linkUidIndex(u);
             if (window.pixlyOwnerSessions && typeof window.pixlyOwnerSessions.remember === 'function') window.pixlyOwnerSessions.remember(u).catch(function () {});
+          } else if (typeof window.isPrivilegedReadOnly === 'function' && !window.isPrivilegedReadOnly() && typeof window.setPrivilegedReadOnlySession === 'function') {
+            // Delegate Auth on an owner-looking session with no banner: restore Privileged Access
+            // instead of showing a direct login as the target account.
+            var viewer = '';
+            try {
+              var rawPriv = (typeof window.readPrivilegedSessionRaw === 'function') ? window.readPrivilegedSessionRaw() : null;
+              var recPriv = rawPriv ? JSON.parse(rawPriv) : null;
+              if (recPriv && recPriv.viewer) viewer = String(recPriv.viewer).toLowerCase().replace(/^@/, '');
+            } catch (ePriv) {}
+            if (!viewer && window._pixlyAuthUsername && normU(window._pixlyAuthUsername) !== u) viewer = normU(window._pixlyAuthUsername);
+            if (!viewer && typeof window.getSessionAccounts === 'function') {
+              (window.getSessionAccounts() || []).forEach(function (a) {
+                var vu = normU(a && a.username);
+                if (!viewer && vu && vu !== u && typeof window.hasAcceptedPrivilegedAccess === 'function' && window.hasAcceptedPrivilegedAccess(vu, u)) viewer = vu;
+              });
+            }
+            if (!viewer) {
+              var known = (window.pixlyGuard && window.pixlyGuard.knownUids) || {};
+              Object.keys(known).forEach(function (k) {
+                if (!viewer && known[k] && known[k].uid === user.uid && normU(k) !== u) viewer = normU(k);
+              });
+            }
+            var grants = (typeof window.privilegedGrantsFromOwnerDoc === 'function') ? window.privilegedGrantsFromOwnerDoc(d, viewer) : [];
+            window.setPrivilegedReadOnlySession(u, viewer, grants);
           }
           return 'ok';
         }
@@ -37587,6 +37611,7 @@ function syncLikedStateToPosts() {
           state.privilegedOwner = '';
           state.privilegedViewer = '';
           try { sessionStorage.removeItem('pixly_priv_readonly_session'); } catch (e) {}
+          try { localStorage.removeItem('pixly_priv_readonly_session'); } catch (e) {}
         }
       } else if (restorePrivileged) {
         // Keep the stored session, but do not block persistState during login hydration.
@@ -38260,6 +38285,42 @@ function syncLikedStateToPosts() {
     }
 
     // --- Wire All Static DOM Events on Window Load ---
+    // Privileged Access: the banner flags must last as long as the saved username.
+    // They used to live only in sessionStorage. A reload called performLogin(savedU)
+    // without restorePrivileged, which cleared that record, and a new tab never had
+    // it, so the app looked signed in as the target account with no banner.
+    function pixlyPrivSessionKey() { return 'pixly_priv_readonly_session'; }
+    function readPrivilegedSessionRaw() {
+      try {
+        const s = sessionStorage.getItem(pixlyPrivSessionKey());
+        if (s) return s;
+      } catch (e) {}
+      try { return localStorage.getItem(pixlyPrivSessionKey()); } catch (e2) {}
+      return null;
+    }
+    function writePrivilegedSessionRaw(raw) {
+      try { sessionStorage.setItem(pixlyPrivSessionKey(), raw); } catch (e) {}
+      try { localStorage.setItem(pixlyPrivSessionKey(), raw); } catch (e2) {}
+    }
+    function clearPrivilegedSessionRaw() {
+      try { sessionStorage.removeItem(pixlyPrivSessionKey()); } catch (e) {}
+      try { localStorage.removeItem(pixlyPrivSessionKey()); } catch (e2) {}
+    }
+    function restoreSavedLoginSession() {
+      try {
+        if (state.isLoggedIn) return false;
+        if (localStorage.getItem('pixly_is_logged_in') !== '1') return false;
+        const savedU = localStorage.getItem('pixly_active_username');
+        if (!savedU || typeof performLogin !== 'function') return false;
+        performLogin(savedU, '', '', null, null, null, null, { restorePrivileged: true });
+        return true;
+      } catch (e) { return false; }
+    }
+    window.readPrivilegedSessionRaw = readPrivilegedSessionRaw;
+    window.writePrivilegedSessionRaw = writePrivilegedSessionRaw;
+    window.clearPrivilegedSessionRaw = clearPrivilegedSessionRaw;
+    window.restoreSavedLoginSession = restoreSavedLoginSession;
+
     function initializePixlyApp() {
       // Auto-purge stale or corrupted Bradley fields from @pixlynote cache
       try {
@@ -38311,8 +38372,11 @@ function syncLikedStateToPosts() {
       // does not leave a signed-in user on "Join Pixlynote".
       try {
         if (!state.isLoggedIn && localStorage.getItem('pixly_is_logged_in') === '1') {
-          const savedU = localStorage.getItem('pixly_active_username');
-          if (savedU && typeof performLogin === 'function') performLogin(savedU);
+          if (typeof restoreSavedLoginSession === 'function') restoreSavedLoginSession();
+          else {
+            const savedU = localStorage.getItem('pixly_active_username');
+            if (savedU && typeof performLogin === 'function') performLogin(savedU, '', '', null, null, null, null, { restorePrivileged: true });
+          }
         }
       } catch (e) {}
       try { if (typeof openSharedProfileFromUrl === 'function') openSharedProfileFromUrl(); } catch (eProf) {}
@@ -38488,8 +38552,11 @@ function syncLikedStateToPosts() {
         if (typeof updateChatHeadBadge === 'function') updateChatHeadBadge();
         try {
           if (!state.isLoggedIn && localStorage.getItem('pixly_is_logged_in') === '1') {
-            const savedU = localStorage.getItem('pixly_active_username');
-            if (savedU && typeof performLogin === 'function') performLogin(savedU);
+            if (typeof restoreSavedLoginSession === 'function') restoreSavedLoginSession();
+            else {
+              const savedU = localStorage.getItem('pixly_active_username');
+              if (savedU && typeof performLogin === 'function') performLogin(savedU, '', '', null, null, null, null, { restorePrivileged: true });
+            }
           }
         } catch(e) {}
       } catch(e) {}
@@ -46410,7 +46477,14 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       state.privilegedViewer = v;
       state.privilegedGrants = g;
       state.privilegedOwnerPreview = preview;
-      try { sessionStorage.setItem(PIXLY_PRIV_READONLY_KEY, JSON.stringify({ owner: o, viewer: v, grants: g, ownerPreview: preview })); } catch (e) {}
+      try {
+        const raw = JSON.stringify({ owner: o, viewer: v, grants: g, ownerPreview: preview });
+        if (typeof writePrivilegedSessionRaw === 'function') writePrivilegedSessionRaw(raw);
+        else {
+          sessionStorage.setItem(PIXLY_PRIV_READONLY_KEY, raw);
+          try { localStorage.setItem(PIXLY_PRIV_READONLY_KEY, raw); } catch (e2) {}
+        }
+      } catch (e) {}
       applyPrivilegedReadOnlyUi();
     }
     window.setPrivilegedReadOnlySession = setPrivilegedReadOnlySession;
@@ -46420,19 +46494,32 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       state.privilegedViewer = '';
       state.privilegedGrants = [];
       state.privilegedOwnerPreview = false;
-      try { sessionStorage.removeItem(PIXLY_PRIV_READONLY_KEY); } catch (e) {}
+      if (typeof clearPrivilegedSessionRaw === 'function') clearPrivilegedSessionRaw();
+      else {
+        try { sessionStorage.removeItem(PIXLY_PRIV_READONLY_KEY); } catch (e) {}
+        try { localStorage.removeItem(PIXLY_PRIV_READONLY_KEY); } catch (e2) {}
+      }
       applyPrivilegedReadOnlyUi();
     }
     window.clearPrivilegedReadOnlySession = clearPrivilegedReadOnlySession;
     function restorePrivilegedReadOnlySession(username) {
       try {
-        const raw = sessionStorage.getItem(PIXLY_PRIV_READONLY_KEY);
+        const raw = (typeof readPrivilegedSessionRaw === 'function')
+          ? readPrivilegedSessionRaw()
+          : (function () {
+              try {
+                const s = sessionStorage.getItem(PIXLY_PRIV_READONLY_KEY);
+                if (s) return s;
+              } catch (e) {}
+              try { return localStorage.getItem(PIXLY_PRIV_READONLY_KEY); } catch (e2) {}
+              return null;
+            })();
         if (!raw) { clearPrivilegedReadOnlySession(); return false; }
         const rec = JSON.parse(raw);
         const u = (typeof normalizeUsername === 'function') ? normalizeUsername(username) : String(username || '').toLowerCase();
         const owner = rec && rec.owner ? String(rec.owner).toLowerCase().replace(/^@/, '') : '';
-        if (rec && owner && owner === u && rec.viewer) {
-          setPrivilegedReadOnlySession(rec.owner, rec.viewer, rec.grants, { ownerPreview: !!rec.ownerPreview });
+        if (rec && owner && owner === u) {
+          setPrivilegedReadOnlySession(rec.owner, rec.viewer || '', rec.grants, { ownerPreview: !!rec.ownerPreview });
           return true;
         }
       } catch (e) {}

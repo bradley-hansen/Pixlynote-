@@ -744,6 +744,154 @@ module.exports = {
         });
         a.ok(fallback.resolved && !fallback.buttons && /Accepted/i.test(fallback.label), 'An already-accepted grant still shows the invite as Accepted with no buttons');
       }
+    },
+
+    {
+      name: 'Reloading or opening a new tab during Privileged Access keeps the banner and does not look like a direct login',
+      accounts: ['business'],
+      covers: [
+        'handler:restoreSavedLoginSession',
+        'handler:restorePrivilegedReadOnlySession',
+        'handler:setPrivilegedReadOnlySession',
+        'handler:readPrivilegedSessionRaw',
+        'handler:writePrivilegedSessionRaw',
+        'handler:clearPrivilegedSessionRaw',
+        'el:#privileged-readonly-banner'
+      ],
+      async run(ctx) {
+        const { page, h, a, account } = ctx;
+        const port = Number(new URL(page.url()).port);
+        await h.loadApp(page, { port });
+        await h.loginAs(page, account);
+        const owner = h.ACCOUNTS.personal;
+        await enterPrivilegedView(page, owner, account);
+
+        const afterSwitch = await page.evaluate(() => {
+          const bar = document.getElementById('privileged-readonly-banner');
+          let session = null;
+          let local = null;
+          try { session = sessionStorage.getItem('pixly_priv_readonly_session'); } catch (e) {}
+          try { local = localStorage.getItem('pixly_priv_readonly_session'); } catch (e) {}
+          return {
+            user: state.currentUser && state.currentUser.username,
+            flag: typeof isPrivilegedReadOnly === 'function' && isPrivilegedReadOnly(),
+            banner: !!(bar && !bar.classList.contains('hidden') && getComputedStyle(bar).display !== 'none'),
+            bannerText: (bar && bar.innerText) || '',
+            sessionStored: !!session,
+            localStored: !!local
+          };
+        });
+        a.ok(afterSwitch.flag && afterSwitch.banner, 'Privileged Access shows the banner after the switch');
+        a.ok(/@reg_personal/.test(afterSwitch.bannerText) && /Privileged Access/i.test(afterSwitch.bannerText), 'Banner names the target account');
+        a.ok(afterSwitch.sessionStored && afterSwitch.localStored, 'Privileged Access is saved in both sessionStorage and localStorage');
+
+        const afterReload = await page.evaluate(() => {
+          state.isLoggedIn = false;
+          if (typeof restoreSavedLoginSession === 'function') restoreSavedLoginSession();
+          if (typeof applyPrivilegedReadOnlyUi === 'function') applyPrivilegedReadOnlyUi();
+          const bar = document.getElementById('privileged-readonly-banner');
+          return {
+            user: state.currentUser && state.currentUser.username,
+            flag: typeof isPrivilegedReadOnly === 'function' && isPrivilegedReadOnly(),
+            banner: !!(bar && !bar.classList.contains('hidden') && getComputedStyle(bar).display !== 'none'),
+            bannerText: (bar && bar.innerText) || '',
+            viewer: state.privilegedViewer
+          };
+        });
+        a.equal(String(afterReload.user || '').toLowerCase(), 'reg_personal', 'Reload still shows the target account');
+        a.ok(afterReload.flag && afterReload.banner, 'Reload keeps the Privileged Access banner');
+        a.ok(/@reg_personal/.test(afterReload.bannerText), 'Reload banner still names the target');
+        a.equal(String(afterReload.viewer || '').toLowerCase(), String(account.username).toLowerCase(), 'Reload still records the viewer');
+
+        const afterNewTab = await page.evaluate(() => {
+          try { sessionStorage.removeItem('pixly_priv_readonly_session'); } catch (e) {}
+          state.isLoggedIn = false;
+          state.privilegedReadOnly = false;
+          if (typeof restoreSavedLoginSession === 'function') restoreSavedLoginSession();
+          if (typeof applyPrivilegedReadOnlyUi === 'function') applyPrivilegedReadOnlyUi();
+          const bar = document.getElementById('privileged-readonly-banner');
+          return {
+            user: state.currentUser && state.currentUser.username,
+            flag: typeof isPrivilegedReadOnly === 'function' && isPrivilegedReadOnly(),
+            banner: !!(bar && !bar.classList.contains('hidden') && getComputedStyle(bar).display !== 'none'),
+            bannerText: (bar && bar.innerText) || '',
+            localStill: !!localStorage.getItem('pixly_priv_readonly_session')
+          };
+        });
+        a.ok(afterNewTab.localStill, 'New-tab restore can still read Privileged Access from localStorage');
+        a.ok(afterNewTab.flag && afterNewTab.banner, 'A new tab keeps the Privileged Access banner');
+        a.ok(/@reg_personal/.test(afterNewTab.bannerText), 'New-tab banner still names the target');
+        a.equal(String(afterNewTab.user || '').toLowerCase(), 'reg_personal', 'New tab still shows the target account, not a full owner login');
+
+        const ownAgain = await page.evaluate((viewer) => {
+          if (typeof performLogin === 'function') {
+            performLogin(viewer.username, viewer.fullName, viewer.email || '', null, viewer.phone || '', viewer.accountType || 'business');
+          }
+          const bar = document.getElementById('privileged-readonly-banner');
+          return {
+            flag: typeof isPrivilegedReadOnly === 'function' && isPrivilegedReadOnly(),
+            banner: !!(bar && !bar.classList.contains('hidden') && getComputedStyle(bar).display !== 'none'),
+            localGone: !localStorage.getItem('pixly_priv_readonly_session'),
+            sessionGone: !sessionStorage.getItem('pixly_priv_readonly_session')
+          };
+        }, account);
+        a.ok(!ownAgain.flag && !ownAgain.banner, 'Signing back into your own account clears the banner');
+        a.ok(ownAgain.localGone && ownAgain.sessionGone, 'Signing into your own account clears the saved Privileged Access session');
+
+        await enterPrivilegedView(page, owner, account);
+        const beforeLogout = await page.evaluate(() => ({
+          flag: typeof isPrivilegedReadOnly === 'function' && isPrivilegedReadOnly(),
+          local: !!localStorage.getItem('pixly_priv_readonly_session'),
+          session: !!sessionStorage.getItem('pixly_priv_readonly_session')
+        }));
+        a.ok(beforeLogout.flag && beforeLogout.local && beforeLogout.session, 'Privileged Access is stored again before sign-out');
+
+        const afterLogout = await page.evaluate(() => {
+          if (typeof performLogout === 'function') performLogout();
+          const bar = document.getElementById('privileged-readonly-banner');
+          return {
+            loggedIn: !!state.isLoggedIn,
+            flag: typeof isPrivilegedReadOnly === 'function' && isPrivilegedReadOnly(),
+            banner: !!(bar && !bar.classList.contains('hidden') && getComputedStyle(bar).display !== 'none'),
+            localGone: !localStorage.getItem('pixly_priv_readonly_session'),
+            sessionGone: !sessionStorage.getItem('pixly_priv_readonly_session'),
+            activeGone: !localStorage.getItem('pixly_active_username'),
+            loggedFlagGone: localStorage.getItem('pixly_is_logged_in') !== '1'
+          };
+        });
+        a.ok(!afterLogout.loggedIn, 'Sign-out leaves the app signed out');
+        a.ok(!afterLogout.flag && !afterLogout.banner, 'Sign-out hides the Privileged Access banner');
+        a.ok(afterLogout.localGone && afterLogout.sessionGone, 'Sign-out clears the saved Privileged Access record in localStorage and sessionStorage');
+        a.ok(afterLogout.activeGone && afterLogout.loggedFlagGone, 'Sign-out clears the saved login username');
+
+        await h.loginAs(page, owner);
+        const ownerDirect = await page.evaluate(() => {
+          const bar = document.getElementById('privileged-readonly-banner');
+          return {
+            user: state.currentUser && state.currentUser.username,
+            flag: typeof isPrivilegedReadOnly === 'function' && isPrivilegedReadOnly(),
+            banner: !!(bar && !bar.classList.contains('hidden') && getComputedStyle(bar).display !== 'none'),
+            localGone: !localStorage.getItem('pixly_priv_readonly_session')
+          };
+        });
+        a.equal(String(ownerDirect.user || '').toLowerCase(), 'reg_personal', 'Direct owner login is the owner account');
+        a.ok(!ownerDirect.flag && !ownerDirect.banner, 'A direct owner login does not show the Privileged Access banner');
+        a.ok(ownerDirect.localGone, 'A direct owner login does not keep a Privileged Access record');
+
+        const ownerReload = await page.evaluate(() => {
+          state.isLoggedIn = false;
+          if (typeof restoreSavedLoginSession === 'function') restoreSavedLoginSession();
+          if (typeof applyPrivilegedReadOnlyUi === 'function') applyPrivilegedReadOnlyUi();
+          const bar = document.getElementById('privileged-readonly-banner');
+          return {
+            user: state.currentUser && state.currentUser.username,
+            flag: typeof isPrivilegedReadOnly === 'function' && isPrivilegedReadOnly(),
+            banner: !!(bar && !bar.classList.contains('hidden') && getComputedStyle(bar).display !== 'none')
+          };
+        });
+        a.equal(String(ownerReload.user || '').toLowerCase(), 'reg_personal', 'Reload after a direct owner login stays on the owner');
+        a.ok(!ownerReload.flag && !ownerReload.banner, 'Reload after a direct owner login does not show the Privileged Access banner');
+      }
     }
   ]
 };
