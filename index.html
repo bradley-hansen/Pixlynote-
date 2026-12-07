@@ -15238,13 +15238,20 @@ function syncLikedStateToPosts() {
         state.userStories = loaded;
       }
       const beforeLen = state.userStories.length;
+      const expiredForArchive = [];
       state.userStories = state.userStories.filter(s => {
         if (!s || !s.image) return false;
         const ts = typeof s.timestamp === 'number' ? s.timestamp : now;
         s.timestamp = ts;
         s.time = formatStoryRelativeTime(ts);
-        return (now - ts) < STORY_TTL_MS;
+        const live = (now - ts) < STORY_TTL_MS;
+        if (!live && !s.isEmptyPlaceholder) expiredForArchive.push(s);
+        return live;
       });
+      // Archive > Stories: keep a copy of every story that just ran out its 24 hours BEFORE it leaves the live list.
+      if (expiredForArchive.length && typeof queueExpiredStoriesForArchive === 'function') {
+        try { queueExpiredStoriesForArchive(curU, expiredForArchive); } catch (e) {}
+      }
       state.hasActiveUserStory = state.userStories.length > 0;
 
       if (state.stories && state.stories[0]) {
@@ -15297,6 +15304,229 @@ function syncLikedStateToPosts() {
       return state.userStories;
     }
     window.pruneExpiredUserStories = pruneExpiredUserStories;
+
+    // --- Archive > Stories (COS-127) ---
+    // A story still disappears from the live story ring after 24 hours. Before it leaves the live list the app now keeps a
+    // copy in users/{you}/storyArchive/{storyId}, which only the account owner can read (see firestore.rules).
+    // The copy is queued on this device first (localStorage) and removed from the queue only after the cloud write
+    // succeeds, so a failed write is retried on the next load instead of losing the story.
+    const STORY_ARCHIVE_MAX_PENDING = 40;
+    function storyArchivePendingKey(u) { return 'pixly_story_archive_pending_' + u; }
+    function readStoryArchivePending(u) {
+      try {
+        const arr = JSON.parse(localStorage.getItem(storyArchivePendingKey(u)) || '[]');
+        return Array.isArray(arr) ? arr.filter(r => r && r.id && r.image) : [];
+      } catch (e) { return []; }
+    }
+    function writeStoryArchivePending(u, arr) {
+      try {
+        if (arr.length) localStorage.setItem(storyArchivePendingKey(u), JSON.stringify(arr));
+        else localStorage.removeItem(storyArchivePendingKey(u));
+      } catch (e) {}
+    }
+    function storyArchiveDocId(s) {
+      const raw = String((s && s.id) != null && String(s.id) !== '' ? s.id : (s && s.timestamp) || Date.now());
+      return raw.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 120);
+    }
+    // Only the account owner's own sign-in archives (a Privileged Access delegate cannot write or read it).
+    function storyArchiveOwnerSession(u) {
+      const authU = (typeof window._pixlyAuthUsername === 'string') ? window._pixlyAuthUsername : '';
+      return !authU || normalizeUsername(authU) === normalizeUsername(u);
+    }
+    function queueExpiredStoriesForArchive(u, stories) {
+      u = normalizeUsername(u);
+      if (!u || !Array.isArray(stories) || !stories.length) return;
+      if (!storyArchiveOwnerSession(u)) return;
+      const pending = readStoryArchivePending(u);
+      const have = new Set(pending.map(r => r.id));
+      stories.forEach(st => {
+        if (!st || !st.image) return;
+        const id = storyArchiveDocId(st);
+        if (have.has(id)) return;
+        const ts = Number(st.timestamp) || Date.now();
+        pending.push({
+          id: id,
+          username: u,
+          image: String(st.image),
+          caption: typeof st.caption === 'string' ? st.caption : '',
+          timestamp: ts,
+          expiredAt: ts + STORY_TTL_MS,
+          audience: typeof st.audience === 'string' ? st.audience : 'public',
+          archivedAt: Date.now()
+        });
+        have.add(id);
+      });
+      writeStoryArchivePending(u, pending.slice(-STORY_ARCHIVE_MAX_PENDING));
+      flushStoryArchive(u);
+    }
+    let _storyArchiveFlushing = {};
+    async function flushStoryArchive(u) {
+      u = normalizeUsername(u || (state.currentUser && state.currentUser.username) || '');
+      if (!u || _storyArchiveFlushing[u]) return { ok: true, pending: readStoryArchivePending(u).length };
+      if (!(window.firebaseReady && window.firebase && window.firebase.db && window.firebase.setDoc)) return { ok: false, pending: readStoryArchivePending(u).length };
+      let pending = readStoryArchivePending(u);
+      if (!pending.length) return { ok: true, pending: 0 };
+      if (!storyArchiveOwnerSession(u)) { writeStoryArchivePending(u, []); return { ok: true, pending: 0 }; }
+      _storyArchiveFlushing[u] = true;
+      let failed = false;
+      try {
+        const { db, doc, setDoc } = window.firebase;
+        for (const rec of pending.slice()) {
+          try {
+            await setDoc(doc(db, 'users', u, 'storyArchive', rec.id), rec);
+            pending = readStoryArchivePending(u).filter(r => r.id !== rec.id);
+            writeStoryArchivePending(u, pending);
+          } catch (e) {
+            failed = true;
+            const code = String((e && (e.code || e.message)) || '');
+            // Not the owner's session (permission denied): drop the queue instead of keeping it forever.
+            if (/permission-denied|PERMISSION_DENIED/i.test(code)) { writeStoryArchivePending(u, []); failed = false; break; }
+          }
+        }
+      } finally {
+        _storyArchiveFlushing[u] = false;
+      }
+      return { ok: !failed, pending: readStoryArchivePending(u).length };
+    }
+    window.flushStoryArchive = flushStoryArchive;
+    window.queueExpiredStoriesForArchive = queueExpiredStoriesForArchive;
+
+    // Load the archive for the signed-in account: cloud copies plus any not yet uploaded from this device. Newest first.
+    async function loadStoryArchive() {
+      const u = normalizeUsername((state.currentUser && state.currentUser.username) || '');
+      if (!u) return { ok: false, items: [] };
+      try { if (typeof pruneExpiredUserStories === 'function') pruneExpiredUserStories(true); } catch (e) {}
+      try { await flushStoryArchive(u); } catch (e) {}
+      const byId = new Map();
+      readStoryArchivePending(u).forEach(r => byId.set(String(r.id), r));
+      let ok = true;
+      try {
+        if (!(window.firebase && window.firebase.db && window.firebase.getDocs)) throw new Error('offline');
+        const { db, collection, getDocs } = window.firebase;
+        const qs = await getDocs(collection(db, 'users', u, 'storyArchive'));
+        qs.forEach(d => { const v = d.data(); if (v && v.image) byId.set(String(v.id || d.id), v); });
+      } catch (e) { ok = false; }
+      const items = Array.from(byId.values()).filter(r => r && r.image)
+        .sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0));
+      return { ok: ok, items: items };
+    }
+    window.loadStoryArchive = loadStoryArchive;
+
+    function archiveFmtDate(ts) {
+      try {
+        return new Date(Number(ts)).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+      } catch (e) { return ''; }
+    }
+    function archiveShow(view) {
+      ['archive-view-home', 'archive-view-stories'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.classList.toggle('hidden', id !== view);
+      });
+      const t = document.getElementById('archive-title');
+      if (t) t.textContent = view === 'archive-view-stories' ? 'Stories' : 'Archive';
+      window._archiveView = view;
+    }
+    function renderArchiveStories(res) {
+      const items = (res && res.items) || [];
+      window._archiveItems = items;
+      const count = document.getElementById('archive-stories-count');
+      if (count) count.textContent = items.length === 1 ? '1 story' : (items.length + ' stories');
+      const err = document.getElementById('archive-error');
+      if (err) err.classList.toggle('hidden', !(res && res.ok === false));
+      const grid = document.getElementById('archive-stories-grid');
+      const empty = document.getElementById('archive-stories-empty');
+      if (!grid || !empty) return;
+      grid.textContent = '';
+      empty.classList.toggle('hidden', items.length > 0 || (res && res.ok === false));
+      items.forEach((it, idx) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'archive-story-tile text-left cursor-pointer group';
+        b.setAttribute('data-archive-idx', String(idx));
+        b.setAttribute('aria-label', 'Open story from ' + archiveFmtDate(it.timestamp));
+        b.onclick = function () { openArchiveStory(idx); };
+        const box = document.createElement('div');
+        box.className = 'relative w-full overflow-hidden rounded-xl bg-neutral-100 border border-neutral-200';
+        box.style.aspectRatio = '9 / 16';
+        const img = document.createElement('img');
+        img.alt = '';
+        img.className = 'w-full h-full object-cover group-hover:scale-[1.02] transition';
+        img.src = it.image;
+        box.appendChild(img);
+        const d = document.createElement('div');
+        d.className = 'archive-story-date mt-1 text-[10px] font-semibold text-neutral-600 leading-tight';
+        d.textContent = archiveFmtDate(it.timestamp);
+        b.appendChild(box);
+        b.appendChild(d);
+        grid.appendChild(b);
+      });
+    }
+    async function refreshArchiveStories() {
+      const empty = document.getElementById('archive-stories-empty');
+      const loading = document.getElementById('archive-stories-loading');
+      if (loading) loading.classList.remove('hidden');
+      if (empty) empty.classList.add('hidden');
+      let res;
+      try { res = await loadStoryArchive(); } catch (e) { res = { ok: false, items: [] }; }
+      if (loading) loading.classList.add('hidden');
+      renderArchiveStories(res);
+      return res;
+    }
+    function openArchiveModal() {
+      if (typeof closeProfileMenu === 'function') closeProfileMenu();
+      const modal = document.getElementById('modal-archive');
+      if (!modal) return;
+      modal.classList.remove('hidden');
+      modal.style.display = 'flex';
+      archiveShow('archive-view-home');
+      refreshArchiveStories();
+    }
+    function closeArchiveModal() {
+      closeArchiveStoryViewer();
+      const modal = document.getElementById('modal-archive');
+      if (!modal) return;
+      modal.classList.add('hidden');
+      modal.style.display = 'none';
+    }
+    function archiveBack() {
+      if (window._archiveView === 'archive-view-stories') archiveShow('archive-view-home');
+      else closeArchiveModal();
+    }
+    function openArchiveStoriesFolder() { archiveShow('archive-view-stories'); }
+    function openArchiveStory(idx) {
+      const items = window._archiveItems || [];
+      const it = items[idx];
+      const v = document.getElementById('modal-archive-story');
+      if (!it || !v) return;
+      window._archiveStoryIdx = idx;
+      document.getElementById('archive-story-img').src = it.image;
+      document.getElementById('archive-story-date').textContent = archiveFmtDate(it.timestamp);
+      const cap = document.getElementById('archive-story-caption');
+      cap.textContent = it.caption || '';
+      cap.classList.toggle('hidden', !it.caption);
+      document.getElementById('btn-archive-story-prev').classList.toggle('invisible', idx <= 0);
+      document.getElementById('btn-archive-story-next').classList.toggle('invisible', idx >= items.length - 1);
+      v.classList.remove('hidden');
+      v.style.display = 'flex';
+    }
+    function archiveStoryStep(d) {
+      const n = (window._archiveStoryIdx || 0) + d;
+      if (n >= 0 && n < (window._archiveItems || []).length) openArchiveStory(n);
+    }
+    function closeArchiveStoryViewer() {
+      const v = document.getElementById('modal-archive-story');
+      if (!v) return;
+      v.classList.add('hidden');
+      v.style.display = 'none';
+    }
+    window.openArchiveModal = openArchiveModal;
+    window.closeArchiveModal = closeArchiveModal;
+    window.archiveBack = archiveBack;
+    window.openArchiveStoriesFolder = openArchiveStoriesFolder;
+    window.openArchiveStory = openArchiveStory;
+    window.archiveStoryStep = archiveStoryStep;
+    window.closeArchiveStoryViewer = closeArchiveStoryViewer;
+    window.refreshArchiveStories = refreshArchiveStories;
 
     function isPinnedFeedStory(story) {
       if (!story) return false;
@@ -49679,6 +49909,20 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
           <svg class="w-4 h-4 text-neutral-400 group-hover:text-violet-600 group-hover:translate-x-0.5 transition" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
         </button>
 
+        <!-- Archive Option (Archive > Stories) -->
+        <button type="button" id="btn-drawer-archive" onclick="openArchiveModal()" class="w-full flex items-center justify-between p-3.5 rounded-2xl hover:bg-violet-50/70 border border-transparent hover:border-violet-100 transition text-left group cursor-pointer shadow-2xs">
+          <div class="flex items-center space-x-3">
+            <div class="w-10 h-10 rounded-xl bg-orange-100 text-orange-700 flex items-center justify-center font-bold text-lg group-hover:scale-105 transition shadow-2xs">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4"/></svg>
+            </div>
+            <div>
+              <div class="font-bold text-xs text-neutral-900 group-hover:text-violet-800 transition">Archive</div>
+              <div class="text-[10px] text-neutral-500">Your expired stories</div>
+            </div>
+          </div>
+          <svg class="w-4 h-4 text-neutral-400 group-hover:text-violet-600 group-hover:translate-x-0.5 transition" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+        </button>
+
         <!-- Settings and Info Accordion Toggle -->
         <button type="button" onclick="toggleDrawerSettingsInfo()" class="w-full flex items-center justify-between p-3.5 rounded-2xl hover:bg-violet-50/70 border border-transparent hover:border-violet-100 transition text-left group cursor-pointer shadow-2xs">
           <div class="flex items-center space-x-3">
@@ -49768,6 +50012,66 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
 
 
     </div>
+  </div>
+
+  <!-- ========================================================================= -->
+  <!-- ARCHIVE (Archive > Stories): owner-only; stories after their 24 hours are up -->
+  <!-- ========================================================================= -->
+  <div id="modal-archive" role="dialog" aria-modal="true" aria-labelledby="archive-title" class="hidden fixed inset-0 z-[60] bg-white flex-col" style="display: none;">
+    <div class="px-4 py-3.5 border-b border-neutral-100 flex items-center justify-between bg-neutral-50/80 flex-shrink-0">
+      <div class="flex items-center gap-2">
+        <button type="button" id="btn-archive-back" onclick="archiveBack()" class="p-1.5 -ml-1.5 text-neutral-500 hover:text-neutral-800 rounded-full hover:bg-neutral-200/60 transition cursor-pointer" title="Back" aria-label="Back">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
+        </button>
+        <h3 id="archive-title" class="text-sm font-bold text-neutral-900">Archive</h3>
+      </div>
+      <button type="button" id="btn-archive-close" onclick="closeArchiveModal()" class="p-1.5 text-neutral-400 hover:text-neutral-700 rounded-full hover:bg-neutral-200/60 transition cursor-pointer" title="Close" aria-label="Close">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="flex-1 overflow-y-auto p-4 w-full max-w-lg mx-auto">
+      <div id="archive-error" class="hidden mb-3 p-3 rounded-2xl bg-rose-50 border border-rose-100 text-[11px] text-rose-700 flex items-center justify-between gap-2" role="alert">
+        <span>Couldn't load your archive.</span>
+        <button type="button" id="btn-archive-retry" onclick="refreshArchiveStories()" class="font-bold underline cursor-pointer">Try again</button>
+      </div>
+      <div id="archive-view-home" class="space-y-2">
+        <button type="button" id="btn-archive-folder-stories" onclick="openArchiveStoriesFolder()" class="w-full flex items-center justify-between p-3.5 rounded-2xl hover:bg-violet-50/70 border border-neutral-100 hover:border-violet-100 transition text-left group cursor-pointer shadow-2xs">
+          <div class="flex items-center space-x-3">
+            <div class="w-10 h-10 rounded-xl bg-orange-100 text-orange-700 flex items-center justify-center group-hover:scale-105 transition shadow-2xs">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/></svg>
+            </div>
+            <div>
+              <div class="font-bold text-xs text-neutral-900 group-hover:text-violet-800 transition">Stories</div>
+              <div id="archive-stories-count" class="text-[10px] text-neutral-500">0 stories</div>
+            </div>
+          </div>
+          <svg class="w-4 h-4 text-neutral-400 group-hover:text-violet-600 group-hover:translate-x-0.5 transition" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+        </button>
+        <p class="px-1 pt-1 text-[10px] text-neutral-400 leading-relaxed">Stories move here after their 24 hours are up. Only you can see your archive.</p>
+      </div>
+      <div id="archive-view-stories" class="hidden">
+        <div id="archive-stories-loading" class="hidden text-center text-[11px] text-neutral-400 py-6">Loading…</div>
+        <div id="archive-stories-empty" class="hidden text-center py-12 px-4">
+          <div class="text-sm font-bold text-neutral-800">No archived stories yet</div>
+          <div class="mt-1 text-[11px] text-neutral-500 leading-relaxed">When a story you share runs out its 24 hours, it will show up here. Only you can see it.</div>
+        </div>
+        <div id="archive-stories-grid" class="grid grid-cols-3 gap-2.5"></div>
+      </div>
+    </div>
+  </div>
+  <div id="modal-archive-story" role="dialog" aria-modal="true" aria-label="Archived story" class="hidden fixed inset-0 z-[70] bg-black/95 flex-col items-center justify-center" style="display: none;">
+    <div class="absolute top-0 inset-x-0 p-4 flex items-center justify-between">
+      <div id="archive-story-date" class="text-xs font-semibold text-white/90"></div>
+      <button type="button" id="btn-archive-story-close" onclick="closeArchiveStoryViewer()" class="p-1.5 text-white/80 hover:text-white rounded-full hover:bg-white/10 transition cursor-pointer" title="Close" aria-label="Close">
+        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="flex items-center justify-center w-full px-2 gap-1" style="max-height:80vh">
+      <button type="button" id="btn-archive-story-prev" onclick="archiveStoryStep(-1)" class="p-2 text-white/70 hover:text-white cursor-pointer" title="Newer" aria-label="Newer story"><svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg></button>
+      <img id="archive-story-img" alt="Archived story" class="max-h-[78vh] max-w-full rounded-2xl object-contain" style="max-width:min(100%,420px)">
+      <button type="button" id="btn-archive-story-next" onclick="archiveStoryStep(1)" class="p-2 text-white/70 hover:text-white cursor-pointer" title="Older" aria-label="Older story"><svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg></button>
+    </div>
+    <div id="archive-story-caption" class="hidden mt-3 px-6 text-center text-sm text-white/90 max-w-md"></div>
   </div>
 
   <!-- ========================================================================= -->
