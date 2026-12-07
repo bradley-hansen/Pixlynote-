@@ -428,7 +428,9 @@ module.exports = {
           a.ok(xp.labelW <= 1, 'X shows only its logo: the "X" label is hidden visually, so it no longer reads "X X" (label width ' + xp.labelW + ')');
           a.equal(info.find((p) => p.k === 'instagram').label, 'Instagram', 'Instagram label');
           await page.click('#explore-pill-rednote');
-          a.ok(await page.evaluate(() => document.getElementById('explore-coming-soon').textContent === 'Rednote is coming soon.'), 'Rednote still says coming soon');
+          await page.waitForTimeout(300);
+          a.ok(await page.evaluate(() => document.getElementById('explore-coming-soon').classList.contains('hidden')), 'Rednote no longer says coming soon');
+          a.ok(await vis(page, '#explore-rednote-panel'), 'Rednote opens its own link-card panel (tested in suite 130)');
           await page.waitForTimeout(500);
           await shot(page, 'pill-row-phone-390');
         } finally { await teardown(page); }
