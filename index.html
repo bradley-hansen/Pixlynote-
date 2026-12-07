@@ -28637,7 +28637,14 @@ function syncLikedStateToPosts() {
       const myGen = ++_profileLookupGen;
       const stillViewing = () => myGen === _profileLookupGen && state.viewedCreator && normalizeUsername(state.viewedCreator.username) === cleanU;
       const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const inUrlLookup = () => {
+        const tab = document.getElementById('tab-user-profile');
+        return !!(tab && tab.getAttribute('data-profile-lookup') === 'loading');
+      };
       const mark = (mode) => {
+        // Only replace a cold /@username lookup. An in-app profile already on screen
+        // (local or seed data, no cloud doc) must stay visible.
+        if (!inUrlLookup()) return;
         if (typeof setUserProfileLookupStatus === 'function') setUserProfileLookupStatus(cleanU, mode);
         else if (mode === 'missing' && typeof showUserProfileNotFound === 'function') showUserProfileNotFound(cleanU);
       };

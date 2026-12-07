@@ -582,6 +582,19 @@ module.exports = {
         st = await lookupState();
         a.ok(st.mode === 'unavailable' && /hidden_user_terms/.test(st.name), 'Deactivated account is marked unavailable: ' + JSON.stringify(st));
         a.ok(!/Couldn't find this account/i.test(st.title), 'Deactivated account is not described as missing');
+
+        // 5) In-app open of a local user with no cloud doc must keep the profile (and the More button).
+        await stubGetDoc('missing');
+        await page.evaluate(() => {
+          if (typeof hideUserProfileNotFound === 'function') hideUserProfileNotFound();
+          if (typeof viewUserProfile === 'function') viewUserProfile('local_only_user');
+        });
+        await page.waitForTimeout(300);
+        st = await lookupState();
+        const moreVisible = await vis(page, 'btn-user-profile-more');
+        a.ok(!st.notFoundClass && !/Couldn't find this account|Looking up this account|couldn't load this profile/i.test(st.title),
+          'In-app profile with no cloud doc stays on the profile, not a lookup panel: ' + JSON.stringify(st));
+        a.ok(moreVisible, 'More stays visible on an in-app profile that has no cloud doc');
       }
     }
   ]
