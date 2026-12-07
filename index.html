@@ -9766,6 +9766,15 @@ function saveAccountLikes(username) {
     function isUsableAvatar(a) {
       return typeof a === 'string' && a.length > 20 && a !== 'undefined' && a !== NEUTRAL_BLANK_AVATAR;
     }
+    // Stock community illustrations, baked presets, and the grey silhouette are not a person's photo.
+    function isPlaceholderAuthorAvatar(a) {
+      if (typeof isUsableAvatar === 'function' ? !isUsableAvatar(a) : !(typeof a === 'string' && a.length > 20 && a !== 'undefined')) return true;
+      if (typeof COMMUNITY_IMAGES !== 'undefined' && Array.isArray(COMMUNITY_IMAGES) && COMMUNITY_IMAGES.indexOf(a) !== -1) return true;
+      if (typeof PRESET_IMAGES !== 'undefined' && Array.isArray(PRESET_IMAGES) && PRESET_IMAGES.some(function (img) { return img && img.path === a; })) return true;
+      if (a.includes('Lake Moraine') || a.includes('banff') || a.includes('unsplash.com/photo-1506744038136')) return true;
+      return false;
+    }
+    window.isPlaceholderAuthorAvatar = isPlaceholderAuthorAvatar;
     function compactAvatarRef(a) {
       // Keep short http(s) links only; data: URLs bloat users/{u} docs past Firestore's 1 MiB limit.
       return (typeof a === 'string' && /^https?:\/\//.test(a) && a.length < 600) ? a : '';
@@ -11576,7 +11585,7 @@ function syncLikedStateToPosts() {
             authorId: uid,
             author: state.currentUser.username,
             authorName: (typeof currentPublicAuthorName === 'function') ? currentPublicAuthorName() : (state.currentUser.fullName),
-            authorAvatar: state.currentUser.avatar,
+            authorAvatar: (post && post.authorAvatar) || ((typeof resolveOwnerAvatarForNewPost === 'function') ? resolveOwnerAvatarForNewPost() : (state.currentUser && state.currentUser.avatar)) || '',
             location: post.location,
             image: post.image,
             caption: post.caption,
@@ -23331,7 +23340,9 @@ function syncLikedStateToPosts() {
 
         const currentUsername = (state.currentUser.username || 'bradley_hansen').replace(/^@/, '');
         const currentFullName = (typeof currentPublicAuthorName === 'function') ? (currentPublicAuthorName() || state.currentUser.fullName || 'Bradley Hansen') : (state.currentUser.fullName || 'Bradley Hansen');
-        const currentAvatar = state.currentUser.avatar || (PRESET_IMAGES && PRESET_IMAGES[0] ? PRESET_IMAGES[0].path : '');
+        const currentAvatar = (typeof resolveOwnerAvatarForNewPost === 'function')
+          ? resolveOwnerAvatarForNewPost()
+          : ((state.currentUser && state.currentUser.avatar) || '');
 
         // Anti-duplicate protection: prevent duplicate post created within 2500ms
         const now = Date.now();
@@ -26604,21 +26615,105 @@ function syncLikedStateToPosts() {
     }
     window.getCreatorInfo = getCreatorInfo;
 
-    // Guaranteed helper to retrieve accurate post author avatar
+    // Live photo from the author's current cloud/profile cache (not a stock placeholder).
+    function liveAuthorAvatar(username) {
+      const u = (typeof normalizeUsername === 'function') ? normalizeUsername(username || '') : String(username || '').toLowerCase().replace(/^@/, '');
+      if (!u) return '';
+      try {
+        const rc = window._remoteUserProfilesCache && window._remoteUserProfilesCache[u];
+        const fromCache = rc && (rc.avatar || rc.photoURL);
+        if (fromCache && (typeof isPlaceholderAuthorAvatar === 'function' ? !isPlaceholderAuthorAvatar(fromCache) : !!fromCache)) return fromCache;
+        const dir = window._exploreUserDir;
+        const rec = dir && dir.users && (typeof dir.users.get === 'function' ? dir.users.get(u) : dir.users[u]);
+        const fromDir = rec && (rec.avatar || rec.photoURL);
+        if (fromDir && (typeof isPlaceholderAuthorAvatar === 'function' ? !isPlaceholderAuthorAvatar(fromDir) : !!fromDir)) return fromDir;
+      } catch (e) {}
+      return '';
+    }
+    window.liveAuthorAvatar = liveAuthorAvatar;
+
+    // Owner photo to stamp on a new post (including Privileged Access). Never a stock preset or blank.
+    function resolveOwnerAvatarForNewPost() {
+      const u = (typeof normalizeUsername === 'function')
+        ? normalizeUsername((state.currentUser && state.currentUser.username) || '')
+        : String((state.currentUser && state.currentUser.username) || '').toLowerCase().replace(/^@/, '');
+      if (state.currentUser && (typeof isPlaceholderAuthorAvatar === 'function' ? !isPlaceholderAuthorAvatar(state.currentUser.avatar) : !!(state.currentUser.avatar))) {
+        return state.currentUser.avatar;
+      }
+      const live = liveAuthorAvatar(u);
+      if (live) return live;
+      try {
+        const stored = localStorage.getItem('pixly_account_' + u);
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (parsed && (typeof isPlaceholderAuthorAvatar === 'function' ? !isPlaceholderAuthorAvatar(parsed.avatar) : !!parsed.avatar)) return parsed.avatar;
+        }
+        const accts = JSON.parse(localStorage.getItem('pixly_accounts') || '{}');
+        if (accts[u] && (typeof isPlaceholderAuthorAvatar === 'function' ? !isPlaceholderAuthorAvatar(accts[u].avatar) : !!accts[u].avatar)) return accts[u].avatar;
+      } catch (e) {}
+      return '';
+    }
+    window.resolveOwnerAvatarForNewPost = resolveOwnerAvatarForNewPost;
+
+    function scheduleAuthorAvatarHydration(username) {
+      const u = (typeof normalizeUsername === 'function') ? normalizeUsername(username || '') : String(username || '').toLowerCase().replace(/^@/, '');
+      if (!u) return;
+      window._authorAvatarHydrateRequested = window._authorAvatarHydrateRequested || {};
+      if (window._authorAvatarHydrateRequested[u]) return;
+      if (liveAuthorAvatar(u)) return;
+      window._authorAvatarHydrateRequested[u] = true;
+      try {
+        if (typeof loadExploreUserDirectory === 'function') {
+          Promise.resolve(loadExploreUserDirectory()).then(function () {
+            if (!liveAuthorAvatar(u)) return;
+            if (typeof renderFeed === 'function') renderFeed();
+            if (typeof renderProfile === 'function') renderProfile();
+            if (typeof renderLikes === 'function') renderLikes();
+            if (state.currentModalPostId && typeof openPostDetailModal === 'function') openPostDetailModal(state.currentModalPostId);
+          }).catch(function () {});
+        }
+      } catch (e) {}
+    }
+
+    // Prefer the author's current profile photo, then the photo stamped on the post.
+    // Stock community illustrations (including the blue "surf" placeholder) must not
+    // hide a real photo, which is what happened on Privileged Access posts in the feed.
     function getPostAuthorAvatar(post) {
       if (!post) return BRADLEY_AVATAR_IMAGE;
       const authorClean = normalizeUsername(post.author || '');
       const curU = normalizeUsername(state.currentUser && state.currentUser.username ? state.currentUser.username : '');
+      const isPh = (typeof isPlaceholderAuthorAvatar === 'function') ? isPlaceholderAuthorAvatar : function (a) {
+        return !(typeof a === 'string' && a.length > 20 && a !== 'undefined');
+      };
 
-      // 1. If author is active logged-in user, return active avatar
-      if (curU && authorClean === curU && state.currentUser.avatar) {
+      // 1. If author is the active logged-in user and they have a real photo, use it
+      if (curU && authorClean === curU && state.currentUser.avatar && !isPh(state.currentUser.avatar)) {
         return state.currentUser.avatar;
       }
 
-      // 2. Specific brand accounts
+      // 2. Author's current cloud/profile photo (heals older posts when they change it)
+      const live = liveAuthorAvatar(authorClean);
+      if (live) return live;
+
+      // 3. Registered accounts in storage, only when the stored photo is real
+      try {
+        const stored = localStorage.getItem('pixly_account_' + authorClean);
+        if (stored) {
+          const parsedAcc = JSON.parse(stored);
+          if (parsedAcc && parsedAcc.avatar && !isPh(parsedAcc.avatar)) return parsedAcc.avatar;
+        }
+      } catch(e) {}
+
+      // 4. Photo stamped on the post
+      if (post.authorAvatar && !isPh(post.authorAvatar)) {
+        scheduleAuthorAvatarHydration(authorClean);
+        return post.authorAvatar;
+      }
+
+      // 5. Specific brand accounts (baked photos) when nothing live or stamped is usable
       if (authorClean === 'bradley_hansen') {
         const bradSaved = localStorage.getItem('pixly_avatar');
-        if (bradSaved) return bradSaved;
+        if (bradSaved && !isPh(bradSaved)) return bradSaved;
         return BRADLEY_AVATAR_IMAGE;
       }
       if (authorClean === 'pixlynote') {
@@ -26628,26 +26723,13 @@ function syncLikedStateToPosts() {
         return DIGITAL_ASSET_PRO_AVATAR;
       }
 
-      // 3. Registered accounts in storage
-      try {
-        const stored = localStorage.getItem('pixly_account_' + authorClean);
-        if (stored) {
-          const parsedAcc = JSON.parse(stored);
-          if (parsedAcc && parsedAcc.avatar) return parsedAcc.avatar;
-        }
-      } catch(e) {}
-
-      // 4. Creator directory lookup
+      // 6. Creator directory — only a real photo, not a stock community illustration
       const info = getCreatorInfo(authorClean);
-      if (info && info.avatar) {
+      if (info && info.avatar && !isPh(info.avatar)) {
         return info.avatar;
       }
 
-      // 5. Post explicit authorAvatar if valid
-      if (post.authorAvatar && typeof post.authorAvatar === 'string' && post.authorAvatar.length > 20 && !post.authorAvatar.includes('Lake Moraine') && !post.authorAvatar.includes('banff') && !post.authorAvatar.includes('unsplash.com/photo-1506744038136')) {
-        return post.authorAvatar;
-      }
-
+      scheduleAuthorAvatarHydration(authorClean);
       return COMMUNITY_IMAGES[0];
     }
     window.getPostAuthorAvatar = getPostAuthorAvatar;
