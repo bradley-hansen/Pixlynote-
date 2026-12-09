@@ -762,6 +762,8 @@
     body.privileged-read-only #btn-user-profile-follow,
     body.privileged-read-only #btn-user-profile-connect,
     stripe-buy-button[data-stripe-unavailable] { display: none !important; }
+    /* Android app with Google Play Billing: the Google Play buttons replace the Stripe buy buttons (website unchanged). */
+    html.pixly-play-billing #pixly-stripe-buy-btn, html.pixly-play-billing #pixly-stripe-business-buy-btn { display: none !important; }
     body.privileged-read-only #pixly-stripe-buy-btn,
     body.privileged-read-only #pixly-stripe-business-buy-btn,
     body.privileged-read-only stripe-buy-button,
@@ -53111,6 +53113,299 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       _browser: { parseReturn: parseReturn, handleReturnUrl: handleReturnUrl, pendingKey: PENDING_KEY }
     };
     if (isNative()) listenForReturn();
+  })();
+  </script>
+
+  <script>
+  // Google Play Billing for Plus / Business Plus. Inside the Android app only (PixlyBilling plugin present) the
+  // subscription modal shows Google Play buttons instead of the Stripe buy buttons. On the website nothing here
+  // changes the page: Stripe checkout stays exactly as it was. The page never grants Plus itself: every purchase
+  // token goes to the Worker (POST /play/verify-subscription), which checks it with Google, saves Plus server-side and
+  // acknowledges it. Only what the Worker answers is shown.
+  (function () {
+    'use strict';
+    var U = window.pixlyNative && window.pixlyNative._u;
+    if (!U) return;
+    var isNative = U.isNative, plugin = U.plugin, toast = U.toast, readJson = U.readJson, writeJson = U.writeJson;
+    var PRODUCTS = {
+      plus: { productId: 'pixlynote_plus', basePlanId: 'plus-monthly', label: 'Pixlynote Plus', price: '$9.99/month' },
+      business: { productId: 'pixlynote_business_plus', basePlanId: 'business-plus-monthly', label: 'Business Plus', price: '$29.99/month' }
+    };
+    var KIND_OF = { pixlynote_plus: 'plus', pixlynote_business_plus: 'business' };
+    var MANAGE_URL = 'https://play.google.com/store/account/subscriptions?package=com.pixlynote.app';
+    var PENDING_KEY = 'pixly_play_pending';     // [{ token, productId, username, at }] verified later (e.g. Worker down)
+    var RECHECK_KEY = 'pixly_play_recheck_';    // + username: last /play/recheck time
+    var MSG = {
+      canceled: 'Purchase canceled. Nothing was charged.',
+      not_found: "This plan isn't available in Google Play yet. Nothing was charged.",
+      unavailable: "Google Play billing isn't available on this phone. Nothing was charged.",
+      network: "Couldn't reach Google Play. Check your connection and try again. Nothing was charged.",
+      busy: 'A purchase is already open. Finish or close it first.',
+      error: "Google Play couldn't start the purchase. Nothing was charged.",
+      pending: 'Your payment is pending. Your membership turns on as soon as Google Play confirms it.',
+      signin: 'Log in to subscribe.',
+      verify_failed: "We couldn't confirm your purchase with Google Play yet. We'll try again the next time you open Pixlynote. If it can't be confirmed, Google refunds it automatically.",
+      other_account: 'This Google Play subscription belongs to a different Pixlynote account. Log in to that account, or manage it in Google Play.',
+      restored_none: 'No Google Play subscriptions found for this account.',
+      biz_gate: 'Submit a business verification application before checkout.'
+    };
+    var busy = false;
+
+    function active() { return !!plugin('PixlyBilling'); }
+    function api() { return (typeof PIXLYNOTE_API_ENDPOINT === 'string' && PIXLYNOTE_API_ENDPOINT) ? PIXLYNOTE_API_ENDPOINT : (window.PIXLYNOTE_API_ENDPOINT || ''); }
+    function norm(u) { return String(u || '').trim().replace(/^@+/, '').toLowerCase(); }
+    function account() {
+      var fb = window.firebase;
+      var u = fb && fb.auth && fb.auth.currentUser;
+      if (!u || u.isAnonymous || !u.uid) return null;
+      if (!(window.state && state.isLoggedIn)) return null;
+      if (state.privilegedReadOnly || (typeof isPrivilegedReadOnly === 'function' && isPrivilegedReadOnly())) return null;
+      var name = norm(window._pixlyAuthUsername || (state.currentUser && state.currentUser.username));
+      if (!name) return null;
+      if (state.currentUser && state.currentUser.username && norm(state.currentUser.username) !== name) return null;
+      return { username: name, user: u };
+    }
+    async function sha256Hex(s) {
+      var buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(s)));
+      return Array.prototype.map.call(new Uint8Array(buf), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+    }
+    async function idToken(acct) { try { return await acct.user.getIdToken(); } catch (e) { return ''; } }
+    async function post(path, body) {
+      try {
+        var r = await fetch(api() + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        var d = await r.json().catch(function () { return null; });
+        return { status: r.status, data: d || {} };
+      } catch (e) { return { status: 0, data: {} }; }
+    }
+
+    // Shows only what the Worker saved (fields it returns). Never sets anything the Worker didn't confirm.
+    function showSaved(acct, res) {
+      var cu = window.state && state.currentUser;
+      if (!cu || norm(cu.username) !== acct.username || !res || !res.fields) return;
+      var f = res.fields;
+      if (res.plan === 'business') {
+        cu.isBusinessPlus = f.isBusinessPlus === true;
+        if (f.isBusinessPlus === true && cu.subscriptionStatus !== 'active') cu.subscriptionStatus = 'active';
+      } else {
+        cu.isPlus = f.isPlus === true;
+        cu.isVerified = f.isVerified === true;
+        cu.subscriptionStatus = f.subscriptionStatus || (f.isPlus ? 'active' : 'inactive');
+      }
+      cu.playBilling = { plan: res.plan, active: res.active === true, expiryTime: res.expiryTime || 0 };
+      try { if (typeof persistCurrentUserSubscription === 'function') persistCurrentUserSubscription(); } catch (e) {}
+      try { if (typeof syncGovOrgVerificationWithSubscription === 'function') syncGovOrgVerificationWithSubscription(acct.username); } catch (e) {}
+      ['renderProfile', 'renderNotes', 'renderFeed', 'updateSubscriptionModalUI'].forEach(function (fn) { try { if (typeof window[fn] === 'function') window[fn](); } catch (e) {} });
+      syncButtons();
+    }
+
+    function queuePending(p, username) {
+      var list = (readJson(PENDING_KEY) || []).filter(function (x) { return x && x.token !== p.purchaseToken; });
+      list.push({ token: p.purchaseToken, productId: p.productId, username: username, at: Date.now() });
+      writeJson(PENDING_KEY, list.slice(-5));
+    }
+    function dropPending(token) {
+      var list = (readJson(PENDING_KEY) || []).filter(function (x) { return x && x.token !== token; });
+      writeJson(PENDING_KEY, list.length ? list : null);
+    }
+
+    // Verifies one purchase with the Worker. Returns 'active' | 'inactive' | 'pending' | 'other_account' | 'failed'.
+    async function verifyPurchase(acct, p, opts) {
+      var b = plugin('PixlyBilling');
+      if (!p || !p.purchaseToken || !KIND_OF[p.productId]) return 'failed';
+      if (p.purchaseState === 'pending') return 'pending';
+      var tok = await idToken(acct);
+      if (!tok) { queuePending(p, acct.username); return 'failed'; }
+      var r = await post('/play/verify-subscription', { username: acct.username, idToken: tok, productId: p.productId, purchaseToken: p.purchaseToken });
+      var d = r.data || {};
+      window._pixlyPlayLastVerify = { status: r.status, error: d.error || '', active: d.active === true, applied: d.applied === true };
+      if (r.status === 403 && d.error === 'account_mismatch') { dropPending(p.purchaseToken); return 'other_account'; }
+      if (r.status !== 200 || d.ok !== true) { if (!(opts && opts.noQueue)) queuePending(p, acct.username); return 'failed'; }
+      dropPending(p.purchaseToken);
+      if (d.pending) return 'pending';
+      if (d.applied) showSaved(acct, d);
+      // Fallback acknowledge only after the Worker verified and saved it.
+      if (d.applied && d.active && d.acknowledged === false && !p.acknowledged && b) {
+        try { await b.acknowledge({ purchaseToken: p.purchaseToken }); } catch (e) {}
+      }
+      return d.active ? 'active' : 'inactive';
+    }
+
+    function bizAllowed() {
+      var u = window.state && state.currentUser;
+      if (!u) return false;
+      var isBiz = u.accountType === 'business' || norm(u.username) === 'pixlynote';
+      if (!isBiz || u.isBusinessPlus) return true;
+      return typeof businessVerificationAllowsCheckout === 'function' ? businessVerificationAllowsCheckout(u) : true;
+    }
+
+    async function buy(kind) {
+      if (busy) return 'busy';
+      var b = plugin('PixlyBilling');
+      var P = PRODUCTS[kind];
+      if (!b || !P) return 'unavailable';
+      if (typeof isPrivilegedReadOnly === 'function' && isPrivilegedReadOnly()) { if (typeof privilegedActionBlocked === 'function') privilegedActionBlocked(); return 'blocked'; }
+      var acct = account();
+      if (!acct) { toast(MSG.signin); return 'signin'; }
+      if (kind === 'business' && !bizAllowed()) {
+        if (typeof openBusinessVerificationModal === 'function') openBusinessVerificationModal({ fromCheckout: true });
+        toast(MSG.biz_gate);
+        return 'biz_gate';
+      }
+      busy = true; syncButtons();
+      try {
+        var accountId = await sha256Hex(acct.user.uid);
+        var res;
+        try { res = await b.purchase({ productId: P.productId, basePlanId: P.basePlanId, accountId: accountId }); }
+        catch (e) { res = { status: 'error' }; }
+        var st = (res && res.status) || 'error';
+        if (st === 'purchased' || st === 'already_owned' || st === 'pending') {
+          var mine = ((res && res.purchases) || []).filter(function (p) { return p && p.productId === P.productId; });
+          if (!mine.length) { toast(st === 'pending' ? MSG.pending : MSG.error); return st === 'pending' ? 'pending' : 'error'; }
+          var out = await verifyPurchase(acct, mine[0]);
+          if (out === 'active') toast(kind === 'business' ? (window.BIZ_PLUS_TOAST_BADGE || 'Business Plus activated!') : 'Pixlynote Plus activated! Blue badge enabled \u2713');
+          else if (out === 'pending') toast(MSG.pending);
+          else if (out === 'other_account') toast(MSG.other_account);
+          else toast(MSG.verify_failed);
+          return out;
+        }
+        toast(MSG[st] || MSG.error);
+        return st;
+      } finally { busy = false; syncButtons(); }
+    }
+
+    // Restore: verify every active Pixlynote subscription this Google account has. silent = no toasts (app start).
+    async function restore(silent) {
+      var b = plugin('PixlyBilling');
+      if (!b) return 'unavailable';
+      var acct = account();
+      if (!acct) { if (!silent) toast(MSG.signin); return 'signin'; }
+      var res;
+      try { res = await b.queryPurchases(); } catch (e) { res = { status: 'error' }; }
+      if (!res || res.status !== 'ok') { if (!silent) toast(MSG[(res && res.status)] || MSG.error); return (res && res.status) || 'error'; }
+      var list = (res.purchases || []).filter(function (p) { return p && KIND_OF[p.productId]; });
+      // Purchases we couldn't verify earlier (Worker down, app closed) for this account.
+      (readJson(PENDING_KEY) || []).forEach(function (x) {
+        if (x && x.username === acct.username && !list.some(function (p) { return p.purchaseToken === x.token; })) list.push({ productId: x.productId, purchaseToken: x.token, purchaseState: 'purchased' });
+      });
+      if (!list.length) { if (!silent) toast(MSG.restored_none); return 'none'; }
+      var outs = [];
+      for (var i = 0; i < list.length; i++) outs.push(await verifyPurchase(acct, list[i], { noQueue: false }));
+      if (!silent) {
+        if (outs.indexOf('active') >= 0) toast('Google Play purchases restored \u2713');
+        else if (outs.indexOf('other_account') >= 0) toast(MSG.other_account);
+        else if (outs.indexOf('pending') >= 0) toast(MSG.pending);
+        else if (outs.indexOf('failed') >= 0) toast(MSG.verify_failed);
+        else toast(MSG.restored_none);
+      }
+      return outs.indexOf('active') >= 0 ? 'active' : (outs[0] || 'none');
+    }
+
+    // ------------------------------------------------------------------ UI (app only)
+    function el(id) { return document.getElementById(id); }
+    function syncButtons() {
+      var box = el('pixly-play-billing');
+      if (!box) return;
+      var s = el('pixly-stripe-buy-btn'), sb = el('pixly-stripe-business-buy-btn');
+      var plus = el('btn-play-buy-plus'), biz = el('btn-play-buy-business');
+      // Same rules as the Stripe buttons (updateSubscriptionModalUI decides; we mirror it).
+      if (plus) plus.classList.toggle('hidden', !s || s.classList.contains('hidden'));
+      if (biz) {
+        biz.classList.toggle('hidden', !sb || sb.classList.contains('hidden'));
+        var ok = bizAllowed();
+        biz.style.opacity = ok ? '' : '0.4';
+        if (ok) biz.removeAttribute('aria-disabled'); else biz.setAttribute('aria-disabled', 'true');
+      }
+      [plus, biz, el('btn-play-restore')].forEach(function (x) { if (x) x.disabled = busy; });
+    }
+    function setPrices(products) {
+      (products || []).forEach(function (p) {
+        var kind = KIND_OF[p.productId];
+        var span = kind && el('play-price-' + kind);
+        if (span && p.price) span.textContent = p.price + '/month';
+      });
+    }
+    function mountUi() {
+      var modal = el('modal-subscription');
+      var anchor = el('pixly-stripe-buy-btn');
+      if (!modal || !anchor || el('pixly-play-billing')) return;
+      try { document.documentElement.classList.add('pixly-play-billing'); } catch (e) {}
+      var sub = modal.querySelector('h3 + p');
+      if (sub && /via Stripe/.test(sub.textContent)) sub.textContent = 'Upgrade your creator experience via Google Play';
+      var bizBox = el('sub-business-plus-box');
+      if (bizBox) bizBox.querySelectorAll('span').forEach(function (s) { if (/billed through Stripe/.test(s.textContent)) s.textContent = s.textContent.replace('billed through Stripe', 'billed through Google Play'); });
+      var box = document.createElement('div');
+      box.id = 'pixly-play-billing';
+      box.className = 'w-full space-y-2';
+      box.innerHTML =
+        '<button type="button" id="btn-play-buy-plus" class="w-full py-2.5 px-4 rounded-xl story-gradient text-white font-bold text-xs shadow-sm cursor-pointer">Subscribe to Plus with Google Play \u00b7 <span id="play-price-plus">' + PRODUCTS.plus.price + '</span></button>' +
+        '<button type="button" id="btn-play-buy-business" class="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm cursor-pointer">Subscribe to Business Plus with Google Play \u00b7 <span id="play-price-business">' + PRODUCTS.business.price + '</span></button>' +
+        '<div class="flex items-center justify-center gap-3 text-[11px]">' +
+          '<button type="button" id="btn-play-restore" class="font-semibold text-sky-700 underline cursor-pointer">Restore purchases</button>' +
+          '<a id="btn-play-manage" href="' + MANAGE_URL + '" target="_blank" rel="noopener noreferrer" class="font-semibold text-neutral-600 underline">Manage in Google Play</a>' +
+        '</div>';
+      anchor.parentNode.insertBefore(box, anchor);
+      el('btn-play-buy-plus').addEventListener('click', function () { buy('plus'); });
+      el('btn-play-buy-business').addEventListener('click', function () { buy('business'); });
+      el('btn-play-restore').addEventListener('click', function () { restore(false); });
+      try {
+        var mo = new MutationObserver(syncButtons);
+        [anchor, el('pixly-stripe-business-buy-btn'), modal].forEach(function (n) { if (n) mo.observe(n, { attributes: true, attributeFilter: ['class', 'style'] }); });
+      } catch (e) {}
+      syncButtons();
+      var b = plugin('PixlyBilling');
+      if (b && b.getProducts) b.getProducts().then(function (r) { if (r && r.status === 'ok') setPrices(r.products); }).catch(function () {});
+      if (b && b.addListener) {
+        try {
+          b.addListener('purchasesUpdated', function (ev) {
+            var acct = account();
+            if (!acct || !ev) return;
+            (ev.purchases || []).forEach(function (p) { verifyPurchase(acct, p).then(function (out) { if (out === 'active') toast('Your Google Play purchase is confirmed \u2713'); }); });
+          });
+        } catch (e) {}
+      }
+    }
+
+    // ------------------------------------------------------------------ Expiry re-check (website and app)
+    // A Play-granted membership has no Stripe session. When its saved expiry has passed (renewal or cancel), ask the
+    // Worker to re-check it with Google (it uses the token it saved; the page sends none). At most every 6 hours.
+    async function recheckIfDue() {
+      var acct = account();
+      var cu = window.state && state.currentUser;
+      if (!acct || !cu) return 'skip';
+      var playish = (cu.isPlus === true && !cu.stripeSessionId) || (cu.isBusinessPlus === true && !cu.stripeBusinessSessionId);
+      if (!playish) return 'skip';
+      var key = RECHECK_KEY + acct.username;
+      var last = 0; try { last = Number(localStorage.getItem(key) || 0); } catch (e) {}
+      if (Date.now() - last < 6 * 3600 * 1000) return 'throttled';
+      try { localStorage.setItem(key, String(Date.now())); } catch (e) {}
+      var tok = await idToken(acct);
+      if (!tok) return 'skip';
+      var r = await post('/play/recheck', { username: acct.username, idToken: tok });
+      if (r.status !== 200 || !r.data || r.data.ok !== true) return 'failed';
+      (r.data.results || []).forEach(function (x) { if (x && x.ok && x.applied) showSaved(acct, x); });
+      return 'checked';
+    }
+
+    var started = false;
+    function startWhenSignedIn() {
+      if (started) return;
+      var acct = account();
+      if (!acct) return;
+      started = true;
+      setTimeout(function () {
+        recheckIfDue().catch(function () {});
+        if (active()) restore(true).catch(function () {});
+      }, 1500);
+    }
+
+    window.pixlyNative.billing = {
+      active: active, buy: buy, restore: restore, recheck: recheckIfDue, sync: syncButtons, products: PRODUCTS,
+      _pendingKey: PENDING_KEY, _recheckKey: RECHECK_KEY, _msg: MSG, _reset: function () { started = false; busy = false; }
+    };
+    var poll = setInterval(function () { startWhenSignedIn(); if (started) clearInterval(poll); }, 3000);
+    window.pixlyNative.billing._poll = poll;
+    if (!isNative() || !active()) return;
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mountUi); else mountUi();
   })();
   </script>
 

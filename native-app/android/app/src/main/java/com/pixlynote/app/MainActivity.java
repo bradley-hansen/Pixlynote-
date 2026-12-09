@@ -308,6 +308,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(PixlyGoogleBrowserPlugin.class);
         // Native Google sign-in screen when Credential Manager fails with [16] (see PixlyGoogleNativePlugin).
         registerPlugin(PixlyGoogleNativePlugin.class);
+        // Google Play Billing for the Plus / Business Plus subscriptions (see PixlyBillingPlugin). App only; the website keeps Stripe.
+        registerPlugin(PixlyBillingPlugin.class);
         splash.setOnExitAnimationListener(view -> view.getView().animate().alpha(0f).setDuration(160).withEndAction(view::remove).start());
         super.onCreate(savedInstanceState);
         showBoot();
