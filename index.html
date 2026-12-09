@@ -27593,10 +27593,11 @@ function syncLikedStateToPosts() {
         const rc = window._remoteUserProfilesCache && window._remoteUserProfilesCache[u];
         const dir = window._exploreUserDir;
         const rec = dir && dir.users && (typeof dir.users.get === 'function' ? dir.users.get(u) : dir.users[u]);
-        // A missing users/{u} doc (deleted account): do not use an older cached copy.
+        // A direct read of users/{author} is the profile page's source. If it says the account is
+        // deleted, or has no photo, do not fall back to an older cached copy.
         if (fresh && fresh.missing) return '';
+        if (fresh) return profileDocAvatar(fresh);
         const sources = [];
-        if (fresh) sources.push({ rec: fresh, at: Number(fresh.at) || 0 });
         if (rc) sources.push({ rec: rc, at: Number(rc.lastUpdated) || 0 });
         if (rec) sources.push({ rec: rec, at: Number(rec.lastUpdated) || Number(dir.at) || 0 });
         // Newest saved profile first; ties keep the old order (profile cache, then directory).
