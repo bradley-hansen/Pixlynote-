@@ -607,6 +607,27 @@ service cloud.firestore {
       allow create, update: if realUser();
       allow delete: if isAdmin();
     }
+    // Story views: who really opened a story. One doc per (story owner, story, viewer), id = owner__storyId__viewer.
+    // - Create: only by the signed-in account that is the viewer (never for someone else, never the owner, never
+    //   by a Privileged Access delegate in the managed account's name: myName() is the delegate's own account).
+    //   The story owner must be a public account or have the viewer as a connection. No update, so a second open
+    //   cannot add a row or rewrite the first.
+    // - Read: the story owner (and a Privileged Access delegate of that account), and @pixlynote admin tools. Viewers
+    //   cannot list who else saw a story.
+    // - Delete: admin only.
+    match /storyViews/{docId} {
+      allow read: if realUser() && (canActAs(resource.data.owner) || isAdmin());
+      allow create: if realUser() && myName() != '__none__'
+        && request.resource.data.keys().hasOnly(['owner', 'storyId', 'viewer', 'viewedAt'])
+        && request.resource.data.owner is string && request.resource.data.storyId is string
+        && request.resource.data.viewer is string && request.resource.data.viewedAt is number
+        && request.resource.data.viewer == myName()
+        && request.resource.data.owner != request.resource.data.viewer
+        && docId == request.resource.data.owner + '__' + request.resource.data.storyId + '__' + request.resource.data.viewer
+        && exists(userPath(request.resource.data.owner))
+        && (isPublicAccount(request.resource.data.owner) || approvedBy(request.resource.data.owner));
+      allow delete: if isAdmin();
+    }
     // Promoted notes (notes have no document of their own). Written only by the Worker / admin.
     match /promotions/{promoId} {
       allow read: if true;
