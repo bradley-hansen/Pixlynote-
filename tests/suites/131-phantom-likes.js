@@ -58,6 +58,15 @@ const photoBox = (page, id) => page.evaluate((pid) => {
 }, id);
 const isLiked = (page, id) => page.evaluate((pid) => state.likedPostIds.has(String(pid)), id);
 
+// Earlier suites on the same page (e.g. 13 New Chat) can leave window._exploreUserDir without a notes array, which
+// makes the app's renderExplore throw. Same test-only guard as suite 130 (a7f4b0f on main); the app code is not changed.
+async function guardExploreDir(page) {
+  await page.evaluate(() => {
+    const d = window._exploreUserDir;
+    if (d && !Array.isArray(d.notes)) window._exploreUserDir = Object.assign({}, d, { notes: [] });
+  }).catch(() => {});
+}
+
 async function withTouch(page, fn) {
   const touch = await startTouch(page);
   try { await fn(touch); } finally { await touch.stop(); }
@@ -70,6 +79,7 @@ module.exports = {
       name: 'Phantom likes: two quick scroll flicks across a photo do not like it',
       accounts: ['personal'],
       async run({ page, h, a }) {
+        await guardExploreDir(page);
         const id = await openFeedPhoto(page, h);
         await withTouch(page, async (t) => {
           const r = await photoBox(page, id);
@@ -93,6 +103,7 @@ module.exports = {
       name: 'Phantom likes: a horizontal swipe, a held finger and a cancelled touch never count as taps',
       accounts: ['personal'],
       async run({ page, h, a }) {
+        await guardExploreDir(page);
         const id = await openFeedPhoto(page, h);
         await withTouch(page, async (t) => {
           const r = await photoBox(page, id);
@@ -126,6 +137,7 @@ module.exports = {
       name: 'Phantom likes: two taps far apart, or too slow, on a photo do not like it',
       accounts: ['personal'],
       async run({ page, h, a }) {
+        await guardExploreDir(page);
         const id = await openFeedPhoto(page, h);
         await withTouch(page, async (t) => {
           const r = await photoBox(page, id);
@@ -146,6 +158,7 @@ module.exports = {
       name: 'Phantom likes: an intentional double-tap on a photo still likes, and the heart button still unlikes',
       accounts: ['personal'],
       async run({ page, h, a }) {
+        await guardExploreDir(page);
         const id = await openFeedPhoto(page, h);
         await withTouch(page, async (t) => {
           const r = await photoBox(page, id);
@@ -179,6 +192,7 @@ module.exports = {
       name: 'Phantom likes: double-tapping an Explore tile opens the post but does not like it',
       accounts: ['personal'],
       async run({ page, h, a }) {
+        await guardExploreDir(page);
         await h.closeOverlays(page);
         // the shared closeOverlays helper hides every element whose id starts with "modal-", including the heart icon in the post window
         await page.evaluate(() => { const i = document.getElementById('modal-like-icon'); if (i) i.style.display = ''; });
@@ -225,6 +239,7 @@ module.exports = {
       name: 'Phantom likes: a mouse double-click on a photo and in the open post still likes (desktop unchanged)',
       accounts: ['personal'],
       async run({ page, h, a }) {
+        await guardExploreDir(page);
         const id = await openFeedPhoto(page, h);
         await page.dblclick('.post-image-wrapper[data-post-id="' + id + '"]');
         await sleep(300);
