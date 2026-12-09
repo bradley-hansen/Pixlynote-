@@ -27670,14 +27670,12 @@ function syncLikedStateToPosts() {
     // per-profile cache and the users directory disagree, the record saved most recently.
     function profileDocAvatar(d) {
       if (!d || typeof d !== 'object') return '';
-      const isPh = (typeof isPlaceholderAuthorAvatar === 'function') ? isPlaceholderAuthorAvatar : function (a) {
-        return !(typeof a === 'string' && a.length > 20 && a !== 'undefined');
-      };
-      const cands = [d.photoURL, d.avatar];
-      for (let i = 0; i < cands.length; i++) {
-        if (typeof cands[i] === 'string' && cands[i] && !isPh(cands[i])) return cands[i];
-      }
-      return '';
+      // Exactly what the profile page does (applyViewedProfileDoc): photoURL, else avatar, shown when
+      // isUsableAvatar. A stock picture the author saved on their profile is shown on the profile page,
+      // so the feed shows it too.
+      const av = d.photoURL || d.avatar;
+      const usable = typeof isUsableAvatar === 'function' ? isUsableAvatar(av) : (typeof av === 'string' && av.length > 20 && av !== 'undefined');
+      return usable ? av : '';
     }
     window.profileDocAvatar = profileDocAvatar;
 

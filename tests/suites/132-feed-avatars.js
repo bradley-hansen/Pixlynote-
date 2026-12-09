@@ -251,6 +251,38 @@ module.exports = {
         a.equal(r.a1, NEW, 'Newer profile cache wins over an older directory copy');
         a.equal(r.a2, NEW, 'Newer directory copy wins over an older profile cache');
       }
-    }
+    },
+    {
+      name: 'Success: a stock picture saved on the author\'s profile shows the same in the feed and on the profile page',
+      accounts: ['personal'],
+      covers: ['handler:getPostAuthorAvatar', 'handler:liveAuthorAvatar', 'handler:profileDocAvatar'],
+      async run(ctx) {
+        const { page, a } = ctx;
+        const postId = 1796800000005;
+        const stock = await page.evaluate(() => COMMUNITY_IMAGES[2] || COMMUNITY_IMAGES[0]);
+        await page.evaluate(installPixlyMockFirestore, {
+          ['users/' + AUTHOR]: { username: AUTHOR, fullName: 'Elena Eats', photoURL: stock, avatar: stock, lastUpdated: Date.now() }
+        });
+        try {
+          await seed(page, { postId, stamped: OLD });
+          await page.evaluate(async ({ author }) => {
+            window._authorCurrentAvatars = {};
+            await refreshAuthorCurrentAvatar(author, true);
+            renderFeed();
+          }, { author: AUTHOR });
+          await page.waitForTimeout(800);
+          const feed = await page.evaluate((postId) => {
+            const card = document.querySelector('.post-card[data-post-id="' + postId + '"]');
+            const img = card && card.querySelector('.open-author-profile img');
+            return img ? img.getAttribute('src') : null;
+          }, postId);
+          const prof = await readProfileAvatar(page, AUTHOR);
+          a.equal(prof, stock, 'Profile page shows the stock picture saved on the profile');
+          a.equal(feed, prof, 'Feed shows the same stock picture as the profile page');
+        } finally {
+          await page.evaluate(uninstallPixlyMockFirestore);
+        }
+      }
+    },
   ]
 };
