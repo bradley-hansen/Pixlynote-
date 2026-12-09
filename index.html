@@ -3259,6 +3259,7 @@
             <button type="button" id="btn-caption-gemini" onclick="suggestCaptionsWithGemini()" class="hidden inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-violet-200 bg-violet-50 text-[10px] font-bold text-violet-700 hover:bg-violet-100 active:scale-95 transition cursor-pointer disabled:opacity-60 disabled:cursor-wait">✨ Suggest with Gemini</button>
           </div>
           <textarea id="create-caption-input" rows="3" placeholder="Write a caption... add hashtags #photography #sunset" class="w-full p-2.5 text-xs bg-neutral-50 border border-neutral-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-neutral-400"></textarea>
+          <p id="create-caption-story-note" class="hidden mt-1 text-[10px] text-neutral-500">Stories don't use a caption. Switch to Post to write one.</p>
           <div id="create-caption-ai" class="hidden mt-1.5 rounded-lg border border-violet-100 bg-violet-50/50 p-2">
             <div id="create-caption-ai-status" class="text-[10px] font-semibold text-violet-700"></div>
             <div id="create-caption-ai-chips" class="flex flex-col gap-1.5 mt-1"></div>
@@ -3540,7 +3541,9 @@
 
       <!-- Center Story Media (tap left/right to navigate multiple stories) -->
       <div class="flex-1 my-3 rounded-xl overflow-hidden relative flex items-center justify-center">
-        <img id="story-viewer-image" src="" alt="Story" class="w-full h-full object-cover">
+        <!-- Whole picture shows (object-contain); a blurred, dimmed copy fills the empty bars so nothing is cut off. -->
+        <img id="story-viewer-image-bg" src="" alt="" aria-hidden="true" class="absolute inset-0 w-full h-full object-cover pointer-events-none select-none" style="filter: blur(24px) brightness(0.55); transform: scale(1.15);">
+        <img id="story-viewer-image" src="" alt="Story" class="relative w-full h-full object-contain">
         <button type="button" id="btn-story-prev" onclick="prevStorySlide()" class="absolute inset-y-0 left-0 w-1/3 z-10 cursor-pointer bg-transparent" title="Previous story"></button>
         <button type="button" id="btn-story-next" onclick="nextStorySlide()" class="absolute inset-y-0 right-0 w-2/3 z-10 cursor-pointer bg-transparent" title="Next story"></button>
         <div id="story-viewer-caption" class="hidden absolute bottom-3 inset-x-3 z-20 pointer-events-none bg-black/60 backdrop-blur-xs text-white text-xs p-2.5 rounded-xl text-center font-medium leading-relaxed"></div>
@@ -3561,7 +3564,7 @@
 
         <div class="flex items-center space-x-2">
           <button type="button" id="btn-story-owner-share" class="p-2 rounded-full bg-white/10 hover:bg-white/20 text-white transition cursor-pointer" title="Share Story">
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/></svg>
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z"/></svg>
           </button>
           <button type="button" id="btn-story-owner-more" class="p-2 rounded-full bg-white/10 hover:bg-white/20 text-white transition cursor-pointer" title="More Options">
             <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="19" cy="12" r="1.75"/></svg>
@@ -3581,7 +3584,7 @@
           <svg id="story-heart-icon" class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z"/></svg>
         </button>
         <button type="button" id="btn-story-viewer-share" class="p-2 text-white/90 hover:text-white transition cursor-pointer" title="Share">
-          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/></svg>
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z"/></svg>
         </button>
         <button type="button" id="btn-story-viewer-more" class="p-2 text-white/90 hover:text-white transition cursor-pointer" title="More Options">
           <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="19" cy="12" r="1.75"/></svg>
@@ -24290,7 +24293,8 @@ function syncLikedStateToPosts() {
 
       try {
         const captionInp = document.getElementById('create-caption-input');
-        const caption = captionInp ? captionInp.value.trim() : '';
+        // The Story tab has its caption box switched off, so nothing typed earlier on the Post tab rides along.
+        const caption = (captionInp && state.createWizardMode !== 'story') ? captionInp.value.trim() : '';
 
         let imgPath = storyImgPath;
 
@@ -24697,7 +24701,7 @@ function syncLikedStateToPosts() {
       if (timeEl) timeEl.textContent = 'Highlight';
       
       const imgEl = document.getElementById('story-viewer-image');
-      if (imgEl) imgEl.src = h.cover || h.image || PRESET_IMAGES[0].path;
+      if (imgEl) setStoryViewerImage(h.cover || h.image || PRESET_IMAGES[0].path);
 
       const captionEl = document.getElementById('story-viewer-caption');
       if (captionEl) {
@@ -24764,6 +24768,25 @@ function syncLikedStateToPosts() {
         if (postStoryButtons) postStoryButtons.classList.remove('hidden');
         if (highlightButton) highlightButton.classList.add('hidden');
       }
+      // Story tab: the caption box is greyed out and disabled (a Story posted from this tab carries no caption).
+      // Switching back to Post turns it back on; whatever was typed there is kept.
+      const storyTab = (mode === 'story');
+      const capInp = document.getElementById('create-caption-input');
+      if (capInp) {
+        capInp.disabled = storyTab;
+        capInp.setAttribute('aria-disabled', storyTab ? 'true' : 'false');
+        capInp.classList.toggle('opacity-50', storyTab);
+        capInp.classList.toggle('cursor-not-allowed', storyTab);
+      }
+      if (captionGroup) {
+        ['btn-caption-gemini', 'btn-caption-suggestions-shuffle'].forEach(function (bid) {
+          const b = document.getElementById(bid); if (b) b.disabled = storyTab;
+        });
+        const sug = document.getElementById('create-caption-suggestions');
+        if (sug) { if (storyTab) sug.setAttribute('inert', ''); else sug.removeAttribute('inert'); sug.classList.toggle('opacity-50', storyTab); }
+      }
+      const capNote = document.getElementById('create-caption-story-note');
+      if (capNote) capNote.classList.toggle('hidden', !storyTab);
       if (typeof pixlyRenderAiPrecheck === 'function') pixlyRenderAiPrecheck();
     }
     window.setCreateWizardMode = setCreateWizardMode;
@@ -35245,14 +35268,128 @@ function syncLikedStateToPosts() {
       }
     }
 
-    function getStoryViewersList(story) {
-      if (Array.isArray(story && story.viewers) && story.viewers.length > 0) return story.viewers;
-      return (state.following || []).slice(0, 6).map(u => ({
-        username: u.username,
-        fullName: u.fullName || u.username,
-        avatar: u.avatar || BRADLEY_AVATAR_IMAGE
-      }));
+    // The story viewer shows the whole picture (contain); the blurred copy behind it fills the empty bars.
+    function setStoryViewerImage(src) {
+      const img = document.getElementById('story-viewer-image');
+      const bg = document.getElementById('story-viewer-image-bg');
+      if (img) img.src = src;
+      if (bg) bg.src = src;
     }
+    window.setStoryViewerImage = setStoryViewerImage;
+
+    // ---- Story viewers: real views only ----
+    // A view is written once, by the signed-in account that actually opened someone else's story (never the
+    // owner, never while viewing as another account with Privileged Access, never for demo stories).
+    // The doc id is owner__storyId__viewer, so the same person opening it again cannot add a second row.
+    // The owner reads them back; nobody is ever guessed from the following list.
+    function storyViewDocId(owner, sid, viewer) { return owner + '__' + sid + '__' + viewer; }
+    window._storyViewSent = window._storyViewSent || new Set();
+    function recordStoryView(story) {
+      try {
+        if (!story || story.isEmptyPlaceholder || story.isConnectedPlaceholder) return;
+        if (!state.isLoggedIn || !state.currentUser) return;
+        if (typeof isPrivilegedReadOnly === 'function' && isPrivilegedReadOnly()) return;
+        if (isOwnStoryObj(story)) return;
+        const owner = storyOwnerOf(story);
+        const viewer = normalizeUsername(state.currentUser.username || '');
+        if (!owner || !viewer || owner === viewer || owner === 'guest' || viewer === 'guest') return;
+        if (!story.id && story.id !== 0) return;
+        const sid = String(story.id);
+        if (sid.indexOf('creator_') === 0) return;
+        const seed = SEED_STORIES_BY_USER[owner];
+        if (seed && String(seed.id) === sid) return;
+        const docId = storyViewDocId(owner, sid, viewer);
+        const sentKey = 'pixly_story_views_sent_' + viewer;
+        let sent = [];
+        try { sent = JSON.parse(localStorage.getItem(sentKey) || '[]') || []; } catch (e) { sent = []; }
+        if (window._storyViewSent.has(docId) || sent.indexOf(docId) !== -1) return;
+        window._storyViewSent.add(docId);
+        const fb = window.firebase;
+        if (!window.firebaseReady || !fb || !fb.db || !fb.doc || !fb.setDoc) { window._storyViewSent.delete(docId); return; }
+        fb.setDoc(fb.doc(fb.db, 'storyViews', docId), { owner: owner, storyId: sid, viewer: viewer, viewedAt: Date.now() })
+          .then(() => {
+            try {
+              const cur = JSON.parse(localStorage.getItem(sentKey) || '[]') || [];
+              cur.push(docId);
+              localStorage.setItem(sentKey, JSON.stringify(cur.slice(-300)));
+            } catch (e) {}
+          })
+          .catch((err) => { window._storyViewSent.delete(docId); console.warn('story view not recorded:', err && err.code ? err.code : err); });
+      } catch (e) { console.warn('recordStoryView failed:', e); }
+    }
+    window.recordStoryView = recordStoryView;
+    function storyViewerEntry(username) {
+      const u = normalizeUsername(username || '');
+      let fullName = '';
+      try {
+        const rc = window._remoteUserProfilesCache && window._remoteUserProfilesCache[u];
+        const dir = window._exploreUserDir && window._exploreUserDir.users && window._exploreUserDir.users.get(u);
+        fullName = (rc && rc.fullName) || (dir && dir.fullName) || '';
+      } catch (e) {}
+      const avatar = (typeof resolveLiveAvatar === 'function' && resolveLiveAvatar(u)) || NEUTRAL_BLANK_AVATAR;
+      return { username: u, fullName: fullName || u, avatar: avatar };
+    }
+    // Real viewers for one of YOUR stories (the owner, or a Privileged Access account that may read it).
+    async function loadStoryViewers(story) {
+      const fb = window.firebase;
+      if (!story || !window.firebaseReady || !fb || !fb.db || !fb.collection || !fb.query || !fb.where || !fb.getDocs) return null;
+      const owner = storyOwnerOf(story);
+      if (!owner) return null;
+      const sid = String(story.id !== undefined && story.id !== null && story.id !== '' ? story.id : ('creator_' + owner));
+      const snap = await fb.getDocs(fb.query(fb.collection(fb.db, 'storyViews'), fb.where('owner', '==', owner), fb.where('storyId', '==', sid)));
+      const rows = [];
+      snap.forEach((d) => { const v = d.data() || {}; if (v.viewer && normalizeUsername(v.viewer) !== owner) rows.push(v); });
+      rows.sort((a, b) => (Number(b.viewedAt) || 0) - (Number(a.viewedAt) || 0));
+      const seen = new Set();
+      const out = [];
+      rows.forEach((v) => {
+        const u = normalizeUsername(v.viewer);
+        if (seen.has(u)) return;
+        seen.add(u);
+        out.push(storyViewerEntry(u));
+      });
+      return out;
+    }
+    function getStoryViewersList(story) {
+      return Array.isArray(story && story.viewers) ? story.viewers : [];
+    }
+    function paintStoryViewersCount(story) {
+      const n = String(getStoryViewersList(story).length);
+      const countEl = document.getElementById('story-viewers-count');
+      const sheetCountEl = document.getElementById('story-viewers-sheet-count');
+      if (countEl) countEl.textContent = n;
+      if (sheetCountEl) sheetCountEl.textContent = n;
+    }
+    function paintStoryViewersList(story) {
+      const list = document.getElementById('story-viewers-list');
+      if (!list) return;
+      const viewers = getStoryViewersList(story);
+      list.innerHTML = viewers.map(v => `
+        <div class="flex items-center justify-between py-1.5 px-1 rounded-lg hover:bg-white/5">
+          <div class="flex items-center space-x-2.5 min-w-0">
+            <img src="${escapeHtml(v.avatar)}" alt="${escapeHtml(v.username)}" class="w-8 h-8 rounded-full object-cover border border-white/20 flex-shrink-0">
+            <div class="min-w-0">
+              <div class="font-bold text-white truncate">${escapeHtml(v.fullName)}</div>
+              <div class="text-[10px] text-white/60 truncate">@${escapeHtml(v.username)}</div>
+            </div>
+          </div>
+        </div>
+      `).join('') || '<div class="text-center text-white/50 py-4">No viewers yet</div>';
+    }
+    async function refreshStoryViewers(story) {
+      try {
+        const rows = await loadStoryViewers(story);
+        if (rows === null) return;
+        story.viewers = rows;
+        if (state.activeStory === story || (state.activeStory && String(state.activeStory.id) === String(story.id))) {
+          state.activeStory.viewers = rows;
+          paintStoryViewersCount(state.activeStory);
+          const sheet = document.getElementById('story-viewers-sheet');
+          if (sheet && !sheet.classList.contains('hidden')) paintStoryViewersList(state.activeStory);
+        }
+      } catch (e) { console.warn('story viewers not loaded:', e && e.code ? e.code : e); }
+    }
+    window.refreshStoryViewers = refreshStoryViewers;
 
     function renderStoryProgressSegments(total, activeIdx) {
       const wrap = document.getElementById('story-progress-segments');
@@ -35427,7 +35564,7 @@ function syncLikedStateToPosts() {
         storyCfEl.classList.toggle('hidden', !cfHtml);
       }
       document.getElementById('story-viewer-time').textContent = story.timestamp ? formatStoryRelativeTime(story.timestamp) : (story.time || 'Just now');
-      document.getElementById('story-viewer-image').src = story.image;
+      setStoryViewerImage(story.image);
 
       const captionEl = document.getElementById('story-viewer-caption');
       if (captionEl) {
@@ -35453,11 +35590,8 @@ function syncLikedStateToPosts() {
       if (isOwnStoryObj(story)) {
         if (ownerControls) ownerControls.classList.remove('hidden');
         if (viewerControls) viewerControls.classList.add('hidden');
-        const viewers = getStoryViewersList(story);
-        const countEl = document.getElementById('story-viewers-count');
-        const sheetCountEl = document.getElementById('story-viewers-sheet-count');
-        if (countEl) countEl.textContent = String(viewers.length);
-        if (sheetCountEl) sheetCountEl.textContent = String(viewers.length);
+        paintStoryViewersCount(story);
+        refreshStoryViewers(story);
       } else {
         if (ownerControls) ownerControls.classList.add('hidden');
         if (viewerControls) viewerControls.classList.remove('hidden');
@@ -35468,6 +35602,7 @@ function syncLikedStateToPosts() {
 
       modal.classList.remove('hidden'); modal.style.display = 'flex';
       markStoryViewed(story);
+      recordStoryView(story);
       startStoryProgressTimer();
     }
 
@@ -44177,22 +44312,9 @@ function syncLikedStateToPosts() {
           if (!state.activeStory || (typeof isOwnStoryObj === 'function' && !isOwnStoryObj(state.activeStory))) return;
           state.storyPaused = true;
           const sheet = document.getElementById('story-viewers-sheet');
-          const list = document.getElementById('story-viewers-list');
-          const viewers = getStoryViewersList(state.activeStory);
-          if (list) {
-            list.innerHTML = viewers.map(v => `
-              <div class="flex items-center justify-between py-1.5 px-1 rounded-lg hover:bg-white/5">
-                <div class="flex items-center space-x-2.5 min-w-0">
-                  <img src="${v.avatar}" alt="${v.username}" class="w-8 h-8 rounded-full object-cover border border-white/20 flex-shrink-0">
-                  <div class="min-w-0">
-                    <div class="font-bold text-white truncate">${v.fullName}</div>
-                    <div class="text-[10px] text-white/60 truncate">@${v.username}</div>
-                  </div>
-                </div>
-              </div>
-            `).join('') || '<div class="text-center text-white/50 py-4">No viewers yet</div>';
-          }
+          paintStoryViewersList(state.activeStory);
           if (sheet) sheet.classList.remove('hidden');
+          refreshStoryViewers(state.activeStory);
         });
         bind('btn-close-story-viewers', 'click', () => {
           const sheet = document.getElementById('story-viewers-sheet');
