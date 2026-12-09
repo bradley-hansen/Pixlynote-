@@ -114,6 +114,19 @@ async function waitForFeedAvatar(page, postId, expected, ms) {
   return last;
 }
 
+async function readProfileAvatar(page, author) {
+  return page.evaluate(async (author) => {
+    if (typeof viewUserProfile === 'function') viewUserProfile(author);
+    await new Promise((r) => setTimeout(r, 1200));
+    const img = document.getElementById('user-profile-avatar');
+    const src = img ? img.getAttribute('src') : null;
+    if (typeof switchMainTab === 'function') switchMainTab('feed');
+    if (typeof renderFeed === 'function') renderFeed();
+    await new Promise((r) => setTimeout(r, 300));
+    return src;
+  }, author);
+}
+
 module.exports = {
   name: 'Feed profile pictures match the current profile picture',
   accounts: ['personal'],
@@ -198,9 +211,17 @@ module.exports = {
             return { feedSrc: src(postId), goneSrc: src(goneId), threw, resolvedGone, blank: NEUTRAL_BLANK_AVATAR, community0: COMMUNITY_IMAGES[0] };
           }, { postId, goneId });
           a.equal(r.threw, null, 'Unknown/deleted author does not throw');
-          a.equal(r.feedSrc, OLD, 'No profile photo: the feed keeps the photo saved on the post');
+          // Bradley's rule: the feed shows the author's true CURRENT picture. If the author has no
+          // profile photo any more, the feed must match the profile page, not keep the old picture
+          // saved on the post.
+          const prof = await readProfileAvatar(page, AUTHOR);
+          a.ok(prof && prof !== OLD, 'Profile page does not show the old picture saved on the post');
+          a.equal(r.feedSrc, prof, 'No profile photo: the feed matches the profile page');
+          a.ok(r.feedSrc !== OLD, 'No profile photo: the feed does not keep the old picture saved on the post');
           a.ok(!!r.goneSrc, 'Deleted/unknown author still gets a fallback picture on the feed card');
           a.ok(!!r.resolvedGone, 'Deleted/unknown author resolves to a fallback image');
+          const goneProf = await readProfileAvatar(page, 'deleted_person_xyz');
+          a.ok(!!goneProf, 'Deleted/unknown author profile still renders a fallback picture');
         } finally {
           await page.evaluate(uninstallPixlyMockFirestore);
         }

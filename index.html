@@ -27859,6 +27859,19 @@ function syncLikedStateToPosts() {
       const live = liveAuthorAvatar(authorClean);
       if (live) return live;
 
+      // 2b. users/{author} was read directly and has no photo (removed) or the account is gone.
+      // The profile page then shows its built-in fallback, so the feed must not keep the old
+      // picture saved on the post or an old copy in this browser.
+      const known = window._authorCurrentAvatars && window._authorCurrentAvatars[authorClean];
+      if (known) {
+        if (!authorClean) return COMMUNITY_IMAGES[0];
+        if (authorClean === 'bradley_hansen') return BRADLEY_AVATAR_IMAGE;
+        if (authorClean === 'pixlynote') return PIXLYNOTE_SHUTTER_ICON;
+        if (authorClean === 'digitalassetpro' || authorClean === 'digital_asset_pro') return DIGITAL_ASSET_PRO_AVATAR;
+        const info0 = getCreatorInfo(authorClean);
+        return (info0 && info0.avatar) || COMMUNITY_IMAGES[0];
+      }
+
       // 3. Registered accounts in storage, only when the stored photo is real
       try {
         const stored = localStorage.getItem('pixly_account_' + authorClean);
