@@ -468,7 +468,7 @@ module.exports = {
       }
     },
     {
-      name: 'Play billing: native wiring (plugin registered, BILLING permission, billing library, version 1.0.8 / 9, no secrets)',
+      name: 'Play billing: native wiring (plugin registered, BILLING permission, billing library, version 1.0.9 / 10, no secrets)',
       accounts: ['signed-out'],
       covers: [],
       async run({ a }) {
@@ -483,7 +483,7 @@ module.exports = {
         a.ok(/registerPlugin\(PixlyBillingPlugin\.class\);[\s\S]{0,300}super\.onCreate/.test(main), 'registered before super.onCreate');
         a.ok(/<uses-permission android:name="com\.android\.vending\.BILLING" \/>/.test(man), 'BILLING permission');
         a.ok(/implementation 'com\.android\.billingclient:billing:9\.1\.0'/.test(gradle), 'Play Billing Library 9.1.0');
-        a.ok(/versionCode 9\b/.test(gradle) && /versionName "1\.0\.8"/.test(gradle), 'versionCode 9 / 1.0.8');
+        a.ok(/versionCode 10\b/.test(gradle) && /versionName "1\.0\.9"/.test(gradle), 'versionCode 10 / 1.0.9');
         a.ok(/"pixlynote_plus"/.test(logic) && /"plus-monthly"/.test(logic) && /"pixlynote_business_plus"/.test(logic) && /"business-plus-monthly"/.test(logic), 'product + base plan ids');
         a.ok(/setObfuscatedAccountId\(accountId\)/.test(java), 'purchase tied to the account');
         a.ok((java.match(/acknowledgePurchase\(/g) || []).length === 1 && /public void acknowledge\(/.test(java), 'acknowledge only from the explicit fallback method');
