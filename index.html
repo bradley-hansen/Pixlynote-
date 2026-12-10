@@ -18804,6 +18804,7 @@ function syncLikedStateToPosts() {
       stream.innerHTML = postsHtml + endOfFeedBanner;
       attachFeedCardEventListeners();
       if (typeof observePostViewTargets === 'function') observePostViewTargets();
+      if (typeof refreshFeedAuthorAvatars === 'function') refreshFeedAuthorAvatars();
       if (typeof observePromotedImpressions === 'function') observePromotedImpressions();
     }
 
@@ -21033,6 +21034,7 @@ function syncLikedStateToPosts() {
             profileLabel: (typeof normalizeProfileLabel === 'function') ? normalizeProfileLabel(d.profileLabel) : '',
             bio: String(d.bio || ''),
             avatar: d.avatar || d.photoURL || '',
+            photoURL: d.photoURL || '',
             category: String(d.category || ''),
             accountType: d.accountType === 'business' ? 'business' : 'personal',
             isVerified: d.isVerified === true,
@@ -27714,21 +27716,124 @@ function syncLikedStateToPosts() {
     window.getCreatorInfo = getCreatorInfo;
 
     // Live photo from the author's current cloud/profile cache (not a stock placeholder).
+    // Uses the same field order as the profile page (photoURL, then avatar) and, when the
+    // per-profile cache and the users directory disagree, the record saved most recently.
+    function profileDocAvatar(d) {
+      if (!d || typeof d !== 'object') return '';
+      // Exactly what the profile page does (applyViewedProfileDoc): photoURL, else avatar, shown when
+      // isUsableAvatar. A stock picture the author saved on their profile is shown on the profile page,
+      // so the feed shows it too.
+      const av = d.photoURL || d.avatar;
+      const usable = typeof isUsableAvatar === 'function' ? isUsableAvatar(av) : (typeof av === 'string' && av.length > 20 && av !== 'undefined');
+      return usable ? av : '';
+    }
+    window.profileDocAvatar = profileDocAvatar;
+
     function liveAuthorAvatar(username) {
       const u = (typeof normalizeUsername === 'function') ? normalizeUsername(username || '') : String(username || '').toLowerCase().replace(/^@/, '');
       if (!u) return '';
       try {
+        const fresh = window._authorCurrentAvatars && window._authorCurrentAvatars[u];
         const rc = window._remoteUserProfilesCache && window._remoteUserProfilesCache[u];
-        const fromCache = rc && (rc.avatar || rc.photoURL);
-        if (fromCache && (typeof isPlaceholderAuthorAvatar === 'function' ? !isPlaceholderAuthorAvatar(fromCache) : !!fromCache)) return fromCache;
         const dir = window._exploreUserDir;
         const rec = dir && dir.users && (typeof dir.users.get === 'function' ? dir.users.get(u) : dir.users[u]);
-        const fromDir = rec && (rec.avatar || rec.photoURL);
-        if (fromDir && (typeof isPlaceholderAuthorAvatar === 'function' ? !isPlaceholderAuthorAvatar(fromDir) : !!fromDir)) return fromDir;
+        // A direct read of users/{author} is the profile page's source. If it says the account is
+        // deleted, or has no photo, do not fall back to an older cached copy.
+        if (fresh && fresh.missing) return '';
+        if (fresh) return profileDocAvatar(fresh);
+        const sources = [];
+        if (rc) sources.push({ rec: rc, at: Number(rc.lastUpdated) || 0 });
+        if (rec) sources.push({ rec: rec, at: Number(rec.lastUpdated) || Number(dir.at) || 0 });
+        // Newest saved profile first; ties keep the old order (profile cache, then directory).
+        sources.sort(function (a, b) { return b.at - a.at; });
+        for (let i = 0; i < sources.length; i++) {
+          const av = profileDocAvatar(sources[i].rec);
+          if (av) return av;
+        }
       } catch (e) {}
       return '';
     }
     window.liveAuthorAvatar = liveAuthorAvatar;
+
+    // Small cache of each author's CURRENT profile picture, read straight from users/{author}.
+    // Used by the feed so a post never keeps showing the picture saved on it when it was posted.
+    var AUTHOR_AVATAR_TTL_MS = 60 * 1000;
+    function noteAuthorCurrentAvatar(username, d, exists) {
+      const u = (typeof normalizeUsername === 'function') ? normalizeUsername(username || '') : String(username || '').toLowerCase().replace(/^@/, '');
+      if (!u) return false;
+      window._authorCurrentAvatars = window._authorCurrentAvatars || {};
+      const prev = window._authorCurrentAvatars[u] || {};
+      const next = {
+        photoURL: (d && typeof d.photoURL === 'string') ? d.photoURL : '',
+        avatar: (d && typeof d.avatar === 'string') ? d.avatar : '',
+        missing: exists === false,
+        at: Number(d && d.lastUpdated) || Date.now(),
+        fetchedAt: Date.now()
+      };
+      window._authorCurrentAvatars[u] = next;
+      return profileDocAvatar(prev) !== profileDocAvatar(next) || (!!prev.missing !== next.missing);
+    }
+    window.noteAuthorCurrentAvatar = noteAuthorCurrentAvatar;
+
+    function refreshAuthorCurrentAvatar(username, force) {
+      const u = (typeof normalizeUsername === 'function') ? normalizeUsername(username || '') : String(username || '').toLowerCase().replace(/^@/, '');
+      if (!u) return Promise.resolve(false);
+      window._authorAvatarFetch = window._authorAvatarFetch || {};
+      const cur = window._authorCurrentAvatars && window._authorCurrentAvatars[u];
+      if (!force && cur && (Date.now() - (Number(cur.fetchedAt) || 0)) < AUTHOR_AVATAR_TTL_MS) return Promise.resolve(false);
+      if (window._authorAvatarFetch[u]) return window._authorAvatarFetch[u];
+      const fb = window.firebase || {};
+      if (!(window.firebaseReady && fb.db && fb.doc && fb.getDoc)) {
+        if (!window.firebaseReady && typeof whenFirebaseReady === 'function' && !window._authorAvatarWaitingFirebase) {
+          window._authorAvatarWaitingFirebase = true;
+          whenFirebaseReady(function () {
+            window._authorAvatarWaitingFirebase = null;
+            refreshFeedAuthorAvatars(true);
+          });
+        }
+        return Promise.resolve(false);
+      }
+      const p = Promise.resolve().then(function () {
+        return fb.getDoc(fb.doc(fb.db, 'users', u));
+      }).then(function (snap) {
+        const exists = !!(snap && (typeof snap.exists === 'function' ? snap.exists() : snap.exists));
+        const d = exists ? (snap.data() || {}) : {};
+        return noteAuthorCurrentAvatar(u, d, exists);
+      }).catch(function () {
+        return false;
+      }).finally(function () {
+        delete window._authorAvatarFetch[u];
+      });
+      window._authorAvatarFetch[u] = p;
+      return p;
+    }
+    window.refreshAuthorCurrentAvatar = refreshAuthorCurrentAvatar;
+
+    // Refresh the current picture of every author shown in the feed (at most once a minute per author).
+    function refreshFeedAuthorAvatars(force) {
+      try {
+        const authors = new Set();
+        const add = function (x) {
+          const a = x && (x.author || (x.__promoNote && x.__promoNote.author));
+          const u = (typeof normalizeUsername === 'function') ? normalizeUsername(a || '') : String(a || '').toLowerCase().replace(/^@/, '');
+          if (u) authors.add(u);
+        };
+        // Only the cards on screen in the feed, so we do not read every account.
+        const cards = document.querySelectorAll('#posts-stream .post-card');
+        cards.forEach(function (card) {
+          const el = card.querySelector('.open-author-profile[data-author]');
+          const a = el ? el.getAttribute('data-author') : (card.getAttribute('data-promo-author') || '');
+          if (a) add({ author: a });
+        });
+        if (!authors.size) return;
+        Promise.all(Array.from(authors).map(function (u) { return refreshAuthorCurrentAvatar(u, force); })).then(function (changed) {
+          if (!changed.some(Boolean)) return;
+          if (typeof renderFeed === 'function') renderFeed();
+          if (state.currentModalPostId && typeof openPostDetailModal === 'function') openPostDetailModal(state.currentModalPostId);
+        }).catch(function () {});
+      } catch (e) {}
+    }
+    window.refreshFeedAuthorAvatars = refreshFeedAuthorAvatars;
 
     // Owner photo to stamp on a new post (including Privileged Access). Never a stock preset or blank.
     function resolveOwnerAvatarForNewPost() {
@@ -27756,6 +27861,15 @@ function syncLikedStateToPosts() {
     function scheduleAuthorAvatarHydration(username) {
       const u = (typeof normalizeUsername === 'function') ? normalizeUsername(username || '') : String(username || '').toLowerCase().replace(/^@/, '');
       if (!u) return;
+      // Read this author's current users/{u} picture (cached for a minute), so an old copy
+      // in this browser or the photo saved on the post is replaced by the current one.
+      try {
+        if (typeof refreshAuthorCurrentAvatar === 'function') {
+          refreshAuthorCurrentAvatar(u).then(function (changed) {
+            if (changed && typeof renderFeed === 'function') renderFeed();
+          }).catch(function () {});
+        }
+      } catch (e) {}
       window._authorAvatarHydrateRequested = window._authorAvatarHydrateRequested || {};
       if (window._authorAvatarHydrateRequested[u]) return;
       if (liveAuthorAvatar(u)) return;
@@ -27793,12 +27907,28 @@ function syncLikedStateToPosts() {
       const live = liveAuthorAvatar(authorClean);
       if (live) return live;
 
+      // 2b. users/{author} was read directly and has no photo (removed) or the account is gone.
+      // The profile page then shows its built-in fallback, so the feed must not keep the old
+      // picture saved on the post or an old copy in this browser.
+      const known = window._authorCurrentAvatars && window._authorCurrentAvatars[authorClean];
+      if (known) {
+        if (!authorClean) return COMMUNITY_IMAGES[0];
+        if (authorClean === 'bradley_hansen') return BRADLEY_AVATAR_IMAGE;
+        if (authorClean === 'pixlynote') return PIXLYNOTE_SHUTTER_ICON;
+        if (authorClean === 'digitalassetpro' || authorClean === 'digital_asset_pro') return DIGITAL_ASSET_PRO_AVATAR;
+        const info0 = getCreatorInfo(authorClean);
+        return (info0 && info0.avatar) || COMMUNITY_IMAGES[0];
+      }
+
       // 3. Registered accounts in storage, only when the stored photo is real
       try {
         const stored = localStorage.getItem('pixly_account_' + authorClean);
         if (stored) {
           const parsedAcc = JSON.parse(stored);
-          if (parsedAcc && parsedAcc.avatar && !isPh(parsedAcc.avatar)) return parsedAcc.avatar;
+          if (parsedAcc && parsedAcc.avatar && !isPh(parsedAcc.avatar)) {
+            scheduleAuthorAvatarHydration(authorClean);
+            return parsedAcc.avatar;
+          }
         }
       } catch(e) {}
 
@@ -28591,6 +28721,7 @@ function syncLikedStateToPosts() {
       if (typeof paintProfilePronouns === 'function') paintProfilePronouns('user-profile-pronouns', vc);
       if (typeof d.bio === 'string') { vc.bio = d.bio; if (typeof paintProfileBio === 'function') paintProfileBio('user-profile-bio', d.bio); else setText('user-profile-bio', d.bio); }
       const av = d.photoURL || d.avatar;
+      if (typeof noteAuthorCurrentAvatar === 'function') { try { noteAuthorCurrentAvatar(u, d, true); } catch (e) {} }
       const avUsable = typeof isUsableAvatar === 'function' ? isUsableAvatar(av) : (typeof av === 'string' && av && av !== 'undefined');
       if (avUsable) { vc.avatar = av; const img = document.getElementById('user-profile-avatar'); if (img) img.src = av; }
       else if (normalizeUsername(u) === 'digitalassetpro' && typeof DIGITAL_ASSET_PRO_AVATAR === 'string') {
