@@ -45504,7 +45504,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       return false;
     }
     window.applyPendingStripeSession = applyPendingStripeSession;
-    const SUBSCRIPTION_PERSIST_FIELDS = ['isPlus', 'isVerified', 'isBusinessPlus', 'subscriptionStatus', 'stripeSessionId', 'stripeSubscriptionId', 'stripeCustomerId', 'stripeBusinessSessionId', 'stripeBusinessSubscriptionId', 'stripeCancelAtPeriodEnd', 'stripeCurrentPeriodEnd'];
+    const SUBSCRIPTION_PERSIST_FIELDS = ['isPlus', 'isVerified', 'isBusinessPlus', 'subscriptionStatus', 'stripeSessionId', 'stripeSubscriptionId', 'stripeCustomerId', 'stripeBusinessSessionId', 'stripeBusinessSubscriptionId', 'stripeCancelAtPeriodEnd', 'stripeCurrentPeriodEnd', 'plusExpiresAt', 'businessPlusExpiresAt'];
     function persistCurrentUserSubscription() {
       if (typeof isPrivilegedReadOnly === 'function' && isPrivilegedReadOnly()) return;
       if (!state || !state.currentUser) return;
@@ -45554,6 +45554,12 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       if (data.stripeBusinessSubscriptionId) state.currentUser.stripeBusinessSubscriptionId = data.stripeBusinessSubscriptionId;
       if (data.stripeCancelAtPeriodEnd != null) state.currentUser.stripeCancelAtPeriodEnd = data.stripeCancelAtPeriodEnd === true;
       if (data.stripeCurrentPeriodEnd) state.currentUser.stripeCurrentPeriodEnd = data.stripeCurrentPeriodEnd;
+      // Only the Google Play billing Worker writes these two. They tell the subscription screen the membership is Play-managed.
+      ['plusExpiresAt', 'businessPlusExpiresAt'].forEach(function (k) {
+        if (data[k] === undefined) return;
+        if (Number(data[k]) > 0) state.currentUser[k] = Number(data[k]);
+        else delete state.currentUser[k];
+      });
       if (data.associatedBusiness !== undefined) state.currentUser.associatedBusiness = data.associatedBusiness || null;
       if (Array.isArray(data.businessAssociates)) state.currentUser.businessAssociates = data.businessAssociates;
       if (typeof applyRemoteVerificationFields === 'function') applyRemoteVerificationFields(data);
@@ -45737,6 +45743,21 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
         subscriptionId: kind === 'business' ? cur.stripeBusinessSubscriptionId : cur.stripeSubscriptionId
       };
     }
+    // True when the Plus / Business Plus membership was bought through Google Play: no Stripe reference for that
+    // membership, and the Play billing Worker saved an expiry for it (or the app just got a verified Play answer).
+    // A Stripe reference always wins, so Stripe members keep the Stripe management exactly as before.
+    function isPlayManagedMembership(user) {
+      user = user || (state && state.currentUser);
+      if (!user) return false;
+      const biz = user.isBusinessPlus === true;
+      if (!biz && user.isPlus !== true) return false;
+      const stripeRef = biz ? (user.stripeBusinessSessionId || user.stripeBusinessSubscriptionId) : (user.stripeSessionId || user.stripeSubscriptionId);
+      if (stripeRef) return false;
+      const exp = Number(biz ? user.businessPlusExpiresAt : user.plusExpiresAt) || 0;
+      const pb = user.playBilling;
+      return exp > 0 || !!(pb && pb.active === true && pb.plan === (biz ? 'business' : 'plus'));
+    }
+    window.isPlayManagedMembership = isPlayManagedMembership;
     function membershipLabel(kind) {
       return kind === 'business' ? 'Business Plus' : 'Plus';
     }
@@ -48268,7 +48289,12 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       if (bizBox) bizBox.classList.toggle('hidden', !isBizAcct);
       if (buyBtn) buyBtn.classList.toggle('hidden', isActive || isBizAcct);
       if (bizBuyBtn) bizBuyBtn.classList.toggle('hidden', !isBizAcct || isBizPlus);
-      if (cancelSection) cancelSection.classList.toggle('hidden', !(isActive || isBizPlus));
+      const playManaged = (isActive || isBizPlus) && typeof isPlayManagedMembership === 'function' && isPlayManagedMembership(state.currentUser);
+      if (cancelSection) cancelSection.classList.toggle('hidden', !(isActive || isBizPlus) || playManaged);
+      const playSection = document.getElementById('sub-play-manage-section');
+      if (playSection) playSection.classList.toggle('hidden', !playManaged);
+      const playCopy = document.getElementById('sub-play-manage-copy');
+      if (playCopy) playCopy.textContent = 'Your ' + (isBizPlus ? 'Business Plus' : 'Pixlynote Plus') + " membership is billed through Google Play. To cancel it or change your payment method, open your Google Play subscriptions. You'll keep " + (isBizPlus ? 'Business Plus' : 'Plus') + ' until the end of the period you already paid for; this is not a refund.';
       const ids = (typeof currentMembershipIds === 'function') ? currentMembershipIds() : { sessionId: '', subscriptionId: '', kind: isBizPlus ? 'business' : 'plus' };
       const hasRef = !!(ids.sessionId || ids.subscriptionId);
       const scheduled = !!(state.currentUser && state.currentUser.stripeCancelAtPeriodEnd);
@@ -50480,6 +50506,22 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
             class="inline-flex items-center justify-center w-full py-2 px-4 rounded-xl bg-white hover:bg-neutral-50 text-neutral-700 font-semibold text-[11px] border border-neutral-200 shadow-sm transition cursor-pointer"
           >
             Manage billing in Stripe
+          </a>
+        </div>
+
+        <div id="sub-play-manage-section" class="hidden w-full rounded-2xl border border-emerald-200 bg-white p-4 shadow-2xs space-y-3 text-center">
+          <div class="space-y-1">
+            <h4 class="text-xs font-extrabold text-neutral-900">Manage Membership</h4>
+            <p id="sub-play-manage-copy" class="text-[11px] text-neutral-500 leading-relaxed"></p>
+          </div>
+          <a
+            id="btn-play-manage-membership"
+            href="https://play.google.com/store/account/subscriptions?package=com.pixlynote.app"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="inline-flex items-center justify-center w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-bold text-xs shadow-sm transition cursor-pointer"
+          >
+            Manage in Google Play
           </a>
         </div>
 
@@ -53316,6 +53358,9 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
         if (ok) biz.removeAttribute('aria-disabled'); else biz.setAttribute('aria-disabled', 'true');
       }
       [plus, biz, el('btn-play-restore')].forEach(function (x) { if (x) x.disabled = busy; });
+      // The Manage Membership section already has this link for a Play member; don't show it twice.
+      var ms = el('sub-play-manage-section'), ml = el('btn-play-manage');
+      if (ml) ml.classList.toggle('hidden', !!ms && !ms.classList.contains('hidden'));
     }
     function setPrices(products) {
       (products || []).forEach(function (p) {
@@ -53349,7 +53394,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       el('btn-play-restore').addEventListener('click', function () { restore(false); });
       try {
         var mo = new MutationObserver(syncButtons);
-        [anchor, el('pixly-stripe-business-buy-btn'), modal].forEach(function (n) { if (n) mo.observe(n, { attributes: true, attributeFilter: ['class', 'style'] }); });
+        [anchor, el('pixly-stripe-business-buy-btn'), el('sub-play-manage-section'), modal].forEach(function (n) { if (n) mo.observe(n, { attributes: true, attributeFilter: ['class', 'style'] }); });
       } catch (e) {}
       syncButtons();
       var b = plugin('PixlyBilling');

@@ -339,6 +339,135 @@ module.exports = {
       }
     },
     {
+      name: 'Play billing: Manage Membership: a Google Play member sees Google Play management (no Stripe section) in the app, for Plus and Business Plus, also after a reload',
+      accounts: ['signed-out'],
+      covers: ['el:#btn-play-manage-membership', 'href:https://play.google.com/store/account/subscriptions?package=com.pixlynote.app', 'handler:isPlayManagedMembership', 'handler:updateSubscriptionModalUI'],
+      async run({ page, a }) {
+        const p2 = await openPage(page);
+        try {
+          await signIn(p2, 'play_manage');
+          await openModal(p2);
+          a.ok(!(await shown(p2, '#sub-play-manage-section')) && !(await shown(p2, '#sub-cancel-section')), 'a free account sees neither management section');
+          // 1) bought in the app: the answer from the Worker turns Plus on, then the screen switches to Google Play management
+          a.equal(await p2.evaluate(() => window.pixlyNative.billing.buy('plus')), 'active');
+          await openModal(p2);
+          a.ok(await shown(p2, '#sub-play-manage-section'), 'Google Play Manage Membership section shown');
+          a.ok(await shown(p2, '#btn-play-manage-membership'), 'Manage in Google Play button shown');
+          a.ok(!(await shown(p2, '#sub-cancel-section')), 'Stripe Manage Membership section hidden');
+          a.ok(!(await shown(p2, '#btn-stripe-billing-portal')), 'Manage billing in Stripe hidden');
+          a.ok(!(await shown(p2, '#btn-stripe-cancel-membership')), 'Stripe Cancel Membership hidden');
+          a.ok(await shown(p2, '#btn-play-restore'), 'Restore purchases still shown');
+          a.ok(!(await shown(p2, '#btn-play-manage')), 'the small duplicate Manage in Google Play link is hidden while the section shows it');
+          const t = await p2.evaluate(() => ({
+            text: document.getElementById('sub-play-manage-section').textContent,
+            href: document.getElementById('btn-play-manage-membership').getAttribute('href'),
+            target: document.getElementById('btn-play-manage-membership').getAttribute('target'),
+            rel: document.getElementById('btn-play-manage-membership').getAttribute('rel')
+          }));
+          a.ok(/Google Play/.test(t.text) && !/Stripe/i.test(t.text), 'section talks about Google Play only: ' + t.text.replace(/\s+/g, ' ').trim());
+          a.equal(t.href, 'https://play.google.com/store/account/subscriptions?package=com.pixlynote.app', 'opens Play subscriptions for the app');
+          a.equal(t.target, '_blank');
+          a.ok(/noopener/.test(t.rel), 'noopener');
+          // 2) a reload / second phone: the server document arrives with the Play expiry and no Stripe fields
+          await p2.evaluate(() => {
+            delete state.currentUser.playBilling;
+            state.currentUser.isPlus = false; state.currentUser.isVerified = false; state.currentUser.subscriptionStatus = 'inactive';
+            delete state.currentUser.plusExpiresAt;
+            applyRemoteSubscriptionFields({ isPlus: true, isVerified: true, subscriptionStatus: 'active', plusExpiresAt: Date.now() + 600000 });
+          });
+          await openModal(p2);
+          a.ok(await shown(p2, '#sub-play-manage-section') && !(await shown(p2, '#sub-cancel-section')), 'server document with a Play expiry: Google Play management only');
+          // 3) Business Plus bought through Google Play
+          await p2.evaluate(() => {
+            state.currentUser.isPlus = false; state.currentUser.isVerified = false; delete state.currentUser.plusExpiresAt;
+            state.currentUser.accountType = 'business';
+            applyRemoteSubscriptionFields({ isBusinessPlus: true, subscriptionStatus: 'active', businessPlusExpiresAt: Date.now() + 600000 });
+          });
+          await openModal(p2);
+          a.ok(await shown(p2, '#sub-play-manage-section') && !(await shown(p2, '#sub-cancel-section')) && !(await shown(p2, '#btn-stripe-billing-portal')), 'Business Plus from Google Play: Google Play management only');
+          a.ok(/Business Plus/.test(await p2.evaluate(() => document.getElementById('sub-play-manage-copy').textContent)), 'copy names Business Plus');
+          noErrors(a, p2);
+        } finally { await p2.close(); }
+      }
+    },
+    {
+      name: 'Play billing: Manage Membership: Stripe members keep the Stripe section exactly as before (app and website), even with a leftover Play expiry; nothing else grants the Play section',
+      accounts: ['signed-out'],
+      covers: [],
+      async run({ page, a }) {
+        for (const web of [false, true]) {
+          const p2 = await openPage(page, { web });
+          try {
+            await signIn(p2, 'stripe_member');
+            const ends = Math.floor(Date.now() / 1000) + 86400 * 20;
+            await p2.evaluate((ends) => {
+              applyRemoteSubscriptionFields({ isPlus: true, isVerified: true, subscriptionStatus: 'active', stripeSessionId: 'cs_test_1', stripeSubscriptionId: 'sub_1', stripeCustomerId: 'cus_1', stripeCurrentPeriodEnd: ends });
+            }, ends);
+            await openModal(p2);
+            const tag = web ? 'website' : 'app';
+            a.ok(await shown(p2, '#sub-cancel-section') && await shown(p2, '#btn-stripe-cancel-membership') && await shown(p2, '#btn-stripe-billing-portal'), tag + ': Stripe Cancel + Manage billing in Stripe shown');
+            a.ok(!(await shown(p2, '#sub-play-manage-section')), tag + ': no Google Play section for a Stripe member');
+            a.ok(/Renews on/.test(await p2.evaluate(() => document.getElementById('sub-renews-on').textContent)), tag + ': renewal date still shown');
+            a.ok(/Cancel anytime/.test(await p2.evaluate(() => document.getElementById('sub-cancel-copy').textContent)), tag + ': Stripe copy unchanged');
+            // a Stripe member who once had a Play membership: the Stripe reference wins
+            await p2.evaluate(() => { applyRemoteSubscriptionFields({ isPlus: true, isVerified: true, subscriptionStatus: 'active', stripeSessionId: 'cs_test_1', stripeSubscriptionId: 'sub_1', plusExpiresAt: Date.now() - 1000 }); });
+            await openModal(p2);
+            a.ok(await shown(p2, '#sub-cancel-section') && !(await shown(p2, '#sub-play-manage-section')), tag + ': leftover Play expiry does not hide the Stripe section');
+            // Plus granted by an admin (no Stripe reference, no Play expiry): the old Stripe fallback wording stays as it was
+            await p2.evaluate(() => {
+              ['stripeSessionId', 'stripeSubscriptionId', 'stripeCustomerId', 'stripeCurrentPeriodEnd', 'plusExpiresAt'].forEach((k) => delete state.currentUser[k]);
+              applyRemoteSubscriptionFields({ isPlus: true, isVerified: true, subscriptionStatus: 'active', plusExpiresAt: 0 });
+            });
+            await openModal(p2);
+            a.ok(await shown(p2, '#sub-cancel-section') && !(await shown(p2, '#sub-play-manage-section')), tag + ': no reference and no Play expiry: unchanged (Stripe fallback section)');
+            a.ok(/billing reference/.test(await p2.evaluate(() => document.getElementById('sub-cancel-copy').textContent)), tag + ': fallback copy unchanged');
+            noErrors(a, p2);
+          } finally { await p2.close(); }
+        }
+      }
+    },
+    {
+      name: 'Play billing: Manage Membership: the website shows Google Play management for a Play member (no Stripe), and failures grant or show nothing',
+      accounts: ['signed-out'],
+      covers: [],
+      async run({ page, a }) {
+        const web = await openPage(page, { web: true });
+        try {
+          await signIn(web, 'play_on_web');
+          await web.evaluate(() => { applyRemoteSubscriptionFields({ isPlus: true, isVerified: true, subscriptionStatus: 'active', plusExpiresAt: Date.now() + 600000 }); });
+          await openModal(web);
+          a.ok(await shown(web, '#sub-play-manage-section') && await shown(web, '#btn-play-manage-membership'), 'website: Play member sees Google Play management');
+          a.ok(!(await shown(web, '#sub-cancel-section')) && !(await shown(web, '#btn-stripe-billing-portal')), 'website: no Stripe management for a Play member');
+          a.ok(!(await shown(web, '#pixly-play-billing')) && !(await web.evaluate(() => document.getElementById('pixly-play-billing'))), 'website: still no Google Play buy box');
+          // Play membership ended: not a member, so neither management section
+          await web.evaluate(() => { applyRemoteSubscriptionFields({ isPlus: false, isVerified: false, subscriptionStatus: 'inactive', plusExpiresAt: Date.now() - 1000 }); });
+          await openModal(web);
+          a.ok(!(await shown(web, '#sub-play-manage-section')) && !(await shown(web, '#sub-cancel-section')), 'expired Play membership: no management section at all');
+          noErrors(a, web);
+        } finally { await web.close(); }
+        // Failure cases in the app: a purchase the Worker could not confirm or says is inactive shows no membership and no management box
+        const app = await openPage(page);
+        try {
+          await signIn(app, 'play_fail');
+          app._verify = () => ({ status: 500, body: { ok: false, error: 'lookup_failed' } });
+          a.equal(await app.evaluate(() => window.pixlyNative.billing.buy('plus')), 'failed');
+          await openModal(app);
+          a.ok(!(await shown(app, '#sub-play-manage-section')) && !(await shown(app, '#sub-cancel-section')), 'Worker failure: neither management section');
+          a.equal((await st(app)).isPlus, false, 'Worker failure grants nothing');
+          app._verify = () => ({ status: 200, body: { ok: true, applied: true, active: false, plan: 'plus', acknowledged: true, fields: { isPlus: false, isVerified: false, subscriptionStatus: 'inactive' } } });
+          a.equal(await app.evaluate(() => window.pixlyNative.billing.buy('plus')), 'inactive');
+          await openModal(app);
+          a.ok(!(await shown(app, '#sub-play-manage-section')) && !(await shown(app, '#sub-cancel-section')), 'inactive answer: neither management section');
+          a.ok(await shown(app, '#btn-play-buy-plus'), 'buy button still there');
+          // another account's purchase: nothing changes
+          app._verify = () => ({ status: 403, body: { ok: false, error: 'account_mismatch' } });
+          a.equal(await app.evaluate(() => window.pixlyNative.billing.buy('plus')), 'other_account');
+          a.equal((await st(app)).isPlus, false);
+          noErrors(a, app);
+        } finally { await app.close(); }
+      }
+    },
+    {
       name: 'Play billing: native wiring (plugin registered, BILLING permission, billing library, version 1.0.8 / 9, no secrets)',
       accounts: ['signed-out'],
       covers: [],
