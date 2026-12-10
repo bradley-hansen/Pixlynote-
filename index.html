@@ -763,6 +763,8 @@
     body.privileged-read-only #btn-user-profile-follow,
     body.privileged-read-only #btn-user-profile-connect,
     stripe-buy-button[data-stripe-unavailable] { display: none !important; }
+    /* Android app with Google Play Billing: the Google Play buttons replace the Stripe buy buttons (website unchanged). */
+    html.pixly-play-billing #pixly-stripe-buy-btn, html.pixly-play-billing #pixly-stripe-business-buy-btn { display: none !important; }
     body.privileged-read-only #pixly-stripe-buy-btn,
     body.privileged-read-only #pixly-stripe-business-buy-btn,
     body.privileged-read-only stripe-buy-button,
@@ -1499,6 +1501,7 @@
             <svg class="w-4 h-4 text-violet-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/></svg>
             <span>Log in with a passkey</span>
           </button>
+          <p id="login-passkey-diag" class="hidden mt-2 text-[11px] leading-snug text-neutral-600 break-words" role="status"></p>
 
           <div class="pt-2 text-center space-y-2">
             <div>
@@ -4737,7 +4740,11 @@
               });
             });
           });
-          return withTimeout(tx, timeoutMs).catch(function (e) { var i = errorInfo(e); throw dmError(i.code, i.message, e && e.code); });
+          return withTimeout(tx, timeoutMs).then(function (r) {
+            // Committed: ask the Worker to push it to the other person's phone (never affects the send).
+            try { if (r && !r.already && root.pixlyPush) root.pixlyPush.dm(me, other, r.threadId, r.id); } catch (e) {}
+            return r;
+          }).catch(function (e) { var i = errorInfo(e); throw dmError(i.code, i.message, e && e.code); });
         },
         markRead: function (me, threadId) {
           me = norm(me);
@@ -7164,7 +7171,12 @@
         var code = String((e && e.code) || '').trim();
         var msg = String((e && (e.message || e.errorMessage || e.error)) || '').trim();
         var raw = '';
-        if (/^auth\/[a-z0-9-]+$/i.test(code)) raw = code;
+        if (/^auth\/pixly-native-google-failed$/i.test(code)) {
+          // Android app: the wrapper hides the plugin's own message (e.g. "[16] Account reauth failed"); show it.
+          var cause = e && e.nativeCause;
+          var cmsg = String((cause && (cause.message || cause.errorMessage || cause.error || cause.code)) || msg || '').replace(/^Google Sign-In failed:\s*/i, '').trim();
+          raw = code + (cmsg ? ' ' + cmsg : '');
+        } else if (/^auth\/[a-z0-9-]+$/i.test(code)) raw = code;
         else if (code && !/@/.test(code) && !/(token|bearer|ya29\.|eyJ)/i.test(code)) raw = code.slice(0, 80);
         else if (msg) raw = msg;
         raw = String(raw).replace(/[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}/ig, '[redacted]');
@@ -7318,7 +7330,13 @@
           var provider = new fb.GoogleAuthProvider();
           if (provider.addScope) provider.addScope('email');
           if (provider.setCustomParameters) provider.setCustomParameters({ prompt: 'select_account' });
-          result = await fb.signInWithPopup(fb.auth, provider);
+          // Android app: Android's Google account sheet instead of the popup (Google blocks its sign-in page inside
+          // app WebViews). Same result and auth/* error codes as signInWithPopup. Website: popup, unchanged.
+          if (window.pixlyNative && window.pixlyNative.google && window.pixlyNative.google.active()) {
+            result = await window.pixlyNative.google.signIn(fb);
+          } else {
+            result = await fb.signInWithPopup(fb.auth, provider);
+          }
         } catch (e) {
           var code = classifyGoogleError(e);
           return { ok: false, code: code, message: withGoogleDiagnostic(GOOGLE_ERR[code] || GOOGLE_ERR.failed, e) };
@@ -7343,6 +7361,7 @@
             credential = fb.GoogleAuthProvider.credentialFromResult(result);
           }
         } catch (e) {}
+        if (!credential && result && result._pixlyNativeCredential) credential = result._pixlyNativeCredential;
         var linkedName = '';
         try {
           linkedName = await readUidIndexUsername(user.uid);
@@ -7487,7 +7506,8 @@
             signInWithPopup,
             linkWithCredential,
             linkWithPopup,
-            deleteUser
+            deleteUser,
+            signInWithCredential
           },
           {
             getFirestore,
@@ -7509,7 +7529,8 @@
             updateDoc,
             arrayUnion,
             arrayRemove,
-            collectionGroup
+            collectionGroup,
+            deleteField
           }
         ] = await Promise.all([
           import("https://www.gstatic.com/firebasejs/13.2.0/firebase-app.js"),
@@ -7544,11 +7565,15 @@
           signInWithCustomToken,
           // Google sign-in on the signed-out home and login screens (alongside passkeys).
           GoogleAuthProvider, signInWithPopup, linkWithCredential, linkWithPopup, deleteUser,
+          // Android app: native Google sign-in hands back an ID token that signs in with this (not used on the website).
+          signInWithCredential,
           // Owner switch-back keeps each owned account's sign-in in its own named Auth instance.
           updateCurrentUser, initializeApp, getApp, getAuth, firebaseConfig,
           collection, doc, setDoc, getDoc, getDocs,
           query, where, orderBy, limit, startAfter, onSnapshot, deleteDoc, serverTimestamp, runTransaction, increment, updateDoc,
-          arrayUnion, arrayRemove, collectionGroup
+          arrayUnion, arrayRemove, collectionGroup,
+          // Android app push tokens: drop this phone's entry from users/{u}/private/pushTokens on Log out.
+          deleteField
         };
         // Database lockdown: split private fields out of users/{u} writes and merge them back for your own reads.
         if (typeof window.installPixlyDataGuard === 'function') window.installPixlyDataGuard(window.firebase);
@@ -10198,6 +10223,8 @@ function saveAccountLikes(username) {
             });
             delivered = true;
             if (!notifs) return;
+            // Written to the other account's notifications: let the Worker push it to their phone (no-op if unavailable).
+            try { if (window.pixlyPush) window.pixlyPush.afterNotification(cleanTarget, sanitizedNotif); } catch (e) {}
           } catch(e) {
             console.warn('addNotificationForUser Firestore write notice:', e);
             notifs = null;
@@ -27291,6 +27318,12 @@ function syncLikedStateToPosts() {
 
     function openCreateCamera() {
       try {
+        // Android app only: the native camera (with its own permission prompt). The photo is handed to
+        // #create-camera-upload so the same change handler, photo review and editor run. No-op on the website.
+        if (window.pixlyNative && window.pixlyNative.camera && window.pixlyNative.camera.active()) {
+          window.pixlyNative.camera.capture('create-camera-upload', 'camera');
+          return;
+        }
         const inp = document.getElementById('create-camera-upload');
         if (!inp) return;
         try { inp.value = ''; } catch (e) {}
@@ -34239,7 +34272,12 @@ function syncLikedStateToPosts() {
           });
           let cred;
           try { cred = await navigator.credentials.create({ publicKey }); } catch (e) {
-            setMsg('ac-pk-msg', e && e.name === 'InvalidStateError' ? ERR.already_registered : e && e.name === 'NotAllowedError' ? ERR.cancelled : ERR.passkey_bad); return;
+            var regMsg = e && e.name === 'InvalidStateError' ? ERR.already_registered : e && e.name === 'NotAllowedError' ? ERR.cancelled : ERR.passkey_bad;
+            if (window.pixlyNative && window.pixlyNative.passkeyDiagnostic) {
+              var d = window.pixlyNative.passkeyDiagnostic(e);
+              if (d) regMsg = regMsg + ' ' + d;
+            }
+            setMsg('ac-pk-msg', regMsg); return;
           }
           if (!cred || !cred.response) { setMsg('ac-pk-msg', ERR.cancelled); return; }
           const payload = { id: cred.id, clientDataJSON: b64u(cred.response.clientDataJSON), attestationObject: b64u(cred.response.attestationObject), transports: (typeof cred.response.getTransports === 'function' ? cred.response.getTransports() : []) };
@@ -34463,9 +34501,19 @@ function syncLikedStateToPosts() {
         }
         const op = o.data.options;
         let cred;
+        const askedAt = Date.now();
         try {
           cred = await navigator.credentials.get({ publicKey: { challenge: unb64u(op.challenge), rpId: op.rpId, timeout: op.timeout, userVerification: op.userVerification, allowCredentials: (op.allowCredentials || []).map((c) => ({ type: 'public-key', id: unb64u(c.id), transports: c.transports && c.transports.length ? c.transports : undefined })) } });
-        } catch (e) { return { ok: false, message: e && e.name === 'NotAllowedError' ? 'Passkey login was canceled.' : "That passkey didn't work. Log in with your password." }; }
+        } catch (e) {
+          // Android app only: Android refuses at once (before anyone could cancel) when the app is not linked to the site.
+          if (window.pixlyNative && window.pixlyNative.passkeyFailureMessage) {
+            const msg = window.pixlyNative.passkeyFailureMessage(askedAt, e);
+            if (window.pixlyNative.showPasskeyDiag) window.pixlyNative.showPasskeyDiag(window.pixlyNative.passkeyDiagnostic(e));
+            return { ok: false, message: msg };
+          }
+          const hint = e && e.name === 'NotAllowedError' && window.pixlyNative && window.pixlyNative.passkeyNotAllowedMessage ? window.pixlyNative.passkeyNotAllowedMessage(askedAt, e) : '';
+          return { ok: false, message: hint || (e && e.name === 'NotAllowedError' ? 'Passkey login was canceled.' : "That passkey didn't work. Log in with your password.") };
+        }
         if (!cred || !cred.response) return { ok: false, message: 'Passkey login was canceled.' };
         const r = cred.response;
         const v = await post('/passkey/login/verify', { username: u, credential: { id: cred.id, clientDataJSON: b64u(r.clientDataJSON), authenticatorData: b64u(r.authenticatorData), signature: b64u(r.signature), userHandle: r.userHandle ? b64u(r.userHandle) : '' } });
@@ -34698,7 +34746,10 @@ function syncLikedStateToPosts() {
             const provider = new fb.GoogleAuthProvider();
             if (provider.addScope) provider.addScope('email');
             if (provider.setCustomParameters) provider.setCustomParameters({ prompt: 'select_account' });
-            res = await fb.linkWithPopup(k.user, provider);
+            // Android app: native Google account sheet + linkWithCredential (no popups in the app). Website: popup.
+            res = (window.pixlyNative && window.pixlyNative.google && window.pixlyNative.google.active())
+              ? await window.pixlyNative.google.link(fb, k.user)
+              : await fb.linkWithPopup(k.user, provider);
           } catch (e) {
             if (/provider-already-linked/i.test(String((e && (e.code || e.message)) || ''))) renderAccountInfoGoogle(k.username);
             setMsg(linkErrorMessage(e));
@@ -38938,9 +38989,21 @@ function syncLikedStateToPosts() {
       }
       if (window.firebase && window.firebase.signOut && window.firebase.auth) {
         try {
-          window.firebase.signOut(window.firebase.auth)
-            .then(() => (window.PIXLY_USE_ANON_AUTH === true && window.firebase.signInAnonymously && !window.firebase.auth.currentUser) ? window.firebase.signInAnonymously(window.firebase.auth) : null)
-            .catch(() => {});
+          const doSignOut = () => window.firebase.signOut(window.firebase.auth)
+            .then(() => (window.PIXLY_USE_ANON_AUTH === true && window.firebase.signInAnonymously && !window.firebase.auth.currentUser) ? window.firebase.signInAnonymously(window.firebase.auth) : null);
+          // Android app only: first remove this phone's push token from the account (at most 2.5 s). On the website
+          // beforeSignOut returns null and Firebase signs out right away, as before.
+          const preSignOut = (window.pixlyNative && typeof window.pixlyNative.beforeSignOut === 'function') ? window.pixlyNative.beforeSignOut() : null;
+          if (preSignOut && typeof preSignOut.then === 'function') {
+            const outGen = window._pixlyLoginGen || 0;
+            preSignOut.then(() => {}, () => {}).then(() => {
+              // A new login started meanwhile: it replaces the Auth user itself, so do not sign it out.
+              if ((window._pixlyLoginGen || 0) !== outGen) return null;
+              return doSignOut();
+            }).catch(() => {});
+          } else {
+            doSignOut().catch(() => {});
+          }
         } catch(e) {}
       }
       state.isLoggedIn = false;
@@ -39367,8 +39430,39 @@ function syncLikedStateToPosts() {
         }
         window.triggerRefreshRoutine = triggerRefreshRoutine;
 
+        // Pull-to-refresh belongs to the page behind everything. It must never start from, or fire while, an overlay is open
+        // (Create post, photo sheet/review, any dialog): those scroll inside themselves while window scrollTop stays 0, so a
+        // downward drag there looked like a pull and fired 'Refreshed!' (also after the system photo picker returned).
+        const PULL_BLOCK_SELECTOR = '#pixly-native-photo-sheet,[role="dialog"],[aria-modal="true"],[id^="modal-"]';
+        function pullRefreshBlocked(target) {
+          try {
+            if (document.hidden) return true;
+            if (target && target.closest && target.closest(PULL_BLOCK_SELECTOR)) return true;
+            const open = document.querySelectorAll(PULL_BLOCK_SELECTOR);
+            for (let i = 0; i < open.length; i++) {
+              const el = open[i];
+              if (el.classList.contains('hidden')) continue;
+              const cs = getComputedStyle(el);
+              if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity === 0) continue;
+              if (cs.position !== 'fixed' && cs.position !== 'absolute') continue;
+              const r = el.getBoundingClientRect();
+              if (r.width > 0 && r.height > 0) return true;
+            }
+          } catch (err) {}
+          return false;
+        }
+        window.pullRefreshBlocked = pullRefreshBlocked;
+        function cancelPull() {
+          isPulling = false;
+          pullDistance = 0;
+          if (!isRefreshing && refreshIndicator) refreshIndicator.classList.add('hidden');
+        }
+        document.addEventListener('visibilitychange', () => { if (document.hidden) cancelPull(); });
+        window.addEventListener('pagehide', cancelPull);
+
         function handlePullStart(e) {
           if (isRefreshing) return;
+          if (pullRefreshBlocked(e && e.target)) { cancelPull(); return; }
           const y = e.touches ? e.touches[0].clientY : e.clientY;
           const x = e.touches ? e.touches[0].clientX : e.clientX;
           if (getScrollTop() <= 15) {
@@ -39383,6 +39477,7 @@ function syncLikedStateToPosts() {
 
         function handlePullMove(e) {
           if (!isPulling || isRefreshing) return;
+          if (pullRefreshBlocked(e && e.target)) { cancelPull(); return; }
           const y = e.touches ? e.touches[0].clientY : e.clientY;
           const x = e.touches ? e.touches[0].clientX : e.clientX;
           const diffY = y - touchStartY;
@@ -39406,7 +39501,7 @@ function syncLikedStateToPosts() {
         }
 
         function handlePullEnd() {
-          if (isPulling && pullDistance >= 40 && !isRefreshing) {
+          if (isPulling && pullDistance >= 40 && !isRefreshing && !pullRefreshBlocked()) {
             triggerRefreshRoutine();
           } else if (!isRefreshing && refreshIndicator) {
             refreshIndicator.classList.add('hidden');
@@ -42465,8 +42560,10 @@ function syncLikedStateToPosts() {
             const uEl = getLoginEl('login-username');
             passkeyLoginBtn.dataset.busy = '1'; passkeyLoginBtn.disabled = true;
             try {
+              if (window.pixlyNative && window.pixlyNative.showPasskeyDiag) window.pixlyNative.showPasskeyDiag('');
               const r = await window.pixlyTwoFactor.passkeyLogin(uEl ? uEl.value : '');
               if (!r.ok) { showToast(r.message); return; }
+              if (window.pixlyNative && window.pixlyNative.showPasskeyDiag) window.pixlyNative.showPasskeyDiag('');
               await handleLoginAction({ viaPasskey: true, username: r.username });
             } finally { passkeyLoginBtn.dataset.busy = ''; passkeyLoginBtn.disabled = false; }
           });
@@ -45810,7 +45907,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       return false;
     }
     window.applyPendingStripeSession = applyPendingStripeSession;
-    const SUBSCRIPTION_PERSIST_FIELDS = ['isPlus', 'isVerified', 'isBusinessPlus', 'subscriptionStatus', 'stripeSessionId', 'stripeSubscriptionId', 'stripeCustomerId', 'stripeBusinessSessionId', 'stripeBusinessSubscriptionId', 'stripeCancelAtPeriodEnd', 'stripeCurrentPeriodEnd'];
+    const SUBSCRIPTION_PERSIST_FIELDS = ['isPlus', 'isVerified', 'isBusinessPlus', 'subscriptionStatus', 'stripeSessionId', 'stripeSubscriptionId', 'stripeCustomerId', 'stripeBusinessSessionId', 'stripeBusinessSubscriptionId', 'stripeCancelAtPeriodEnd', 'stripeCurrentPeriodEnd', 'plusExpiresAt', 'businessPlusExpiresAt'];
     function persistCurrentUserSubscription() {
       if (typeof isPrivilegedReadOnly === 'function' && isPrivilegedReadOnly()) return;
       if (!state || !state.currentUser) return;
@@ -45860,6 +45957,12 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       if (data.stripeBusinessSubscriptionId) state.currentUser.stripeBusinessSubscriptionId = data.stripeBusinessSubscriptionId;
       if (data.stripeCancelAtPeriodEnd != null) state.currentUser.stripeCancelAtPeriodEnd = data.stripeCancelAtPeriodEnd === true;
       if (data.stripeCurrentPeriodEnd) state.currentUser.stripeCurrentPeriodEnd = data.stripeCurrentPeriodEnd;
+      // Only the Google Play billing Worker writes these two. They tell the subscription screen the membership is Play-managed.
+      ['plusExpiresAt', 'businessPlusExpiresAt'].forEach(function (k) {
+        if (data[k] === undefined) return;
+        if (Number(data[k]) > 0) state.currentUser[k] = Number(data[k]);
+        else delete state.currentUser[k];
+      });
       if (data.associatedBusiness !== undefined) state.currentUser.associatedBusiness = data.associatedBusiness || null;
       if (Array.isArray(data.businessAssociates)) state.currentUser.businessAssociates = data.businessAssociates;
       if (typeof applyRemoteVerificationFields === 'function') applyRemoteVerificationFields(data);
@@ -46043,6 +46146,21 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
         subscriptionId: kind === 'business' ? cur.stripeBusinessSubscriptionId : cur.stripeSubscriptionId
       };
     }
+    // True when the Plus / Business Plus membership was bought through Google Play: no Stripe reference for that
+    // membership, and the Play billing Worker saved an expiry for it (or the app just got a verified Play answer).
+    // A Stripe reference always wins, so Stripe members keep the Stripe management exactly as before.
+    function isPlayManagedMembership(user) {
+      user = user || (state && state.currentUser);
+      if (!user) return false;
+      const biz = user.isBusinessPlus === true;
+      if (!biz && user.isPlus !== true) return false;
+      const stripeRef = biz ? (user.stripeBusinessSessionId || user.stripeBusinessSubscriptionId) : (user.stripeSessionId || user.stripeSubscriptionId);
+      if (stripeRef) return false;
+      const exp = Number(biz ? user.businessPlusExpiresAt : user.plusExpiresAt) || 0;
+      const pb = user.playBilling;
+      return exp > 0 || !!(pb && pb.active === true && pb.plan === (biz ? 'business' : 'plus'));
+    }
+    window.isPlayManagedMembership = isPlayManagedMembership;
     function membershipLabel(kind) {
       return kind === 'business' ? 'Business Plus' : 'Plus';
     }
@@ -48574,7 +48692,12 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       if (bizBox) bizBox.classList.toggle('hidden', !isBizAcct);
       if (buyBtn) buyBtn.classList.toggle('hidden', isActive || isBizAcct);
       if (bizBuyBtn) bizBuyBtn.classList.toggle('hidden', !isBizAcct || isBizPlus);
-      if (cancelSection) cancelSection.classList.toggle('hidden', !(isActive || isBizPlus));
+      const playManaged = (isActive || isBizPlus) && typeof isPlayManagedMembership === 'function' && isPlayManagedMembership(state.currentUser);
+      if (cancelSection) cancelSection.classList.toggle('hidden', !(isActive || isBizPlus) || playManaged);
+      const playSection = document.getElementById('sub-play-manage-section');
+      if (playSection) playSection.classList.toggle('hidden', !playManaged);
+      const playCopy = document.getElementById('sub-play-manage-copy');
+      if (playCopy) playCopy.textContent = 'Your ' + (isBizPlus ? 'Business Plus' : 'Pixlynote Plus') + " membership is billed through Google Play. To cancel it or change your payment method, open your Google Play subscriptions. You'll keep " + (isBizPlus ? 'Business Plus' : 'Plus') + ' until the end of the period you already paid for; this is not a refund.';
       const ids = (typeof currentMembershipIds === 'function') ? currentMembershipIds() : { sessionId: '', subscriptionId: '', kind: isBizPlus ? 'business' : 'plus' };
       const hasRef = !!(ids.sessionId || ids.subscriptionId);
       const scheduled = !!(state.currentUser && state.currentUser.stripeCancelAtPeriodEnd);
@@ -49157,17 +49280,45 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       return _promoteFree === true;
     }
     window.isPromoteFreeListed = isPromoteFreeListed;
+    // Android app (1.0.10): paid Promote is a Google Play purchase of one of four fixed amounts (the PixlyBilling
+    // plugin's promote_5 / promote_25 / promote_100 / promote_500). The website never has the plugin, so it keeps the
+    // slider and Stripe exactly as before. Free-list accounts keep the slider and promote for free in the app too.
+    const PROMOTE_PLAY_AMOUNTS = [5, 25, 100, 500];
+    function promotePlayBilling() {
+      try { const b = window.pixlyNative && window.pixlyNative.billing; return !!(b && typeof b.promoteActive === 'function' && b.promoteActive()); } catch (e) { return false; }
+    }
+    window.promotePlayBilling = promotePlayBilling;
+    function promotePlayPaid() { return promotePlayBilling() && !isPromoteFreeListed(); }
+    window.promotePlayPaid = promotePlayPaid;
+    // The fixed Play amounts the current tiers can sell (an admin tier change can put one outside the range).
+    function promotePlayAmounts() {
+      const b = window.pixlyNative && window.pixlyNative.billing;
+      return PROMOTE_PLAY_AMOUNTS.filter(function (a) {
+        if (a < promoteMin() || a > promoteMax()) return false;
+        return !(b && typeof b.promoteAmountAvailable === 'function') || b.promoteAmountAvailable(a);
+      });
+    }
+    window.promotePlayAmounts = promotePlayAmounts;
+    function promotePlayPriceText(amount) {
+      try { const b = window.pixlyNative && window.pixlyNative.billing; const t = b && typeof b.promotePrice === 'function' ? b.promotePrice(amount) : ''; if (t) return t; } catch (e) {}
+      return '$' + amount;
+    }
     function paintPromoteCheckoutCopy() {
       const free = isPromoteFreeListed();
+      const playPaid = !free && promotePlayBilling();
       const note = document.getElementById('promote-pay-note');
-      if (note) note.textContent = free ? 'Free \u2014 you won\'t be charged.' : 'Payment is handled by Stripe.';
+      if (note) note.textContent = free ? 'Free \u2014 you won\'t be charged.' : (playPaid ? 'Payment is handled by Google Play.' : 'Payment is handled by Stripe.');
       const co = document.getElementById('btn-promote-checkout');
       if (co && !_promoteCheckoutBusy) {
         if (free) co.textContent = 'Promote for free';
         else {
           const sl = document.getElementById('promote-amount-slider');
           const plan = promotePlan(sl ? sl.value : 25);
-          co.textContent = 'Continue to secure checkout \u00b7 $' + (plan ? plan.amount : 25);
+          const amt = plan ? plan.amount : 25;
+          if (playPaid) {
+            const ok = promotePlayAmounts().indexOf(amt) !== -1;
+            co.textContent = ok ? ('Buy with Google Play \u00b7 ' + promotePlayPriceText(amt)) : 'Not available in the app right now';
+          } else co.textContent = 'Continue to secure checkout \u00b7 $' + amt;
         }
       }
     }
@@ -49212,13 +49363,38 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       const lo = document.getElementById('promote-amount-min'), hi = document.getElementById('promote-amount-max');
       if (lo) lo.textContent = promoteMoney(A[0][0]);
       if (hi) hi.textContent = promoteMoney(A[A.length - 1][0]);
+      // In the Android app (paid), the four presets are the fixed Google Play amounts and the slider is hidden.
+      const play = promotePlayPaid();
+      const playAmts = play ? promotePlayAmounts() : [];
+      if (slider) slider.classList.toggle('hidden', play);
+      const range = lo && lo.parentElement;
+      if (range) range.classList.toggle('hidden', play);
       ['btn-promote-preset-5', 'btn-promote-preset-25', 'btn-promote-preset-100', 'btn-promote-preset-500'].forEach(function (id, i) {
         const b = document.getElementById(id);
-        if (b && A[i]) { b.setAttribute('data-amount', String(A[i][0])); b.textContent = promoteMoney(A[i][0]); }
+        if (!b) return;
+        if (play) {
+          const amt = PROMOTE_PLAY_AMOUNTS[i];
+          const ok = playAmts.indexOf(amt) !== -1;
+          b.setAttribute('data-amount', String(amt));
+          b.textContent = promoteMoney(amt);
+          b.disabled = !ok;
+          b.classList.toggle('opacity-40', !ok);
+          if (!ok) b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled');
+          return;
+        }
+        b.disabled = false;
+        b.classList.remove('opacity-40');
+        b.removeAttribute('aria-disabled');
+        if (A[i]) { b.setAttribute('data-amount', String(A[i][0])); b.textContent = promoteMoney(A[i][0]); }
       });
       const lock = document.getElementById('promote-cta-locked');
       if (lock) lock.textContent = 'A button to your link is included at ' + promoteMoney(A[2][0]) + ' and up.';
     }
+    window.repaintPromoteForPlay = function () {
+      paintPromoteBounds();
+      const modal = document.getElementById('modal-promote');
+      if (modal && !modal.classList.contains('hidden')) { const sl = document.getElementById('promote-amount-slider'); setPromoteAmount(sl ? sl.value : _promoteAnchors[1][0]); }
+    };
     function promoteDurationLabel(h) {
       if (h < 48) return h + ' hours';
       const d = Math.round(h / 24);
@@ -49423,8 +49599,13 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       });
       loadPromoteFreeStatus(false).then(function () {
         if (modal.classList.contains('hidden')) return;
+        // Free status decides app mode (slider + free vs fixed Google Play amounts).
+        if (promotePlayBilling()) { paintPromoteBounds(); const sl = document.getElementById('promote-amount-slider'); setPromoteAmount(sl ? sl.value : _promoteAnchors[1][0]); }
         paintPromoteCheckoutCopy();
       });
+      if (promotePlayBilling()) {
+        try { window.pixlyNative.billing.loadPromoteProducts(false); } catch (e) {}
+      }
       return true;
     }
     window.openPromoteModal = openPromoteModal;
@@ -49435,7 +49616,12 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
     }
     window.closePromoteModal = closePromoteModal;
     function setPromoteAmount(amount) {
-      const a = Math.min(promoteMax(), Math.max(promoteMin(), Math.round(Number(amount) || promoteMin())));
+      let a = Math.min(promoteMax(), Math.max(promoteMin(), Math.round(Number(amount) || promoteMin())));
+      if (promotePlayPaid()) {
+        // Only the fixed Google Play amounts can be bought in the app: use the closest one that is available.
+        const opts = promotePlayAmounts();
+        if (opts.length) a = opts.reduce(function (best, x) { return Math.abs(x - a) < Math.abs(best - a) ? x : best; }, opts[0]);
+      }
       const slider = document.getElementById('promote-amount-slider');
       if (slider && String(slider.value) !== String(a)) slider.value = String(a);
       paintPromotePlan(a);
@@ -49485,8 +49671,56 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       not_public: 'Only public posts can be promoted. You weren\'t charged.',
       already_promoted: 'This is already being promoted. Open Insights to see how it\'s doing.',
       not_found: 'We couldn\'t find this post yet. Wait a moment and try again. You weren\'t charged.',
-      rate_limited: 'Too many tries. Wait a few minutes and try again. You weren\'t charged.'
+      rate_limited: 'Too many tries. Wait a few minutes and try again. You weren\'t charged.',
+      use_play: 'In the app, Promote is paid with Google Play. Check the details and try again. You weren\'t charged.'
     };
+    // Accounts on the admin's free list: the Worker started the promotion directly (no Stripe, no Google Play, no charge).
+    function promoteStartedLocally(tgt, plan, used, toastMsg) {
+      const u = (used && typeof used === 'object') ? used : plan;
+      ingestPromotionDoc(tgt.kind, tgt.id, {
+        author: promoMe(),
+        isPromoted: true,
+        promotedUntil: Date.now() + (Number(u.durationHours) || plan.durationHours) * 3600000,
+        targetImpressions: Number(u.targetImpressions) || plan.targetImpressions,
+        promotedImpressionsCount: 0,
+        promotionTier: u.tier || plan.tier,
+        promotedAt: Date.now()
+      });
+      if (typeof paintPromoteButton === 'function') paintPromoteButton(tgt.kind, tgt.id, true);
+      closePromoteModal();
+      if (typeof showToast === 'function') showToast(toastMsg);
+      setTimeout(function () { loadPixlyPromotions(true); }, 1500);
+    }
+    // Android app, paid: Google Play purchase through window.pixlyNative.billing.buyPromote (Worker-verified).
+    async function startPromotePlayPurchase(tgt, plan, ctaLabel, ctaUrl, done) {
+      const billing = window.pixlyNative && window.pixlyNative.billing;
+      if (promotePlayAmounts().indexOf(plan.amount) === -1) return done('This amount isn\'t available in the app right now. Pick another amount. You weren\'t charged.');
+      let r;
+      try {
+        r = await billing.buyPromote({ username: promoMe(), kind: tgt.kind, id: tgt.id, amount: plan.amount, ctaLabel: ctaLabel, ctaUrl: ctaUrl,
+          expect: { durationHours: plan.durationHours, targetImpressions: plan.targetImpressions } });
+      } catch (e) { r = { status: 'error' }; }
+      const st = (r && r.status) || 'error';
+      if (st === 'free' || st === 'promoted') {
+        _promoteCheckoutBusy = false;
+        const btn = document.getElementById('btn-promote-checkout');
+        if (btn) btn.disabled = false;
+        paintPromotePlan(plan.amount);
+        promoteStartedLocally(tgt, plan, r.plan, st === 'free' ? 'Promotion started. No charge: this account promotes for free.'
+          : (r.extended ? 'Paid with Google Play. Added to the promotion already running.' : 'Promotion started. Paid with Google Play.'));
+        return true;
+      }
+      if (st === 'refused' && r.error === 'plan_changed') {
+        done('Prices were just updated. Check the new details and try again. You weren\'t charged.');
+        loadPromoteTiers(true).then(function () { setPromoteAmount(plan.amount); });
+        return false;
+      }
+      if (st === 'refused' && PROMOTE_ERRORS[r.error]) return done(PROMOTE_ERRORS[r.error]);
+      let msg = '';
+      try { msg = billing.promoteMessage(r); } catch (e) { msg = ''; }
+      if (st === 'not_started' || st === 'finished_earlier') setTimeout(function () { loadPixlyPromotions(true); }, 1500);
+      return done(msg || 'Checkout isn\'t available right now. You weren\'t charged. Please try again later.');
+    }
     async function startPromoteCheckout() {
       if (typeof privilegedActionBlocked === 'function' && privilegedActionBlocked('promote')) return false;
       const tgt = window._promoteTarget;
@@ -49507,8 +49741,9 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
         if (ctaUrl && !/^https:\/\/[^\s"'<>]+\.[^\s"'<>]+$/.test(ctaUrl)) { promoteError('The button link must start with https://'); return false; }
       }
       const btn = document.getElementById('btn-promote-checkout');
+      const inApp = promotePlayBilling();
       _promoteCheckoutBusy = true;
-      if (btn) { btn.disabled = true; btn.textContent = isPromoteFreeListed() ? 'Starting promotion\u2026' : 'Opening secure checkout\u2026'; }
+      if (btn) { btn.disabled = true; btn.textContent = isPromoteFreeListed() ? 'Starting promotion\u2026' : (inApp ? 'Opening Google Play\u2026' : 'Opening secure checkout\u2026'); }
       const done = (msg) => {
         _promoteCheckoutBusy = false;
         if (btn) btn.disabled = false;
@@ -49526,13 +49761,18 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
         try { idToken = await window.__pixlyPromoteIdToken(); } catch (e) { idToken = ''; }
       }
       if (!idToken) return done(PROMOTE_ERRORS.sign_in_required);
+      // Android app, not on the free list: Google Play, never Stripe.
+      if (inApp && !isPromoteFreeListed()) return startPromotePlayPurchase(tgt, plan, ctaLabel, ctaUrl, done);
       let data = null;
       try {
+        const payload = { username: promoMe(), kind: tgt.kind, id: tgt.id, amount: plan.amount, ctaLabel: ctaLabel, ctaUrl: ctaUrl, idToken: idToken,
+          expect: { durationHours: plan.durationHours, targetImpressions: plan.targetImpressions } };
+        // The app tells the Worker never to make a Stripe session (a paying account gets use_play instead).
+        if (inApp) payload.channel = 'play';
         const res = await fetch(PIXLYNOTE_API_ENDPOINT + '/promote/checkout', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username: promoMe(), kind: tgt.kind, id: tgt.id, amount: plan.amount, ctaLabel: ctaLabel, ctaUrl: ctaUrl, idToken: idToken,
-            expect: { durationHours: plan.durationHours, targetImpressions: plan.targetImpressions } })
+          body: JSON.stringify(payload)
         });
         data = await res.json().catch(() => null);
       } catch (e) { data = null; }
@@ -49541,21 +49781,15 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
         _promoteCheckoutBusy = false;
         if (btn) btn.disabled = false;
         paintPromotePlan(plan.amount);
-        const used = (data.plan && typeof data.plan === 'object') ? data.plan : plan;
-        ingestPromotionDoc(tgt.kind, tgt.id, {
-          author: promoMe(),
-          isPromoted: true,
-          promotedUntil: Date.now() + (Number(used.durationHours) || plan.durationHours) * 3600000,
-          targetImpressions: Number(used.targetImpressions) || plan.targetImpressions,
-          promotedImpressionsCount: 0,
-          promotionTier: used.tier || plan.tier,
-          promotedAt: Date.now()
-        });
-        if (typeof paintPromoteButton === 'function') paintPromoteButton(tgt.kind, tgt.id, true);
-        closePromoteModal();
-        if (typeof showToast === 'function') showToast('Promotion started. No charge: this account promotes for free.');
-        setTimeout(function () { loadPixlyPromotions(true); }, 1500);
+        promoteStartedLocally(tgt, plan, data.plan, 'Promotion started. No charge: this account promotes for free.');
         return true;
+      }
+      if (inApp) {
+        // Never open Stripe inside the Android app. If the account just left the free list, switch to Google Play.
+        _promoteFree = false; _promoteFreeAt = 0;
+        loadPromoteFreeStatus(true).then(function () { paintPromoteBounds(); setPromoteAmount(plan.amount); });
+        const code = data && data.error;
+        return done(code && code !== 'use_play' && PROMOTE_ERRORS[code] ? PROMOTE_ERRORS[code] : PROMOTE_ERRORS.use_play);
       }
       if (data && data.error === 'plan_changed') {
         done('Prices were just updated. Check the new details and try again. You weren\'t charged.');
@@ -50786,6 +51020,22 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
             class="inline-flex items-center justify-center w-full py-2 px-4 rounded-xl bg-white hover:bg-neutral-50 text-neutral-700 font-semibold text-[11px] border border-neutral-200 shadow-sm transition cursor-pointer"
           >
             Manage billing in Stripe
+          </a>
+        </div>
+
+        <div id="sub-play-manage-section" class="hidden w-full rounded-2xl border border-emerald-200 bg-white p-4 shadow-2xs space-y-3 text-center">
+          <div class="space-y-1">
+            <h4 class="text-xs font-extrabold text-neutral-900">Manage Membership</h4>
+            <p id="sub-play-manage-copy" class="text-[11px] text-neutral-500 leading-relaxed"></p>
+          </div>
+          <a
+            id="btn-play-manage-membership"
+            href="https://play.google.com/store/account/subscriptions?package=com.pixlynote.app"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="inline-flex items-center justify-center w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-bold text-xs shadow-sm transition cursor-pointer"
+          >
+            Manage in Google Play
           </a>
         </div>
 
@@ -52570,6 +52820,1401 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
   })();
   </script>
 
+
+  <script>
+  // Pixlynote Android app (Capacitor) only. On the normal website window.Capacitor does not exist, isNative() is
+  // false, and every entry point in these pixlyNative blocks is a no-op (callers keep their existing web path).
+  (function () {
+    'use strict';
+    var PUSH_ASK_KEY = 'pixly_push_ask';      // { n: times shown, at: last shown ms, choice: 'on' | 'later' }
+    var PUSH_REG_KEY = 'pixly_push_reg';      // { username, uid, id, at } (this phone's token is stored for that account)
+    var PUSH_CHANNEL = 'pixly_default';
+    var PUSH_ASK_MAX = 3;
+    var PUSH_ASK_GAP_MS = 7 * 24 * 60 * 60 * 1000;
+
+    function cap() { return window.Capacitor || null; }
+    function isNative() {
+      var c = cap();
+      try {
+        return !!(c && typeof c.isNativePlatform === 'function' && c.isNativePlatform() &&
+          typeof c.getPlatform === 'function' && c.getPlatform() === 'android' && c.Plugins);
+      } catch (e) { return false; }
+    }
+    function plugin(name) {
+      if (!isNative()) return null;
+      var p = cap().Plugins[name];
+      return (p && typeof p === 'object') ? p : null;
+    }
+    function errText(e) { return String((e && e.code) || '') + ' ' + String((e && (e.message || e.errorMessage)) || e || ''); }
+    function authError(code, message, cause) { var e = new Error(message || code); e.code = code; if (cause) e.nativeCause = cause; return e; }
+    function toast(msg) { try { if (typeof showToast === 'function') showToast(msg); } catch (e) {} }
+    function readJson(key) { try { var v = localStorage.getItem(key); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
+    function writeJson(key, val) { try { if (val == null) localStorage.removeItem(key); else localStorage.setItem(key, JSON.stringify(val)); } catch (e) {} }
+    function normName(u) { return String(u || '').trim().replace(/^@+/, '').toLowerCase(); }
+
+    // ---------------------------------------------------------------- Push notifications
+    var push = { token: '', listening: false, busy: false, lastRegisterAt: 0, timer: null };
+    function pushActive() { return !!plugin('PushNotifications'); }
+    function signedInAccount() {
+      var fb = window.firebase;
+      var u = fb && fb.auth && fb.auth.currentUser;
+      if (!u || u.isAnonymous || !u.uid) return null;
+      if (!(window.state && state.isLoggedIn)) return null;
+      if (state.privilegedReadOnly) return null;
+      var name = normName(window._pixlyAuthUsername);
+      if (!name) return null;
+      return { username: name, uid: u.uid };
+    }
+    async function tokenId(token) {
+      try {
+        var buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(token)));
+        return 'a_' + Array.prototype.map.call(new Uint8Array(buf), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('').slice(0, 40);
+      } catch (e) {
+        return 'a_' + String(token).replace(/[^A-Za-z0-9]/g, '').slice(-40);
+      }
+    }
+    function tokensRef(fb, username) { return fb.doc(fb.db, 'users', username, 'private', 'pushTokens'); }
+    function rawSet(fb) { return (fb.__raw && fb.__raw.setDoc) || fb.setDoc; }
+    function rawUpdate(fb) { return (fb.__raw && fb.__raw.updateDoc) || fb.updateDoc; }
+    // users/{username}/private/pushTokens  { tokens: { <id>: { token, platform, app, updatedAt } } }  (owner-only, existing rules)
+    async function saveToken(acct, token) {
+      var fb = window.firebase;
+      if (!fb || !fb.doc || !fb.db) throw new Error('firebase-not-ready');
+      var id = await tokenId(token);
+      var entry = {};
+      entry[id] = { token: String(token), platform: 'android', app: 'com.pixlynote.app', updatedAt: Date.now() };
+      await rawSet(fb).call(null, tokensRef(fb, acct.username), { tokens: entry }, { merge: true });
+      writeJson(PUSH_REG_KEY, { username: acct.username, uid: acct.uid, id: id, at: Date.now() });
+      return id;
+    }
+    async function removeToken(reg) {
+      var fb = window.firebase;
+      if (!reg || !reg.username || !reg.id || !fb || !fb.doc || !fb.db) return false;
+      var patch = {};
+      if (typeof fb.deleteField === 'function') {
+        patch['tokens.' + reg.id] = fb.deleteField();
+        await rawUpdate(fb).call(null, tokensRef(fb, reg.username), patch);
+      } else {
+        var t = {}; t[reg.id] = null;
+        await rawSet(fb).call(null, tokensRef(fb, reg.username), { tokens: t }, { merge: true });
+      }
+      return true;
+    }
+    function listen(p) {
+      if (push.listening) return;
+      push.listening = true;
+      try {
+        p.addListener('registration', function (t) {
+          push.token = (t && t.value) || '';
+          var acct = signedInAccount();
+          if (push.token && acct) saveToken(acct, push.token).catch(function () {});
+        });
+        p.addListener('registrationError', function () { push.token = ''; });
+        p.addListener('pushNotificationActionPerformed', function (action) {
+          var data = (action && action.notification && action.notification.data) || {};
+          openFromPush(data);
+        });
+      } catch (e) {}
+    }
+    function openFromPush(data) {
+      try {
+        var kind = String((data && data.kind) || '');
+        if (kind === 'dm' && typeof openMessagesModal === 'function') { openMessagesModal(); return; }
+        if (typeof toggleNotificationsDropdown === 'function') toggleNotificationsDropdown(true);
+      } catch (e) {}
+    }
+    async function register(p) {
+      listen(p);
+      try {
+        await p.createChannel({ id: PUSH_CHANNEL, name: 'Pixlynote', description: 'Likes, comments, connections and messages', importance: 4, visibility: 0 });
+      } catch (e) {}
+      await p.register();
+    }
+    function overlayOpen() {
+      try {
+        if (window.pixlyTos && ((window.pixlyTos.isOpen && window.pixlyTos.isOpen()) || (window.pixlyTos.isHoldOpen && window.pixlyTos.isHoldOpen()))) return true;
+      } catch (e) {}
+      var open = document.querySelectorAll('[id^="modal-"]:not(.hidden), [id$="-overlay"]:not(.hidden), #pixly-native-photo-sheet');
+      for (var i = 0; i < open.length; i++) {
+        var el = open[i];
+        var cs = getComputedStyle(el);
+        if (cs.display !== 'none' && cs.visibility !== 'hidden' && el.getBoundingClientRect().height > 0) return true;
+      }
+      return false;
+    }
+    function closePushAsk() {
+      var s = document.getElementById('pixly-native-push-ask');
+      if (s && s.parentNode) s.parentNode.removeChild(s);
+    }
+    function showPushAsk(p) {
+      if (document.getElementById('pixly-native-push-ask')) return;
+      var ask = readJson(PUSH_ASK_KEY) || { n: 0, at: 0 };
+      ask.n = (ask.n || 0) + 1; ask.at = Date.now(); ask.choice = '';
+      writeJson(PUSH_ASK_KEY, ask);
+      var wrap = document.createElement('div');
+      wrap.id = 'pixly-native-push-ask';
+      wrap.setAttribute('role', 'dialog');
+      wrap.setAttribute('aria-label', 'Turn on notifications');
+      wrap.style.cssText = 'position:fixed;left:12px;right:12px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:2147482000;display:flex;justify-content:center;';
+      var card = document.createElement('div');
+      card.style.cssText = 'width:100%;max-width:460px;background:#18181b;color:#fff;border-radius:16px;padding:14px;box-shadow:0 10px 30px rgba(0,0,0,.3);font-family:inherit;';
+      var h = document.createElement('div');
+      h.textContent = 'Get notified on this phone?';
+      h.style.cssText = 'font-weight:700;font-size:15px;margin-bottom:4px;';
+      var t = document.createElement('div');
+      t.textContent = 'Pixlynote can send likes, comments, connection requests and messages here. You can change this in Android settings any time.';
+      t.style.cssText = 'font-size:13px;line-height:1.35;color:#d4d4d8;margin-bottom:10px;';
+      var row = document.createElement('div');
+      row.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;';
+      var later = document.createElement('button');
+      later.type = 'button'; later.id = 'btn-native-push-later'; later.textContent = 'Not now';
+      later.style.cssText = 'padding:9px 14px;border-radius:10px;border:0;background:#3f3f46;color:#fff;font-weight:600;font-size:13px;';
+      var on = document.createElement('button');
+      on.type = 'button'; on.id = 'btn-native-push-on'; on.textContent = 'Turn on';
+      on.style.cssText = 'padding:9px 14px;border-radius:10px;border:0;background:#7c3aed;color:#fff;font-weight:700;font-size:13px;';
+      row.appendChild(later); row.appendChild(on);
+      card.appendChild(h); card.appendChild(t); card.appendChild(row);
+      wrap.appendChild(card);
+      document.body.appendChild(wrap);
+      later.addEventListener('click', function () {
+        var a = readJson(PUSH_ASK_KEY) || {}; a.choice = 'later'; writeJson(PUSH_ASK_KEY, a);
+        closePushAsk();
+      });
+      on.addEventListener('click', function () {
+        var a = readJson(PUSH_ASK_KEY) || {}; a.choice = 'on'; writeJson(PUSH_ASK_KEY, a);
+        closePushAsk();
+        enablePush(p);
+      });
+    }
+    // After "Turn on": the Android 13+ system prompt, then FCM registration. Resolves 'on' | 'denied' | 'failed'.
+    async function enablePush(p) {
+      var st;
+      try { st = await p.requestPermissions(); } catch (e) { toast("Couldn't turn on notifications. Please try again later."); return 'failed'; }
+      if (!st || st.receive !== 'granted') {
+        toast('Notifications are off. You can turn them on in Settings > Apps > Pixlynote > Notifications.');
+        return 'denied';
+      }
+      push.lastRegisterAt = Date.now();
+      try { await register(p); } catch (e) { toast("Couldn't turn on notifications. Please try again later."); return 'failed'; }
+      toast('Notifications are on for this phone.');
+      return 'on';
+    }
+    // Runs every few seconds in the app only: keeps this phone's token stored for the signed-in account and offers the
+    // "Turn on" card once the person is signed in and nothing else is open.
+    async function pushTick() {
+      var p = plugin('PushNotifications');
+      if (!p || push.busy) return;
+      var acct = signedInAccount();
+      if (!acct) return;
+      push.busy = true;
+      try {
+        var st = null;
+        try { st = await p.checkPermissions(); } catch (e) { st = null; }
+        var state0 = st && st.receive;
+        if (state0 === 'granted') {
+          var reg = readJson(PUSH_REG_KEY);
+          if (!push.listening || !push.token) {
+            // Ask FCM for this phone's token at most once a minute (the 'registration' listener stores it).
+            if (Date.now() - push.lastRegisterAt > 60000) { push.lastRegisterAt = Date.now(); await register(p); }
+            return;
+          }
+          if (!reg || reg.username !== acct.username || reg.uid !== acct.uid) await saveToken(acct, push.token);
+          return;
+        }
+        if (state0 === 'denied') return;
+        var ask = readJson(PUSH_ASK_KEY) || { n: 0, at: 0 };
+        if (ask.choice === 'on') return;
+        if ((ask.n || 0) >= PUSH_ASK_MAX) return;
+        if (ask.at && Date.now() - ask.at < PUSH_ASK_GAP_MS) return;
+        if (overlayOpen()) return;
+        showPushAsk(p);
+      } catch (e) {
+      } finally {
+        push.busy = false;
+      }
+    }
+    // Before Firebase signs this account out (Log out), drop this phone's token from it so it stops getting that
+    // account's pushes. Never waits more than 2.5 s. Returns null on the website (nothing to do).
+    function beforeSignOut() {
+      if (!pushActive()) return null;
+      var reg = readJson(PUSH_REG_KEY);
+      var fb = window.firebase;
+      var u = fb && fb.auth && fb.auth.currentUser;
+      closePushAsk();
+      if (!reg || !u || u.uid !== reg.uid) return null;
+      writeJson(PUSH_REG_KEY, null);
+      var done = removeToken(reg).catch(function () { return false; });
+      var cap25 = new Promise(function (res) { setTimeout(function () { res(false); }, 2500); });
+      return Promise.race([done, cap25]);
+    }
+    function startPush() {
+      if (!pushActive() || push.timer) return;
+      push.timer = setInterval(function () { pushTick(); }, 4000);
+      setTimeout(function () { pushTick(); }, 1500);
+    }
+
+    // Passkeys in the app: a NotAllowedError within 1.5 s cannot be the person canceling. It means Android could not link
+    // this app to pixlynote.com (/.well-known/assetlinks.json) or the passkey sheet could not open. Log it, say so plainly.
+    // On-screen diagnostic always includes the real error name/message and whether the WebView reported
+    // WEB_AUTHENTICATION support (set by MainActivity as window.__pixlyWebAuthenticationSupported).
+    function passkeyNotAllowedMessage(startedAt, err) {
+      if (!isNative()) return '';
+      var took = Date.now() - (Number(startedAt) || Date.now());
+      try { console.error('[pixlyNative.passkey]', err && err.name, 'after ' + took + ' ms', err && err.message, 'WEB_AUTHENTICATION', window.__pixlyWebAuthenticationSupported); } catch (e) {}
+      if (took > 1500) return '';
+      return "Passkeys aren't working in the app yet. Log in with your password or Google instead.";
+    }
+    function passkeyDiagnostic(err) {
+      if (!isNative()) return '';
+      var name = (err && err.name) ? String(err.name) : 'Error';
+      var msg = (err && (err.message || err.errorMessage)) ? String(err.message || err.errorMessage) : '(no message)';
+      var wa = window.__pixlyWebAuthenticationSupported;
+      var waText = wa === true ? 'yes' : wa === false ? 'no' : 'unknown';
+      var sep = /[.!?]$/.test(msg) ? ' ' : '. ';
+      return name + ': ' + msg + sep + 'WEB_AUTHENTICATION supported: ' + waText + '.';
+    }
+    function passkeyFailureMessage(startedAt, err) {
+      if (!isNative()) return '';
+      var hint = (err && err.name === 'NotAllowedError') ? passkeyNotAllowedMessage(startedAt, err) : '';
+      var base = hint || (err && err.name === 'NotAllowedError' ? 'Passkey login was canceled.' : "That passkey didn't work. Log in with your password.");
+      var diag = passkeyDiagnostic(err);
+      return diag ? (base + ' ' + diag) : base;
+    }
+    function showPasskeyDiag(text) {
+      if (!isNative()) return;
+      var el = document.getElementById('login-passkey-diag');
+      if (!el && window._detachedLoginForm) el = window._detachedLoginForm.querySelector('#login-passkey-diag');
+      if (!el) return;
+      if (!text) { el.classList.add('hidden'); el.textContent = ''; return; }
+      el.textContent = text;
+      el.classList.remove('hidden');
+    }
+
+    window.pixlyNative = {
+      passkeyNotAllowedMessage: passkeyNotAllowedMessage,
+      passkeyDiagnostic: passkeyDiagnostic,
+      passkeyFailureMessage: passkeyFailureMessage,
+      showPasskeyDiag: showPasskeyDiag,
+      isNative: isNative,
+      _u: { cap: cap, isNative: isNative, plugin: plugin, errText: errText, authError: authError, toast: toast, readJson: readJson, writeJson: writeJson },
+      push: { active: pushActive, tick: pushTick, enable: function () { var p = plugin('PushNotifications'); return p ? enablePush(p) : Promise.resolve('unavailable'); }, openFromPush: openFromPush, _state: push },
+      beforeSignOut: beforeSignOut
+    };
+    if (!isNative()) return;
+    try { document.documentElement.classList.add('pixly-android-app'); } catch (e) {}
+    startPush();
+  })();
+  </script>
+
+  <script>
+  // Pixlynote Android app only: native camera for post, profile and sign-up photos (no-op on the website).
+  (function () {
+    'use strict';
+    var U = window.pixlyNative && window.pixlyNative._u;
+    if (!U) return;
+    var cap = U.cap, isNative = U.isNative, plugin = U.plugin, errText = U.errText, authError = U.authError, toast = U.toast;
+    // ---------------------------------------------------------------- Camera
+    // Camera messages always go away on their own: the page's own 2.6 s timer can be paused while the camera app is in
+    // front, so this one is re-checked when the page comes back.
+    var toastAt = 0, toastKill = 0;
+    function hideToastNow() {
+      try {
+        var t = document.getElementById('toast');
+        if (t) { t.classList.remove('opacity-100'); t.classList.add('opacity-0', 'pointer-events-none'); }
+        var ta = document.getElementById('toast-action'); if (ta) ta.classList.add('hidden');
+      } catch (e) {}
+      toastAt = 0;
+    }
+    function notify(msg) {
+      toast(msg);
+      toastAt = Date.now();
+      clearTimeout(toastKill);
+      toastKill = setTimeout(hideToastNow, 3600);
+    }
+    document.addEventListener('visibilitychange', function () { if (!document.hidden && toastAt && Date.now() - toastAt > 3600) hideToastNow(); });
+    function cameraActive() { return !!plugin('Camera'); }
+    // The real cause of a native camera failure, kept for diagnosis (window.pixlyNative.camera.lastError() and the console).
+    var camLast = null;
+    function camLog(where, e) {
+      try {
+        camLast = { where: where, code: String((e && e.code) || ''), message: String((e && (e.message || e.errorMessage)) || e || ''), at: Date.now() };
+        console.error('[pixlyNative.camera]', where, camLast.code, camLast.message);
+      } catch (x) {}
+    }
+    // Maps by the plugin's structured error code first (OS-PLUG-CAMR-xxxx), never by a loose word match on the whole
+    // message. 'permission' is only a suspicion: capture() asks Android itself before telling anyone access is off.
+    function cameraErrorKind(e) {
+      var code = String((e && e.code) || '');
+      var msg = String((e && (e.message || e.errorMessage)) || e || '');
+      if (/^OS-PLUG-CAMR-00(06|13|17|20)$/.test(code)) return 'canceled';
+      if (/^OS-PLUG-CAMR-0003$/.test(code)) return 'permission';
+      if (/^OS-PLUG-CAMR-0005$/.test(code)) return 'photos';
+      if (/^OS-PLUG-CAMR-0007$/.test(code)) return 'no_camera';
+      if (code) return 'failed';
+      if (/cancel/i.test(msg)) return 'canceled';
+      if (/No camera available/i.test(msg)) return 'no_camera';
+      if (/permission|not granted|access wasn't provided/i.test(msg)) return 'permission';
+      return 'failed';
+    }
+    var CAMERA_MSG = {
+      denied: 'Camera access is off for Pixlynote. Turn it on in Settings > Apps > Pixlynote > Permissions, or choose a photo from your library.',
+      photos: "Pixlynote can't open your photos. Turn on photo access in Settings > Apps > Pixlynote > Permissions, or try again.",
+      no_camera: "This phone doesn't have a camera Pixlynote can use. Choose a photo from your library instead.",
+      failed: "Couldn't use the camera. Please try again, or choose a photo from your library.",
+      library_failed: "Couldn't open your photos. Please try again.",
+      read: "Couldn't read that photo. Please try again."
+    };
+    // What Android itself says about the camera permission right now ('granted' | 'denied' | 'prompt' | ... | '' if unknown).
+    async function osCameraState(p) {
+      try { var st = await p.checkPermissions(); return (st && st.camera) || ''; } catch (e) { return ''; }
+    }
+    // Only the camera is needed (nothing else is checked or requested). The plugin asks Android for it itself when it is
+    // not granted yet and continues straight into the camera; when it reports a permission problem we confirm with Android.
+    async function cameraFailureMessage(p, kind) {
+      if (kind !== 'permission') return CAMERA_MSG[kind] || CAMERA_MSG.failed;
+      var st = await osCameraState(p);
+      if (st === 'granted' || st === 'limited') return CAMERA_MSG.failed; // allowed in Android: the cause is something else (logged)
+      return CAMERA_MSG.denied;
+    }
+    async function resultToFile(res) {
+      var c = cap();
+      var url = (res && res.webPath) || (res && res.uri && c && typeof c.convertFileSrc === 'function' ? c.convertFileSrc(res.uri) : '');
+      var blob = null;
+      if (url) {
+        var r = await fetch(url);
+        if (!r.ok) throw new Error('photo-read-' + r.status);
+        blob = await r.blob();
+      } else if (res && res.thumbnail) {
+        var b = await fetch('data:image/jpeg;base64,' + res.thumbnail);
+        blob = await b.blob();
+      }
+      if (!blob || !blob.size) throw new Error('photo-empty');
+      var type = (blob.type && /^image\//.test(blob.type)) ? blob.type : 'image/jpeg';
+      var ext = /png/.test(type) ? 'png' : (/webp/.test(type) ? 'webp' : 'jpg');
+      return new File([blob], 'pixlynote-photo-' + Date.now() + '.' + ext, { type: type, lastModified: Date.now() });
+    }
+    // Hands the photo to the page exactly as if it was picked in <input type=file>, so the existing change handlers,
+    // EXIF read, compressImage, photo review/editor and profile crop all run unchanged.
+    function deliverToInput(inputId, file) {
+      var inp = document.getElementById(inputId);
+      if (!inp) return false;
+      try {
+        var dt = new DataTransfer();
+        dt.items.add(file);
+        inp.files = dt.files;
+      } catch (e) { return false; }
+      inp.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    }
+    // source: 'camera' | 'library'. Resolves 'ok' | 'canceled' | 'denied' | 'no_camera' | 'failed' | 'read' | 'busy' | 'unavailable'.
+    // One native call at a time; the flag is always cleared (success, cancel, error) and expires after 3 minutes so
+    // nothing can stay stuck. A marker survives an Android restart of the app while the camera is open (see appRestoredResult).
+    var camBusyAt = 0;
+    var PENDING_KEY = 'pixly_cam_pending';
+    async function capture(inputId, source) {
+      var p = plugin('Camera');
+      if (!p) return 'unavailable';
+      if (camBusyAt && Date.now() - camBusyAt < 180000) return 'busy';
+      camBusyAt = Date.now();
+      var res;
+      try {
+        if (source === 'library') {
+          var all = await p.chooseFromGallery({ mediaType: 0, allowMultipleSelection: false, quality: 90, correctOrientation: true });
+          res = all && Array.isArray(all.results) ? all.results[0] : null;
+          if (!res) return 'canceled';
+        } else {
+          U.writeJson(PENDING_KEY, { inputId: inputId, at: Date.now() });
+          res = await p.takePhoto({ quality: 90, correctOrientation: true, saveToGallery: false, editable: 'no' });
+        }
+      } catch (e) {
+        camLog(source + '.native', e);
+        var kind = cameraErrorKind(e);
+        if (kind === 'canceled') return 'canceled';
+        if (source === 'library') { notify(kind === 'photos' || kind === 'permission' ? CAMERA_MSG.photos : CAMERA_MSG.library_failed); return 'failed'; }
+        if (kind === 'photos') kind = 'failed';
+        var msg = await cameraFailureMessage(p, kind);
+        notify(msg);
+        return msg === CAMERA_MSG.denied ? 'denied' : (kind === 'no_camera' ? 'no_camera' : 'failed');
+      } finally {
+        camBusyAt = 0;
+        if (source !== 'library') U.writeJson(PENDING_KEY, null);
+      }
+      var file;
+      try { file = await resultToFile(res); } catch (e) { notify(CAMERA_MSG.read); return 'read'; }
+      if (!deliverToInput(inputId, file)) { notify(CAMERA_MSG.read); return 'read'; }
+      return 'ok';
+    }
+    // Profile, sign-up and new-post photos: the web input only opens the library on Android, so offer Take photo / Choose from library.
+    var PHOTO_CHOICE_INPUTS = ['profile-avatar-direct-upload', 'edit-profile-avatar-file', 'signup-avatar-file-input', 'create-file-upload'];
+    var sheetBypass = false;
+    function closePhotoSheet() {
+      var s = document.getElementById('pixly-native-photo-sheet');
+      if (s && s.parentNode) s.parentNode.removeChild(s);
+    }
+    function openPhotoSheet(inputId) {
+      closePhotoSheet();
+      var wrap = document.createElement('div');
+      wrap.id = 'pixly-native-photo-sheet';
+      wrap.setAttribute('role', 'dialog');
+      wrap.setAttribute('aria-label', 'Add a photo');
+      wrap.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:rgba(0,0,0,.35);display:flex;align-items:flex-end;justify-content:center;';
+      var card = document.createElement('div');
+      card.style.cssText = 'width:100%;max-width:480px;background:#fff;border-radius:18px 18px 0 0;padding:14px 14px calc(14px + env(safe-area-inset-bottom));font-family:inherit;';
+      function btn(id, label, strong) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.id = id;
+        b.textContent = label;
+        b.style.cssText = 'display:block;width:100%;padding:13px 12px;margin:4px 0;border-radius:12px;border:0;font-size:15px;font-weight:' + (strong ? '700' : '600') + ';background:' + (strong ? '#7c3aed' : '#f4f4f5') + ';color:' + (strong ? '#fff' : '#18181b') + ';';
+        card.appendChild(b);
+        return b;
+      }
+      var take = btn('btn-native-photo-camera', 'Take photo', true);
+      var lib = btn('btn-native-photo-library', 'Choose from library', false);
+      var cancel = btn('btn-native-photo-cancel', 'Cancel', false);
+      wrap.appendChild(card);
+      document.body.appendChild(wrap);
+      wrap.addEventListener('click', function (ev) { if (ev.target === wrap) closePhotoSheet(); });
+      cancel.addEventListener('click', closePhotoSheet);
+      take.addEventListener('click', function () { closePhotoSheet(); capture(inputId, 'camera'); });
+      lib.addEventListener('click', function () {
+        closePhotoSheet();
+        // The plugin's own picker: it always answers (photo, cancel or error), unlike a WebView file chooser whose
+        // answer can get lost and then silently blocks every later tap on the input. The page's input is only the fallback.
+        capture(inputId, 'library').then(function (r) {
+          if (r !== 'unavailable') return;
+          var inp = document.getElementById(inputId);
+          if (!inp) return;
+          sheetBypass = true;
+          try { inp.click(); } catch (e) { camLog('library.input', e); }
+          setTimeout(function () { sheetBypass = false; }, 0);
+        });
+      });
+      return true;
+    }
+    function photoInputForClick(target) {
+      if (!target || !target.closest) return '';
+      var lab = target.closest('label[for]');
+      var id = lab ? lab.getAttribute('for') : '';
+      if (!id && target.tagName === 'INPUT') id = target.id || '';
+      return PHOTO_CHOICE_INPUTS.indexOf(id) >= 0 ? id : '';
+    }
+    // One picker per tap. A label that also clicks its input by script (the post upload did) asked Android for two
+    // pickers at once; the WebView then waited forever for the first answer and every later tap did nothing.
+    var lastFileClickAt = 0;
+    function installPhotoChoice() {
+      document.addEventListener('click', function (ev) {
+        if (!cameraActive()) return;
+        var t = ev.target;
+        var isFileInput = !!(t && t.tagName === 'INPUT' && t.type === 'file');
+        if (!sheetBypass) {
+          var id = photoInputForClick(t);
+          if (id) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            try {
+              if (!document.getElementById('pixly-native-photo-sheet')) openPhotoSheet(id);
+            } catch (e) {
+              camLog('sheet', e);
+              notify(CAMERA_MSG.failed);
+            }
+            return;
+          }
+        }
+        if (isFileInput) {
+          var now = Date.now();
+          if (now - lastFileClickAt < 1200) { ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation(); return; }
+          lastFileClickAt = now;
+        }
+      }, true);
+    }
+
+    // App only: every toast hides itself even if the page's own timer is lost (an activity in front pauses the page's timers).
+    function installToastSafety() {
+      function wrap(name, ms) {
+        var orig = window[name];
+        if (typeof orig !== 'function' || orig.__pixlySafe) return;
+        var w = function () {
+          try { var t = document.getElementById('toast'); if (t) t.style.opacity = ''; } catch (e) {}
+          var r = orig.apply(this, arguments);
+          try {
+            var life = (name === 'showToastWithAction' ? (Number(arguments[3]) || 5000) : 2600) + 900;
+            toastAt = Date.now();
+            clearTimeout(toastKill);
+            toastKill = setTimeout(function () { hideToastNow(); try { var t2 = document.getElementById('toast'); if (t2) t2.style.opacity = '0'; } catch (e) {} }, life);
+          } catch (e) {}
+          return r;
+        };
+        w.__pixlySafe = true;
+        window[name] = w;
+      }
+      wrap('showToast'); wrap('showToastWithAction');
+      document.addEventListener('visibilitychange', function () { if (!document.hidden && toastAt && Date.now() - toastAt > 3600) hideToastNow(); });
+    }
+    // If Android restarted the app while the camera was open, the photo comes back here (Capacitor appRestoredResult) and
+    // goes into the same place it was asked for. Registered at start so the restored result is never lost.
+    function onRestored(ev) {
+      try {
+        if (!ev || ev.pluginId !== 'Camera' || ev.methodName !== 'takePhoto') return;
+        var pend = U.readJson(PENDING_KEY); U.writeJson(PENDING_KEY, null);
+        var inputId = (pend && pend.inputId && Date.now() - (pend.at || 0) < 600000) ? pend.inputId : 'create-camera-upload';
+        if (!ev.success || !ev.data) { camLog('restored', ev.error || { message: 'no photo' }); return; }
+        if (/^create-/.test(inputId) && typeof window.openCreatePostModal === 'function') { try { window.openCreatePostModal(); } catch (e) {} }
+        resultToFile(ev.data).then(function (file) { if (!deliverToInput(inputId, file)) notify(CAMERA_MSG.read); }, function (e) { camLog('restored.read', e); notify(CAMERA_MSG.read); });
+      } catch (e) { camLog('restored', e); }
+    }
+    function listenForRestore() {
+      var a = plugin('App');
+      if (!a || typeof a.addListener !== 'function') return;
+      try { var r = a.addListener('appRestoredResult', onRestored); if (r && typeof r.catch === 'function') r.catch(function () {}); } catch (e) {}
+    }
+    window.pixlyNative.camera = { active: cameraActive, capture: capture, openPhotoSheet: openPhotoSheet, closePhotoSheet: closePhotoSheet, lastError: function () { return camLast; }, _onRestored: onRestored };
+    if (!isNative()) return;
+    installPhotoChoice();
+    listenForRestore();
+    installToastSafety();
+  })();
+  </script>
+
+  <script>
+  // Pixlynote Android app only: native Google sign-in (Android account sheet + Firebase signInWithCredential).
+  // No-op on the website, where signInWithPopup / linkWithPopup stay in use.
+  (function () {
+    'use strict';
+    var U = window.pixlyNative && window.pixlyNative._u;
+    if (!U) return;
+    var cap = U.cap, isNative = U.isNative, plugin = U.plugin, errText = U.errText, authError = U.authError, toast = U.toast;
+    var readJson = U.readJson, writeJson = U.writeJson;
+    var GOOGLE_WEB_CLIENT_ID = '323043964005-imf5djhijui664kdpko0r4121vjimr32.apps.googleusercontent.com';
+    // ---------------------------------------------------------------- Google sign-in
+    var googleInit = null;
+    function googleActive() { return !!plugin('SocialLogin'); }
+    function initGoogle(p) {
+      if (!googleInit) {
+        googleInit = Promise.resolve(p.initialize({
+          google: { webClientId: GOOGLE_WEB_CLIENT_ID, mode: 'online', skipAuthOnlyAuthorizationAfterSignIn: true }
+        })).catch(function (e) { googleInit = null; throw e; });
+      }
+      return googleInit;
+    }
+    function mapGoogleError(e) {
+      var t = errText(e);
+      // Credential Manager reports "[16] Account reauth failed" as a cancellation type; it is a failure, not the person canceling.
+      if (/\[16\]|reauth failed/i.test(t)) return authError('auth/pixly-native-google-failed', 'Google sign-in did not finish on this phone.', e);
+      if (/USER_CANCELLED|cancel/i.test(t)) return authError('auth/popup-closed-by-user', 'Google sign-in was canceled.', e);
+      if (/network|offline|timed? ?out|unreachable|NETWORK_ERROR/i.test(t)) return authError('auth/network-request-failed', 'Could not reach Google.', e);
+      return authError('auth/pixly-native-google-failed', 'Google sign-in did not finish on this phone.', e);
+    }
+    // ---------------------------------------------------------------- Browser fallback
+    // When Android's Google sheet fails (e.g. "[16] Account reauth failed" on the Play-signed app), finish in the phone's
+    // browser: https://pixlynote.com/app-google.html signs in with Google like the website and hands the Google ID token
+    // back with a package-pinned link (com.pixlynote.app://google-auth?state=...). Same Firebase signInWithCredential, so
+    // it is the same Pixlynote account. The state is random per attempt and must match, so nothing else can inject a result.
+    var BRIDGE_URL = 'https://pixlynote.com/app-google.html';
+    var PENDING_KEY = 'pixly_google_browser_pending';
+    var PENDING_MAX_MS = 15 * 60 * 1000;
+    var browserWait = null;     // { state, resolve, reject, timer }
+    var browserStash = null;    // { idToken, at } when the app was restarted while the browser was open (memory only)
+    var lastNative = null;      // { message, cert } of the last native failure (for window.pixlyNative.google.lastNativeError)
+    var appListening = false;
+    function randomState() {
+      var a = new Uint8Array(24);
+      (window.crypto || window.msCrypto).getRandomValues(a);
+      var s = '';
+      for (var i = 0; i < a.length; i++) s += String.fromCharCode(a[i]);
+      return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+    function parseReturn(url) {
+      try {
+        var u = new URL(String(url || ''));
+        if (u.protocol !== 'com.pixlynote.app:' || u.hostname !== 'google-auth') return null;
+        var state = u.searchParams.get('state') || '';
+        if (!/^[A-Za-z0-9_-]{16,64}$/.test(state)) return null;
+        var idToken = u.searchParams.get('id_token') || '';
+        var error = u.searchParams.get('error') || '';
+        if (idToken && !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(idToken)) return null;
+        if (!idToken && !error) return null;
+        return { state: state, idToken: idToken, error: error.replace(/[^a-z0-9\/_-]/gi, '').slice(0, 60) };
+      } catch (e) { return null; }
+    }
+    function handleReturnUrl(url) {
+      var r = parseReturn(url);
+      if (!r) return false;
+      var pending = readJson(PENDING_KEY);
+      if (!pending || pending.state !== r.state || !(Date.now() - (pending.at || 0) < PENDING_MAX_MS)) return false;
+      writeJson(PENDING_KEY, null);
+      if (browserWait && browserWait.state === r.state) {
+        var w = browserWait; browserWait = null; clearTimeout(w.timer);
+        if (w.cancelTimer) clearTimeout(w.cancelTimer);
+        if (r.idToken) w.resolve(r.idToken); else w.reject(r.error || 'auth/pixly-browser-google-failed');
+        return true;
+      }
+      // The app was restarted while the browser was open: keep the result for the next tap (memory only, 10 minutes).
+      if (r.idToken) {
+        browserStash = { idToken: r.idToken, at: Date.now() };
+        toast('Google sign-in finished in your browser. Tap \u201cContinue with Google\u201d once more.');
+      }
+      return true;
+    }
+    function listenForReturn() {
+      if (appListening) return;
+      var a = plugin('App');
+      if (!a || typeof a.addListener !== 'function') return;
+      appListening = true;
+      try { var r = a.addListener('appUrlOpen', function (ev) { handleReturnUrl(ev && ev.url); }); if (r && typeof r.catch === 'function') r.catch(function () {}); } catch (e) {}
+      try {
+        // The app went to the background after the browser opened...
+        var r3 = a.addListener('pause', function () {
+          var w = browserWait;
+          if (!w || !w.opened) return;
+          w.paused = true;
+          if (w.cancelTimer) { clearTimeout(w.cancelTimer); w.cancelTimer = null; }
+        });
+        if (r3 && typeof r3.catch === 'function') r3.catch(function () {});
+        // ...and came back without a result (browser closed / Back): canceled, after a short grace for appUrlOpen.
+        var r2 = a.addListener('resume', function () {
+          var w = browserWait;
+          if (!w || !w.paused) return;
+          if (w.cancelTimer) clearTimeout(w.cancelTimer);
+          w.cancelTimer = setTimeout(function () {
+            if (browserWait === w) { browserWait = null; clearTimeout(w.timer); w.reject('auth/popup-closed-by-user'); }
+          }, 4000);
+        });
+        if (r2 && typeof r2.catch === 'function') r2.catch(function () {});
+      } catch (e) {}
+      try {
+        if (typeof a.getLaunchUrl === 'function') Promise.resolve(a.getLaunchUrl()).then(function (v) { if (v && v.url) handleReturnUrl(v.url); }, function () {});
+      } catch (e) {}
+    }
+    async function certStatus() {
+      try {
+        var b = plugin('PixlyGoogleBrowser');
+        if (!b || typeof b.signing !== 'function') return '';
+        var s = await b.signing();
+        if (!s || typeof s.certs !== 'number' || s.certs < 1) return '';
+        var head = s.allRegistered ? 'cert registered' : ('cert not registered ' + (s.registered || 0) + '/' + s.certs);
+        var detail = s.detail;
+        if (!detail && s.details && s.details.length) {
+          var parts = [];
+          for (var i = 0; i < s.details.length; i++) {
+            var d = s.details[i] || {};
+            parts.push(String(d.suffix || '') + (d.registered ? ' yes' : ' no'));
+          }
+          detail = parts.join(', ');
+        }
+        return detail ? (head + ': ' + detail) : head;
+      } catch (e) { return ''; }
+    }
+    function nativeMessage(e) {
+      var c = e && e.nativeCause;
+      return String((c && (c.message || c.errorMessage || c.code)) || (e && e.message) || '').replace(/^Google Sign-In failed:\s*/i, '').trim();
+    }
+    async function browserGoogleCredential(fb, mode, nativeErr) {
+      var b = plugin('PixlyGoogleBrowser');
+      var a = plugin('App');
+      if (!b || typeof b.open !== 'function' || !a) throw nativeErr;
+      listenForReturn();
+      var cert = await certStatus();
+      var nmsg = nativeMessage(nativeErr);
+      lastNative = { message: nmsg, cert: cert, at: Date.now() };
+      try { writeJson(LAST_NATIVE_KEY, { message: String(nmsg).slice(0, 160), cert: cert, at: Date.now() }); } catch (e) {}
+      try { console.warn('[pixly google] native sign-in failed; using the browser.', nmsg, cert); } catch (e) {}
+      // Show the native-screen code (gsi …) as well as [16], so a screenshot of this toast is real evidence.
+      var hintParts = [];
+      var gsi = (/\bgsi [a-z0-9_]+/i.exec(nmsg) || [])[0];
+      if (gsi) hintParts.push(gsi);
+      var codes = nmsg.match(/\[\d+\]/g) || [];
+      for (var i = 0; i < codes.length; i++) if (hintParts.indexOf(codes[i]) < 0) hintParts.push(codes[i]);
+      if (cert) hintParts.push(cert);
+      var hint = hintParts.join('; ');
+      if (browserWait) { var old = browserWait; browserWait = null; clearTimeout(old.timer); old.reject('auth/cancelled-popup-request'); }
+      var state = randomState();
+      writeJson(PENDING_KEY, { state: state, at: Date.now() });
+      var wait = new Promise(function (resolve, reject) {
+        browserWait = { state: state, resolve: resolve, reject: reject, timer: setTimeout(function () {
+          if (browserWait && browserWait.state === state) { if (browserWait.cancelTimer) clearTimeout(browserWait.cancelTimer); browserWait = null; reject('auth/pixly-browser-google-timeout'); }
+        }, PENDING_MAX_MS) };
+      });
+      // A toast is covered by the browser in a fraction of a second (seen on 1.0.4). A native dialog stays until OK.
+      var dialogText = (hint || nmsg || 'in-app sign-in failed').slice(0, 400);
+      if (b && typeof b.confirm === 'function') {
+        try {
+          await b.confirm({
+            title: "Google sign-in didn't finish in the app",
+            message: dialogText + '. After you tap OK, it will finish in your browser.'
+          });
+        } catch (e) {}
+      } else {
+        toast("Google's in-app sign-in didn't finish" + (hint ? ' (' + hint + ')' : '') + '. Opening your browser\u2026');
+      }
+      try {
+        if (browserWait && browserWait.state === state) browserWait.opened = true;
+        await b.open({ url: BRIDGE_URL + '?state=' + state + '&mode=' + (mode === 'link' ? 'link' : 'signin') });
+      } catch (e) {
+        if (browserWait && browserWait.state === state) { clearTimeout(browserWait.timer); browserWait = null; }
+        writeJson(PENDING_KEY, null);
+        wait.catch(function () {});
+        throw authError('auth/pixly-native-google-failed', 'Google sign-in did not finish on this phone.',
+          { message: 'browser ' + errText(e).trim().slice(0, 40) + '; ' + (cert ? cert + '; ' : '') + nmsg });
+      }
+      var idToken;
+      try {
+        idToken = await wait;
+      } catch (code) {
+        code = String(code || '');
+        if (/popup-closed-by-user|cancelled-popup-request|user-cancelled/i.test(code)) throw authError('auth/popup-closed-by-user', 'Google sign-in was canceled.');
+        if (/network-request-failed/i.test(code)) throw authError('auth/network-request-failed', 'Could not reach Google.');
+        throw authError('auth/pixly-native-google-failed', 'Google sign-in did not finish.',
+          { message: 'browser ' + code.replace(/^auth\//, '') + '; ' + (cert ? cert + '; ' : '') + nmsg });
+      }
+      return fb.GoogleAuthProvider.credential(idToken, null);
+    }
+
+    // ---------------------------------------------------------------- Native Google sign-in screen (Android 1.0.3)
+    // Credential Manager's sheet runs an "AccountReauth" flow for accounts that already used this app (earlier
+    // debug/upload builds); on the Play-signed install that fails with "[16] Account reauth failed". Google's own
+    // sign-in screen (PixlyGoogleNative, play-services-auth) does not use that flow and returns an ID token for the same
+    // web client, so Firebase signInWithCredential gives the same account. After a [16] it is used directly for 30 days.
+    var CM_SKIP_KEY = 'pixly_google_cm_skip';
+    var CM_SKIP_MS = 30 * 24 * 60 * 60 * 1000;
+    var LAST_NATIVE_KEY = 'pixly_google_last_native';
+    function cmSkipped() {
+      var s = readJson(CM_SKIP_KEY);
+      return !!(s && typeof s.at === 'number' && Date.now() - s.at < CM_SKIP_MS);
+    }
+    async function interactiveGoogleCredential(fb) {
+      var g = plugin('PixlyGoogleNative');
+      var res;
+      try {
+        res = await g.signIn({ webClientId: GOOGLE_WEB_CLIENT_ID });
+      } catch (e) {
+        var code = String((e && e.code) || '').trim();
+        if (code === 'canceled') throw authError('auth/popup-closed-by-user', 'Google sign-in was canceled.', e);
+        if (code === 'network') throw authError('auth/network-request-failed', 'Could not reach Google.', e);
+        throw authError('auth/pixly-native-google-failed', 'Google sign-in did not finish on this phone.',
+          { message: 'gsi ' + (code || 'failed').replace(/[^a-z0-9_]/gi, '').slice(0, 30) });
+      }
+      if (!res || !res.idToken) throw authError('auth/pixly-native-google-failed', 'Google did not return a sign-in token.', { message: 'gsi no_token' });
+      return fb.GoogleAuthProvider.credential(res.idToken, null);
+    }
+    function joinCause(a, b) {
+      return { message: [nativeMessage(a), nativeMessage(b)].filter(Boolean).join('; ') };
+    }
+
+    // Returns a Firebase Google credential (ID token only). Order: Android's Google sheet (Credential Manager) ->
+    // Google's native sign-in screen -> the browser (last resort). Cancel or offline stops right there.
+    async function nativeGoogleCredential(fb, mode) {
+      if (browserStash && Date.now() - browserStash.at < 10 * 60 * 1000 && fb && fb.GoogleAuthProvider) {
+        var st = browserStash; browserStash = null;
+        return fb.GoogleAuthProvider.credential(st.idToken, null);
+      }
+      browserStash = null;
+      var hasNative = !!plugin('PixlyGoogleNative');
+      var skipSheet = hasNative && cmSkipped();
+      var failure = null;
+      if (!skipSheet) {
+        try {
+          return await sheetGoogleCredential(fb);
+        } catch (e) {
+          if (!(e && e.code === 'auth/pixly-native-google-failed' && e.nativeCause)) throw e;
+          failure = e;
+        }
+      }
+      if (hasNative) {
+        try {
+          var cred = await interactiveGoogleCredential(fb);
+          if (failure && /\[16\]|reauth failed/i.test(nativeMessage(failure))) writeJson(CM_SKIP_KEY, { at: Date.now(), why: '16' });
+          return cred;
+        } catch (e2) {
+          if (!(e2 && e2.code === 'auth/pixly-native-google-failed')) throw e2;
+          if (skipSheet) writeJson(CM_SKIP_KEY, null); // next time try the sheet again
+          failure = authError('auth/pixly-native-google-failed', 'Google sign-in did not finish on this phone.', joinCause(e2, failure));
+        }
+      }
+      if (failure && failure.nativeCause && plugin('PixlyGoogleBrowser')) return browserGoogleCredential(fb, mode, failure);
+      throw failure || authError('auth/pixly-native-google-failed', 'Google sign-in did not finish on this phone.');
+    }
+    async function sheetGoogleCredential(fb) {
+      var p = plugin('SocialLogin');
+      if (!p) throw authError('auth/operation-not-supported-in-this-environment', 'Native Google sign-in is not available.');
+      if (!fb || !fb.GoogleAuthProvider || typeof fb.GoogleAuthProvider.credential !== 'function') {
+        throw authError('auth/pixly-native-google-failed', 'Google sign-in is not ready.');
+      }
+      var res;
+      try {
+        await initGoogle(p);
+        res = await p.login({ provider: 'google', options: { style: 'standard', filterByAuthorizedAccounts: false, autoSelectEnabled: false } });
+      } catch (e) {
+        throw mapGoogleError(e);
+      }
+      var r = (res && res.result) || {};
+      if (!r.idToken) throw authError('auth/pixly-native-google-failed', 'Google did not return a sign-in token.');
+      // Forget the choice on the phone so the next "Sign in with Google" asks which account again (like prompt=select_account).
+      try { Promise.resolve(p.logout({ provider: 'google' })).catch(function () {}); } catch (e) {}
+      return fb.GoogleAuthProvider.credential(r.idToken, r.accessToken || null);
+    }
+    // Same contract as fb.signInWithPopup(auth, provider): resolves to a UserCredential, rejects with an auth/* code.
+    async function googleSignIn(fb) {
+      var cred = await nativeGoogleCredential(fb, 'signin');
+      if (typeof fb.signInWithCredential !== 'function') throw authError('auth/pixly-native-google-failed', 'Google sign-in is not ready.');
+      var result = await fb.signInWithCredential(fb.auth, cred);
+      try { Object.defineProperty(result, '_pixlyNativeCredential', { value: cred, enumerable: false }); } catch (e) {}
+      return result;
+    }
+    // Same contract as fb.linkWithPopup(user, provider).
+    async function googleLink(fb, user) {
+      var cred = await nativeGoogleCredential(fb, 'link');
+      if (typeof fb.linkWithCredential !== 'function') throw authError('auth/pixly-native-google-failed', 'Google sign-in is not ready.');
+      return fb.linkWithCredential(user, cred);
+    }
+
+    window.pixlyNative.google = {
+      active: googleActive, signIn: googleSignIn, link: googleLink, credential: nativeGoogleCredential,
+      lastNativeError: function () { return lastNative || readJson(LAST_NATIVE_KEY); },
+      _lastNativeKey: LAST_NATIVE_KEY,
+      _cmSkipKey: CM_SKIP_KEY,
+      _browser: { parseReturn: parseReturn, handleReturnUrl: handleReturnUrl, pendingKey: PENDING_KEY }
+    };
+    if (isNative()) listenForReturn();
+  })();
+  </script>
+
+  <script>
+  // Google Play Billing for Plus / Business Plus. Inside the Android app only (PixlyBilling plugin present) the
+  // subscription modal shows Google Play buttons instead of the Stripe buy buttons. On the website nothing here
+  // changes the page: Stripe checkout stays exactly as it was. The page never grants Plus itself: every purchase
+  // token goes to the Worker (POST /play/verify-subscription), which checks it with Google, saves Plus server-side and
+  // acknowledges it. Only what the Worker answers is shown.
+  (function () {
+    'use strict';
+    var U = window.pixlyNative && window.pixlyNative._u;
+    if (!U) return;
+    var isNative = U.isNative, plugin = U.plugin, toast = U.toast, readJson = U.readJson, writeJson = U.writeJson;
+    var PRODUCTS = {
+      plus: { productId: 'pixlynote_plus', basePlanId: 'plus-monthly', label: 'Pixlynote Plus', price: '$9.99/month' },
+      business: { productId: 'pixlynote_business_plus', basePlanId: 'business-plus-monthly', label: 'Business Plus', price: '$29.99/month' }
+    };
+    var KIND_OF = { pixlynote_plus: 'plus', pixlynote_business_plus: 'business' };
+    var MANAGE_URL = 'https://play.google.com/store/account/subscriptions?package=com.pixlynote.app';
+    var PENDING_KEY = 'pixly_play_pending';     // [{ token, productId, username, at }] verified later (e.g. Worker down)
+    var RECHECK_KEY = 'pixly_play_recheck_';    // + username: last /play/recheck time
+    var MSG = {
+      canceled: 'Purchase canceled. Nothing was charged.',
+      not_found: "This plan isn't available in Google Play yet. Nothing was charged.",
+      unavailable: "Google Play billing isn't available on this phone. Nothing was charged.",
+      network: "Couldn't reach Google Play. Check your connection and try again. Nothing was charged.",
+      busy: 'A purchase is already open. Finish or close it first.',
+      error: "Google Play couldn't start the purchase. Nothing was charged.",
+      pending: 'Your payment is pending. Your membership turns on as soon as Google Play confirms it.',
+      signin: 'Log in to subscribe.',
+      verify_failed: "We couldn't confirm your purchase with Google Play yet. We'll try again the next time you open Pixlynote. If it can't be confirmed, Google refunds it automatically.",
+      other_account: 'This Google Play subscription belongs to a different Pixlynote account. Log in to that account, or manage it in Google Play.',
+      restored_none: 'No Google Play subscriptions found for this account.',
+      biz_gate: 'Submit a business verification application before checkout.'
+    };
+    var busy = false;
+
+    function active() { return !!plugin('PixlyBilling'); }
+    function api() { return (typeof PIXLYNOTE_API_ENDPOINT === 'string' && PIXLYNOTE_API_ENDPOINT) ? PIXLYNOTE_API_ENDPOINT : (window.PIXLYNOTE_API_ENDPOINT || ''); }
+    function norm(u) { return String(u || '').trim().replace(/^@+/, '').toLowerCase(); }
+    function account() {
+      var fb = window.firebase;
+      var u = fb && fb.auth && fb.auth.currentUser;
+      if (!u || u.isAnonymous || !u.uid) return null;
+      if (!(window.state && state.isLoggedIn)) return null;
+      if (state.privilegedReadOnly || (typeof isPrivilegedReadOnly === 'function' && isPrivilegedReadOnly())) return null;
+      var name = norm(window._pixlyAuthUsername || (state.currentUser && state.currentUser.username));
+      if (!name) return null;
+      if (state.currentUser && state.currentUser.username && norm(state.currentUser.username) !== name) return null;
+      return { username: name, user: u };
+    }
+    async function sha256Hex(s) {
+      var buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(s)));
+      return Array.prototype.map.call(new Uint8Array(buf), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+    }
+    async function idToken(acct) { try { return await acct.user.getIdToken(); } catch (e) { return ''; } }
+    async function post(path, body) {
+      try {
+        var r = await fetch(api() + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        var d = await r.json().catch(function () { return null; });
+        return { status: r.status, data: d || {} };
+      } catch (e) { return { status: 0, data: {} }; }
+    }
+
+    // Shows only what the Worker saved (fields it returns). Never sets anything the Worker didn't confirm.
+    function showSaved(acct, res) {
+      var cu = window.state && state.currentUser;
+      if (!cu || norm(cu.username) !== acct.username || !res || !res.fields) return;
+      var f = res.fields;
+      if (res.plan === 'business') {
+        cu.isBusinessPlus = f.isBusinessPlus === true;
+        if (f.isBusinessPlus === true && cu.subscriptionStatus !== 'active') cu.subscriptionStatus = 'active';
+      } else {
+        cu.isPlus = f.isPlus === true;
+        cu.isVerified = f.isVerified === true;
+        cu.subscriptionStatus = f.subscriptionStatus || (f.isPlus ? 'active' : 'inactive');
+      }
+      cu.playBilling = { plan: res.plan, active: res.active === true, expiryTime: res.expiryTime || 0 };
+      try { if (typeof persistCurrentUserSubscription === 'function') persistCurrentUserSubscription(); } catch (e) {}
+      try { if (typeof syncGovOrgVerificationWithSubscription === 'function') syncGovOrgVerificationWithSubscription(acct.username); } catch (e) {}
+      ['renderProfile', 'renderNotes', 'renderFeed', 'updateSubscriptionModalUI'].forEach(function (fn) { try { if (typeof window[fn] === 'function') window[fn](); } catch (e) {} });
+      syncButtons();
+    }
+
+    function queuePending(p, username) {
+      var list = (readJson(PENDING_KEY) || []).filter(function (x) { return x && x.token !== p.purchaseToken; });
+      list.push({ token: p.purchaseToken, productId: p.productId, username: username, at: Date.now() });
+      writeJson(PENDING_KEY, list.slice(-5));
+    }
+    function dropPending(token) {
+      var list = (readJson(PENDING_KEY) || []).filter(function (x) { return x && x.token !== token; });
+      writeJson(PENDING_KEY, list.length ? list : null);
+    }
+
+    // Verifies one purchase with the Worker. Returns 'active' | 'inactive' | 'pending' | 'other_account' | 'failed'.
+    async function verifyPurchase(acct, p, opts) {
+      var b = plugin('PixlyBilling');
+      if (!p || !p.purchaseToken || !KIND_OF[p.productId]) return 'failed';
+      if (p.purchaseState === 'pending') return 'pending';
+      var tok = await idToken(acct);
+      if (!tok) { queuePending(p, acct.username); return 'failed'; }
+      var r = await post('/play/verify-subscription', { username: acct.username, idToken: tok, productId: p.productId, purchaseToken: p.purchaseToken });
+      var d = r.data || {};
+      window._pixlyPlayLastVerify = { status: r.status, error: d.error || '', active: d.active === true, applied: d.applied === true };
+      if (r.status === 403 && d.error === 'account_mismatch') { dropPending(p.purchaseToken); return 'other_account'; }
+      if (r.status !== 200 || d.ok !== true) { if (!(opts && opts.noQueue)) queuePending(p, acct.username); return 'failed'; }
+      dropPending(p.purchaseToken);
+      if (d.pending) return 'pending';
+      if (d.applied) showSaved(acct, d);
+      // Fallback acknowledge only after the Worker verified and saved it.
+      if (d.applied && d.active && d.acknowledged === false && !p.acknowledged && b) {
+        try { await b.acknowledge({ purchaseToken: p.purchaseToken }); } catch (e) {}
+      }
+      return d.active ? 'active' : 'inactive';
+    }
+
+    function bizAllowed() {
+      var u = window.state && state.currentUser;
+      if (!u) return false;
+      var isBiz = u.accountType === 'business' || norm(u.username) === 'pixlynote';
+      if (!isBiz || u.isBusinessPlus) return true;
+      return typeof businessVerificationAllowsCheckout === 'function' ? businessVerificationAllowsCheckout(u) : true;
+    }
+
+    async function buy(kind) {
+      if (busy) return 'busy';
+      var b = plugin('PixlyBilling');
+      var P = PRODUCTS[kind];
+      if (!b || !P) return 'unavailable';
+      if (typeof isPrivilegedReadOnly === 'function' && isPrivilegedReadOnly()) { if (typeof privilegedActionBlocked === 'function') privilegedActionBlocked(); return 'blocked'; }
+      var acct = account();
+      if (!acct) { toast(MSG.signin); return 'signin'; }
+      if (kind === 'business' && !bizAllowed()) {
+        if (typeof openBusinessVerificationModal === 'function') openBusinessVerificationModal({ fromCheckout: true });
+        toast(MSG.biz_gate);
+        return 'biz_gate';
+      }
+      busy = true; syncButtons();
+      try {
+        var accountId = await sha256Hex(acct.user.uid);
+        var res;
+        try { res = await b.purchase({ productId: P.productId, basePlanId: P.basePlanId, accountId: accountId }); }
+        catch (e) { res = { status: 'error' }; }
+        var st = (res && res.status) || 'error';
+        if (st === 'purchased' || st === 'already_owned' || st === 'pending') {
+          var mine = ((res && res.purchases) || []).filter(function (p) { return p && p.productId === P.productId; });
+          if (!mine.length) { toast(st === 'pending' ? MSG.pending : MSG.error); return st === 'pending' ? 'pending' : 'error'; }
+          var out = await verifyPurchase(acct, mine[0]);
+          if (out === 'active') toast(kind === 'business' ? (window.BIZ_PLUS_TOAST_BADGE || 'Business Plus activated!') : 'Pixlynote Plus activated! Blue badge enabled \u2713');
+          else if (out === 'pending') toast(MSG.pending);
+          else if (out === 'other_account') toast(MSG.other_account);
+          else toast(MSG.verify_failed);
+          return out;
+        }
+        toast(MSG[st] || MSG.error);
+        return st;
+      } finally { busy = false; syncButtons(); }
+    }
+
+    // Restore: verify every active Pixlynote subscription this Google account has. silent = no toasts (app start).
+    async function restore(silent) {
+      var b = plugin('PixlyBilling');
+      if (!b) return 'unavailable';
+      var acct = account();
+      if (!acct) { if (!silent) toast(MSG.signin); return 'signin'; }
+      var res;
+      try { res = await b.queryPurchases(); } catch (e) { res = { status: 'error' }; }
+      if (!res || res.status !== 'ok') { if (!silent) toast(MSG[(res && res.status)] || MSG.error); return (res && res.status) || 'error'; }
+      var list = (res.purchases || []).filter(function (p) { return p && KIND_OF[p.productId]; });
+      // Purchases we couldn't verify earlier (Worker down, app closed) for this account.
+      (readJson(PENDING_KEY) || []).forEach(function (x) {
+        if (x && x.username === acct.username && !list.some(function (p) { return p.purchaseToken === x.token; })) list.push({ productId: x.productId, purchaseToken: x.token, purchaseState: 'purchased' });
+      });
+      if (!list.length) { if (!silent) toast(MSG.restored_none); return 'none'; }
+      var outs = [];
+      for (var i = 0; i < list.length; i++) outs.push(await verifyPurchase(acct, list[i], { noQueue: false }));
+      if (!silent) {
+        if (outs.indexOf('active') >= 0) toast('Google Play purchases restored \u2713');
+        else if (outs.indexOf('other_account') >= 0) toast(MSG.other_account);
+        else if (outs.indexOf('pending') >= 0) toast(MSG.pending);
+        else if (outs.indexOf('failed') >= 0) toast(MSG.verify_failed);
+        else toast(MSG.restored_none);
+      }
+      return outs.indexOf('active') >= 0 ? 'active' : (outs[0] || 'none');
+    }
+
+    // ------------------------------------------------------------------ UI (app only)
+    function el(id) { return document.getElementById(id); }
+    function syncButtons() {
+      var box = el('pixly-play-billing');
+      if (!box) return;
+      var s = el('pixly-stripe-buy-btn'), sb = el('pixly-stripe-business-buy-btn');
+      var plus = el('btn-play-buy-plus'), biz = el('btn-play-buy-business');
+      // Same rules as the Stripe buttons (updateSubscriptionModalUI decides; we mirror it).
+      if (plus) plus.classList.toggle('hidden', !s || s.classList.contains('hidden'));
+      if (biz) {
+        biz.classList.toggle('hidden', !sb || sb.classList.contains('hidden'));
+        var ok = bizAllowed();
+        biz.style.opacity = ok ? '' : '0.4';
+        if (ok) biz.removeAttribute('aria-disabled'); else biz.setAttribute('aria-disabled', 'true');
+      }
+      [plus, biz, el('btn-play-restore')].forEach(function (x) { if (x) x.disabled = busy; });
+      // The Manage Membership section already has this link for a Play member; don't show it twice.
+      var ms = el('sub-play-manage-section'), ml = el('btn-play-manage');
+      if (ml) ml.classList.toggle('hidden', !!ms && !ms.classList.contains('hidden'));
+    }
+    function setPrices(products) {
+      (products || []).forEach(function (p) {
+        var kind = KIND_OF[p.productId];
+        var span = kind && el('play-price-' + kind);
+        if (span && p.price) span.textContent = p.price + '/month';
+      });
+    }
+    function mountUi() {
+      var modal = el('modal-subscription');
+      var anchor = el('pixly-stripe-buy-btn');
+      if (!modal || !anchor || el('pixly-play-billing')) return;
+      try { document.documentElement.classList.add('pixly-play-billing'); } catch (e) {}
+      var sub = modal.querySelector('h3 + p');
+      if (sub && /via Stripe/.test(sub.textContent)) sub.textContent = 'Upgrade your creator experience via Google Play';
+      var bizBox = el('sub-business-plus-box');
+      if (bizBox) bizBox.querySelectorAll('span').forEach(function (s) { if (/billed through Stripe/.test(s.textContent)) s.textContent = s.textContent.replace('billed through Stripe', 'billed through Google Play'); });
+      var box = document.createElement('div');
+      box.id = 'pixly-play-billing';
+      box.className = 'w-full space-y-2';
+      box.innerHTML =
+        '<button type="button" id="btn-play-buy-plus" class="w-full py-2.5 px-4 rounded-xl story-gradient text-white font-bold text-xs shadow-sm cursor-pointer">Subscribe to Plus with Google Play \u00b7 <span id="play-price-plus">' + PRODUCTS.plus.price + '</span></button>' +
+        '<button type="button" id="btn-play-buy-business" class="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm cursor-pointer">Subscribe to Business Plus with Google Play \u00b7 <span id="play-price-business">' + PRODUCTS.business.price + '</span></button>' +
+        '<div class="flex items-center justify-center gap-3 text-[11px]">' +
+          '<button type="button" id="btn-play-restore" class="font-semibold text-sky-700 underline cursor-pointer">Restore purchases</button>' +
+          '<a id="btn-play-manage" href="' + MANAGE_URL + '" target="_blank" rel="noopener noreferrer" class="font-semibold text-neutral-600 underline">Manage in Google Play</a>' +
+        '</div>';
+      anchor.parentNode.insertBefore(box, anchor);
+      el('btn-play-buy-plus').addEventListener('click', function () { buy('plus'); });
+      el('btn-play-buy-business').addEventListener('click', function () { buy('business'); });
+      el('btn-play-restore').addEventListener('click', function () { restore(false); });
+      try {
+        var mo = new MutationObserver(syncButtons);
+        [anchor, el('pixly-stripe-business-buy-btn'), el('sub-play-manage-section'), modal].forEach(function (n) { if (n) mo.observe(n, { attributes: true, attributeFilter: ['class', 'style'] }); });
+      } catch (e) {}
+      syncButtons();
+      var b = plugin('PixlyBilling');
+      if (b && b.getProducts) b.getProducts().then(function (r) { if (r && r.status === 'ok') setPrices(r.products); }).catch(function () {});
+      if (promoteActive()) loadPromoteProducts(false);
+      if (b && b.addListener) {
+        try {
+          b.addListener('purchasesUpdated', function (ev) {
+            var acct = account();
+            if (!acct || !ev) return;
+            (ev.purchases || []).forEach(function (p) {
+              if (p && PROMOTE_AMOUNT_OF[p.productId]) {
+                var u = buyer();
+                if (u) verifyPromote(u, p).then(function (v) {
+                  if (v.out === 'promoted') { toast('Your Google Play Promote purchase is confirmed. Promotion started \u2713'); try { if (typeof loadPixlyPromotions === 'function') loadPixlyPromotions(true); } catch (e) {} }
+                });
+                return;
+              }
+              verifyPurchase(acct, p).then(function (out) { if (out === 'active') toast('Your Google Play purchase is confirmed \u2713'); });
+            });
+          });
+        } catch (e) {}
+      }
+    }
+
+    // ------------------------------------------------------------------ Expiry re-check (website and app)
+    // A Play-granted membership has no Stripe session. When its saved expiry has passed (renewal or cancel), ask the
+    // Worker to re-check it with Google (it uses the token it saved; the page sends none). At most every 6 hours.
+    async function recheckIfDue() {
+      var acct = account();
+      var cu = window.state && state.currentUser;
+      if (!acct || !cu) return 'skip';
+      var playish = (cu.isPlus === true && !cu.stripeSessionId) || (cu.isBusinessPlus === true && !cu.stripeBusinessSessionId);
+      if (!playish) return 'skip';
+      var key = RECHECK_KEY + acct.username;
+      var last = 0; try { last = Number(localStorage.getItem(key) || 0); } catch (e) {}
+      if (Date.now() - last < 6 * 3600 * 1000) return 'throttled';
+      try { localStorage.setItem(key, String(Date.now())); } catch (e) {}
+      var tok = await idToken(acct);
+      if (!tok) return 'skip';
+      var r = await post('/play/recheck', { username: acct.username, idToken: tok });
+      if (r.status !== 200 || !r.data || r.data.ok !== true) return 'failed';
+      (r.data.results || []).forEach(function (x) { if (x && x.ok && x.applied) showSaved(acct, x); });
+      return 'checked';
+    }
+
+    var started = false;
+    function startWhenSignedIn() {
+      if (started) return;
+      var acct = account();
+      if (!acct) return;
+      started = true;
+      setTimeout(function () {
+        recheckIfDue().catch(function () {});
+        if (active()) restore(true).catch(function () {}).then(function () { if (promoteActive()) return restorePromote(true); }).catch(function () {});
+      }, 1500);
+    }
+
+
+    // ------------------------------------------------------------------ Promote with Google Play (app only, 1.0.10)
+    // Paid Promote in the Android app is a Google Play one-time purchase of one of four fixed prices. The Worker
+    // prepares a server-side order first (same checks as Stripe checkout; free-list accounts start for free there),
+    // Play charges, and the Worker verifies the token with Google, starts the promotion and consumes the purchase.
+    // The page never marks anything promoted on its own. The website never runs any of this (no plugin).
+    var PROMOTE_PRODUCT_OF = { 5: 'promote_5', 25: 'promote_25', 100: 'promote_100', 500: 'promote_500' };
+    var PROMOTE_AMOUNT_OF = { promote_5: 5, promote_25: 25, promote_100: 100, promote_500: 500 };
+    var PROMOTE_PENDING_KEY = 'pixly_play_promote_pending';   // [{ token, productId, uid, at }] verified later
+    var promoteBusy = false;
+    var promoteProducts = { loaded: false, at: 0, byId: {} };   // productId -> { price, available }
+    var PMSG = {
+      canceled: "Purchase canceled. You weren't charged.",
+      not_found: "This Promote amount isn't available in Google Play yet. You weren't charged.",
+      unavailable: "Google Play billing isn't available on this phone. You weren't charged.",
+      network: "Couldn't reach Google Play. Check your connection and try again. You weren't charged.",
+      busy: 'A purchase is already open. Finish or close it first.',
+      error: "Google Play couldn't start the purchase. You weren't charged.",
+      signin: "Please sign in again, then try Promote. You weren't charged.",
+      pending: 'Your payment is pending. Your promotion starts as soon as Google Play confirms it.',
+      verify_failed: "We couldn't confirm your Google Play purchase yet. We'll try again the next time you open Pixlynote. If it can't be confirmed, Google refunds it automatically.",
+      other_account: 'This Google Play purchase belongs to a different Pixlynote account.',
+      finished_earlier: 'An earlier Google Play Promote purchase was just finished. Check your promotions, then try again.',
+      not_started: "Payment received, but the promotion couldn't start because the post changed (deleted, made private, or no longer public). It's listed in your Billing History.",
+      play_unavailable: "Google Play payments for Promote aren't available right now. You weren't charged. Please try again later.",
+      product_unavailable: "This amount isn't available right now. Pick another amount. You weren't charged."
+    };
+    function promoteActive() {
+      if (!isNative()) return false;
+      var b = plugin('PixlyBilling');
+      return !!(b && typeof b.purchasePromote === 'function');
+    }
+    // The signed-in Firebase user who pays (the owner, or a delegate with the promote grant buying for the owner).
+    function buyer() {
+      var fb = window.firebase;
+      var u = fb && fb.auth && fb.auth.currentUser;
+      if (!u || u.isAnonymous || !u.uid) return null;
+      if (!(window.state && state.isLoggedIn)) return null;
+      return u;
+    }
+    function queuePromote(p, uid) {
+      var list = (readJson(PROMOTE_PENDING_KEY) || []).filter(function (x) { return x && x.token !== p.purchaseToken; });
+      list.push({ token: p.purchaseToken, productId: p.productId, uid: uid, at: Date.now() });
+      writeJson(PROMOTE_PENDING_KEY, list.slice(-10));
+    }
+    function dropPromote(token) {
+      var list = (readJson(PROMOTE_PENDING_KEY) || []).filter(function (x) { return x && x.token !== token; });
+      writeJson(PROMOTE_PENDING_KEY, list.length ? list : null);
+    }
+    function loadPromoteProducts(force) {
+      var b = plugin('PixlyBilling');
+      if (!b || typeof b.getPromoteProducts !== 'function') return Promise.resolve(promoteProducts);
+      if (!force && promoteProducts.loaded && Date.now() - promoteProducts.at < 10 * 60 * 1000) return Promise.resolve(promoteProducts);
+      return b.getPromoteProducts().then(function (r) {
+        if (r && r.status === 'ok') {
+          var by = {};
+          (r.products || []).forEach(function (p) { if (p && PROMOTE_AMOUNT_OF[p.productId]) by[p.productId] = { price: p.available ? String(p.price || '') : '', available: !!p.available }; });
+          (r.notFound || []).forEach(function (id) { if (PROMOTE_AMOUNT_OF[id]) by[id] = { price: '', available: false }; });
+          promoteProducts = { loaded: true, at: Date.now(), byId: by };
+          try { if (typeof window.repaintPromoteForPlay === 'function') window.repaintPromoteForPlay(); } catch (e) {}
+        }
+        return promoteProducts;
+      }).catch(function () { return promoteProducts; });
+    }
+    // Play's price text for a fixed amount ("$25.00", or the local currency), '' until Play answered.
+    function promotePrice(amount) {
+      var id = PROMOTE_PRODUCT_OF[amount];
+      var p = id && promoteProducts.byId[id];
+      return p && p.available ? p.price : '';
+    }
+    // false only when Play said this product doesn't exist / has no price (not created in Play Console yet).
+    function promoteAmountAvailable(amount) {
+      var id = PROMOTE_PRODUCT_OF[amount];
+      if (!id) return false;
+      var p = promoteProducts.byId[id];
+      return !(promoteProducts.loaded && p && p.available === false);
+    }
+
+    // Verifies one Promote purchase with the Worker.
+    // Returns { out: 'promoted' | 'not_started' | 'pending' | 'other_account' | 'refused' | 'failed', ... }.
+    async function verifyPromote(user, p) {
+      var b = plugin('PixlyBilling');
+      if (!p || !p.purchaseToken || !PROMOTE_AMOUNT_OF[p.productId]) return { out: 'failed' };
+      if (p.purchaseState === 'pending') return { out: 'pending' };
+      var tok = ''; try { tok = await user.getIdToken(); } catch (e) { tok = ''; }
+      if (!tok) { queuePromote(p, user.uid); return { out: 'failed' }; }
+      var r = await post('/promote/play/verify', { idToken: tok, productId: p.productId, purchaseToken: p.purchaseToken });
+      var d = r.data || {};
+      window._pixlyPlayLastPromoteVerify = { status: r.status, error: d.error || '', promoted: d.promoted === true, consumed: d.consumed === true };
+      if (r.status === 403 && d.error === 'account_mismatch') { dropPromote(p.purchaseToken); return { out: 'other_account' }; }
+      if (r.status === 200 && d.ok === true && d.pending) return { out: 'pending' };
+      if (r.status !== 200 || d.ok !== true) {
+        // Google or the Worker said this purchase can never be applied (canceled, no order, already used...):
+        // stop retrying. Unconsumed purchases are refunded by Google. Anything else (down, network) retries later.
+        if (r.status === 404 || r.status === 409 || r.status === 422) { dropPromote(p.purchaseToken); return { out: 'refused', error: d.error || '' }; }
+        queuePromote(p, user.uid);
+        return { out: 'failed', error: d.error || '' };
+      }
+      dropPromote(p.purchaseToken);
+      // Fallback consume only after the Worker started (or recorded) the promotion.
+      if (d.consumed === false && b && typeof b.consume === 'function') { try { await b.consume({ purchaseToken: p.purchaseToken }); } catch (e) {} }
+      return { out: d.promoted ? 'promoted' : 'not_started', extended: d.extended === true, key: d.key || '', plan: d.plan || null };
+    }
+
+    // o: { username, kind, id, amount, ctaLabel, ctaUrl, expect }. Resolves { status, ... } for the Promote modal.
+    async function buyPromote(o) {
+      if (promoteBusy || busy) return { status: 'busy' };
+      var b = plugin('PixlyBilling');
+      if (!b || typeof b.purchasePromote !== 'function') return { status: 'unavailable' };
+      var user = buyer();
+      if (!user || !o || !o.username) return { status: 'signin' };
+      var productId = PROMOTE_PRODUCT_OF[Number(o.amount)];
+      if (!productId) return { status: 'refused', error: 'product_unavailable' };
+      promoteBusy = true;
+      try {
+        var tok = ''; try { tok = await user.getIdToken(); } catch (e) { tok = ''; }
+        if (!tok) return { status: 'signin' };
+        var prep = await post('/promote/play/prepare', { username: o.username, idToken: tok, kind: o.kind, id: o.id, productId: productId,
+          ctaLabel: o.ctaLabel || '', ctaUrl: o.ctaUrl || '', expect: o.expect || null });
+        var d = prep.data || {};
+        if (prep.status === 200 && d.ok === true && d.free === true) return { status: 'free', plan: d.plan || null };
+        if (prep.status !== 200 || d.ok !== true || !/^[a-f0-9]{24}$/.test(String(d.orderId || ''))) {
+          return { status: 'refused', error: d.error || (prep.status ? 'error' : 'network'), plan: d.plan || null };
+        }
+        var accountId = await sha256Hex(user.uid);
+        var res;
+        try { res = await b.purchasePromote({ productId: productId, accountId: accountId, orderId: d.orderId }); }
+        catch (e) { res = { status: 'error' }; }
+        var st = (res && res.status) || 'error';
+        if (st === 'purchased' || st === 'pending' || st === 'already_owned') {
+          var mine = ((res && res.purchases) || []).filter(function (p) { return p && p.productId === productId; });
+          if (!mine.length) return { status: st === 'pending' ? 'pending' : 'error' };
+          var outs = [];
+          for (var i = 0; i < mine.length; i++) outs.push(await verifyPromote(user, mine[i]));
+          // An earlier purchase of this amount that was never finished blocks a new one: it was just finished (for its
+          // own post); ask the person to look and try again.
+          if (st === 'already_owned') return { status: outs.some(function (x) { return x.out === 'promoted' || x.out === 'not_started'; }) ? 'finished_earlier' : (outs[0].out === 'failed' ? 'failed' : outs[0].out) };
+          var v = outs[0];
+          if (v.out === 'promoted') return { status: 'promoted', extended: v.extended, plan: v.plan || d.plan };
+          return { status: v.out, error: v.error || '' };
+        }
+        return { status: st };
+      } finally { promoteBusy = false; }
+    }
+    function promoteMessage(r) {
+      if (!r) return PMSG.error;
+      if (r.status === 'refused') return PMSG[r.error] || '';
+      if (r.status === 'failed') return PMSG.verify_failed;
+      return PMSG[r.status] || PMSG.error;
+    }
+
+    // Unfinished Promote purchases of this Google account (paid, never confirmed: app closed, Worker down).
+    async function restorePromote(silent) {
+      var b = plugin('PixlyBilling');
+      if (!b || typeof b.queryPromotePurchases !== 'function') return 'unavailable';
+      var user = buyer();
+      if (!user) return 'signin';
+      var res;
+      try { res = await b.queryPromotePurchases(); } catch (e) { res = { status: 'error' }; }
+      var list = (res && res.status === 'ok' ? (res.purchases || []) : []).filter(function (p) { return p && PROMOTE_AMOUNT_OF[p.productId]; });
+      (readJson(PROMOTE_PENDING_KEY) || []).forEach(function (x) {
+        if (x && x.uid === user.uid && !list.some(function (p) { return p.purchaseToken === x.token; })) list.push({ productId: x.productId, purchaseToken: x.token, purchaseState: 'purchased' });
+      });
+      if (!list.length) return 'none';
+      var started = 0;
+      for (var i = 0; i < list.length; i++) { var v = await verifyPromote(user, list[i]); if (v.out === 'promoted') started++; }
+      if (started) {
+        if (!silent || started) toast('Your Google Play Promote purchase is confirmed. Promotion started \u2713');
+        try { if (typeof loadPixlyPromotions === 'function') loadPixlyPromotions(true); } catch (e) {}
+      }
+      return started ? 'promoted' : 'checked';
+    }
+
+    window.pixlyNative.billing = {
+      active: active, buy: buy, restore: restore, recheck: recheckIfDue, sync: syncButtons, products: PRODUCTS,
+      promoteActive: promoteActive, buyPromote: buyPromote, restorePromote: restorePromote, promoteMessage: promoteMessage,
+      loadPromoteProducts: loadPromoteProducts, promotePrice: promotePrice, promoteAmountAvailable: promoteAmountAvailable,
+      promoteAmounts: [5, 25, 100, 500], promoteProductOf: PROMOTE_PRODUCT_OF,
+      _pendingKey: PENDING_KEY, _promotePendingKey: PROMOTE_PENDING_KEY, _recheckKey: RECHECK_KEY, _msg: MSG, _promoteMsg: PMSG,
+      _reset: function () { started = false; busy = false; promoteBusy = false; promoteProducts = { loaded: false, at: 0, byId: {} }; }
+    };
+    var poll = setInterval(function () { startWhenSignedIn(); if (started) clearInterval(poll); }, 3000);
+    window.pixlyNative.billing._poll = poll;
+    if (!isNative() || !active()) return;
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mountUi); else mountUi();
+  })();
+  </script>
+
+  <script>
+  // Push trigger (preview): after a like / comment / connection request / DM has been written to Firestore, tell the
+  // Worker (POST /push/notify) so the other person's Android phone can get a push. Runs for every signed-in sender
+  // (website or app), because most notifications come from the website. Fire-and-forget: it never blocks or changes
+  // the screen, never shows an error, and a failure only means no push. The Worker re-checks everything (sender
+  // identity, that the notification exists, blocks and mutes); nothing typed by anyone goes into the push text.
+  (function () {
+    'use strict';
+    var KIND_OF_TYPE = {
+      like_post: 'like', like_note: 'like', like_comment: 'like', like_reply: 'like', story_like: 'like',
+      comment_post: 'comment', comment_note: 'comment', reply_comment: 'comment', story_reply: 'comment',
+      connect_request: 'connect'
+    };
+    function endpoint() {
+      var e = window.PIXLYNOTE_API_ENDPOINT;
+      return (typeof e === 'string' && e) ? e.replace(/\/+$/, '') : '';
+    }
+    function off() { try { return localStorage.getItem('pixly_push_trigger') === 'off'; } catch (e) { return false; } }
+    // Resolves true when the Worker accepted the call (200), false otherwise. Never rejects.
+    function post(payload) {
+      try {
+        var fb = window.firebase, u = fb && fb.auth && fb.auth.currentUser, base = endpoint();
+        if (!base || off() || !u || u.isAnonymous || typeof u.getIdToken !== 'function') return Promise.resolve(false);
+        return Promise.resolve(u.getIdToken()).then(function (idToken) {
+          if (!idToken) return false;
+          var ctl = (typeof AbortController === 'function') ? new AbortController() : null;
+          var timer = setTimeout(function () { if (ctl) ctl.abort(); }, 8000);
+          var body = JSON.stringify(Object.assign({ idToken: idToken }, payload));
+          return fetch(base + '/push/notify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body, keepalive: true, signal: ctl ? ctl.signal : undefined })
+            .then(function (r) { clearTimeout(timer); return !!(r && r.ok); }, function () { clearTimeout(timer); return false; });
+        }).catch(function () { return false; });
+      } catch (e) { return Promise.resolve(false); }
+    }
+    // A notification that was just written into @target's notifications (see addNotificationForUser).
+    function afterNotification(target, notif) {
+      try {
+        var kind = notif && KIND_OF_TYPE[notif.type];
+        var id = notif && notif.id;
+        var t = String(target || '').trim().toLowerCase().replace(/^@/, '');
+        if (!kind || !t || id === undefined || id === null || !/^[0-9]{1,20}$/.test(String(id))) return Promise.resolve(false);
+        return post({ kind: kind, target: t, notifId: String(id) });
+      } catch (e) { return Promise.resolve(false); }
+    }
+    // A DM that the server has committed (see PixlyDm core send).
+    function dm(me, other, threadId, msgId) {
+      try {
+        if (!threadId || !msgId) return Promise.resolve(false);
+        return post({ kind: 'dm', threadId: String(threadId), msgId: String(msgId) });
+      } catch (e) { return Promise.resolve(false); }
+    }
+    window.pixlyPush = { afterNotification: afterNotification, dm: dm, _post: post };
+  })();
+  </script>
 
 </body>
 </html>
