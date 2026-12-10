@@ -11937,6 +11937,15 @@ function syncLikedStateToPosts() {
     window.forgetLikeTime = forgetLikeTime;
     window.parseLikeTimeMap = parseLikeTimeMap;
 
+    // A second finger tap that lands right after a post window opened is the tap-through of a double-tap on the
+    // tile that opened it (the window appears under the finger), not a like. Touch only: mouse clicks are never held back.
+    window._lastPointerType = 'mouse';
+    document.addEventListener('pointerdown', function (e) { window._lastPointerType = e.pointerType || 'mouse'; }, true);
+    function touchTapLandedRightAfterPostOpen() {
+      return window._lastPointerType === 'touch' && (Date.now() - (window._postModalOpenedAt || 0)) < 500;
+    }
+    window.touchTapLandedRightAfterPostOpen = touchTapLandedRightAfterPostOpen;
+
     // Unified toggle function for all like buttons, hearts, modals, and double-taps
     function togglePostLike(postId, forceState = null) {
       if (typeof privilegedActionBlocked === 'function' && privilegedActionBlocked('like')) return;
@@ -18855,6 +18864,7 @@ function syncLikedStateToPosts() {
       // Wire Double Tap to Like
       document.querySelectorAll('.post-image-wrapper').forEach(wrapper => {
         let lastTap = 0;
+        let lastTapPos = null;
         const triggerHeart = (postId) => {
           const heartLayer = wrapper.querySelector('.heart-animation-layer');
           if (heartLayer) {
@@ -18869,19 +18879,57 @@ function syncLikedStateToPosts() {
         };
 
         wrapper.addEventListener('dblclick', () => {
+          // On a touch screen the touch handler below decides what a double-tap is; the browser's own dblclick (looser
+          // timing, no check that the finger stayed still) is for the mouse only.
+          if (window._lastPointerType === 'touch') return;
           const postId = parseInt(wrapper.dataset.postId, 10);
           triggerHeart(postId);
         });
 
+        // Double-tap to like (touch). Only a real tap counts: a finger that moved (scroll, swipe, drag), was held
+        // down, used two fingers, or came with the page scrolling never counts, and it also cancels any tap that
+        // is waiting for its partner. The two taps must be quick and land on nearly the same spot.
+        const TAP_MAX_MOVE = 10;      // px the finger may drift and still be a tap
+        const TAP_MAX_HOLD = 350;     // ms the finger may stay down and still be a tap
+        const DOUBLE_TAP_GAP = 300;   // ms between the two taps
+        const DOUBLE_TAP_NEAR = 40;   // px between the two taps
+        let tapStart = null;
+        const resetTaps = () => { tapStart = null; lastTap = 0; };
+        wrapper.addEventListener('touchstart', (e) => {
+          if (!e.touches || e.touches.length !== 1) { resetTaps(); return; }
+          const t = e.touches[0];
+          tapStart = { x: t.clientX, y: t.clientY, at: Date.now(), scrollY: window.pageYOffset || 0, moved: false };
+        }, { passive: true });
+        wrapper.addEventListener('touchmove', (e) => {
+          if (!tapStart) return;
+          const t = e.touches && e.touches[0];
+          if (!t || Math.abs(t.clientX - tapStart.x) > TAP_MAX_MOVE || Math.abs(t.clientY - tapStart.y) > TAP_MAX_MOVE) {
+            tapStart.moved = true;
+            lastTap = 0;
+          }
+        }, { passive: true });
+        wrapper.addEventListener('touchcancel', resetTaps, { passive: true });
         wrapper.addEventListener('touchend', (e) => {
-          const currentTime = new Date().getTime();
-          const tapLength = currentTime - lastTap;
-          if (tapLength < 300 && tapLength > 0) {
+          const start = tapStart;
+          tapStart = null;
+          const now = Date.now();
+          const ct = e.changedTouches && e.changedTouches[0];
+          const isTap = !!start && !start.moved && !!ct
+            && (now - start.at) <= TAP_MAX_HOLD
+            && Math.abs((window.pageYOffset || 0) - start.scrollY) < 2
+            && Math.abs(ct.clientX - start.x) <= TAP_MAX_MOVE && Math.abs(ct.clientY - start.y) <= TAP_MAX_MOVE;
+          if (!isTap) { lastTap = 0; return; }
+          const gap = now - lastTap;
+          const near = lastTapPos && Math.abs(ct.clientX - lastTapPos.x) <= DOUBLE_TAP_NEAR && Math.abs(ct.clientY - lastTapPos.y) <= DOUBLE_TAP_NEAR;
+          if (lastTap && gap < DOUBLE_TAP_GAP && gap > 0 && near) {
             e.preventDefault();
+            lastTap = 0;
             const postId = parseInt(wrapper.dataset.postId, 10);
             triggerHeart(postId);
+            return;
           }
-          lastTap = currentTime;
+          lastTap = now;
+          lastTapPos = { x: ct.clientX, y: ct.clientY };
         });
       });
 
@@ -22392,7 +22440,9 @@ function syncLikedStateToPosts() {
         if (typeof showToast === 'function') showToast('This account is private');
         return;
       }
+      const modalWasClosed = !state.currentModalPostId;
       state.currentModalPostId = postId;
+      if (modalWasClosed) window._postModalOpenedAt = Date.now();
 
       const modal = document.getElementById('modal-post-detail');
       const authorAvatarSrc = getPostAuthorAvatar(post);
@@ -43560,6 +43610,7 @@ function syncLikedStateToPosts() {
 
         bind('btn-modal-like', 'click', () => {
           if (!state.currentModalPostId) return;
+          if (touchTapLandedRightAfterPostOpen()) return;
           togglePostLike(state.currentModalPostId);
         });
 
@@ -43680,6 +43731,7 @@ function syncLikedStateToPosts() {
         if (modalMediaBox) {
           modalMediaBox.addEventListener('dblclick', () => {
             if (!state.currentModalPostId) return;
+            if (touchTapLandedRightAfterPostOpen()) return;
             const heartOverlay = document.getElementById('modal-heart-overlay');
             if (heartOverlay) {
               heartOverlay.classList.remove('opacity-0');
