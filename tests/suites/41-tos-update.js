@@ -72,7 +72,7 @@ module.exports = {
   name: 'Terms of Service update',
   tests: [
     {
-      name: 'ToS update: Unit: source has headings 1-11 in order, new Content & Conduct and AI rules, disclaimer, footer, Last updated December 3, 2026, and Effective January 5, 2027',
+      name: 'ToS update: Unit: source has headings 1-11 in order, new Content & Conduct and AI rules, disclaimer, footer, Last updated December 10, 2026, and Effective January 5, 2027',
       accounts: ['personal'],
       covers: ['el:#policy-section-tos', 'el:#policy-section-privacy', 'el:#modal-terms-policies'],
       async run(ctx) {
@@ -131,8 +131,8 @@ module.exports = {
         a.ok(aiLi, 'Privacy has an AI Assistant Data list item');
         const aiText = ('AI Assistant Data: ' + decode(aiLi[1]).replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim());
         a.equal(aiText, PRIVACY_AI_ASSISTANT, 'Privacy AI Assistant Data paragraph is exact');
-        a.ok(!/Last updated:\s*November 19, 2026/.test(tos) && /Last updated: November 19, 2026/.test(privacy),
-          'Privacy last-updated date is still November 19, 2026 (unchanged)');
+        a.ok(!/November 19, 2026/.test(privacy) && /Last updated: December 10, 2026 · Compliant/.test(privacy),
+          'Privacy last-updated date is December 10, 2026 (Google Play billing update)');
 
         const dmcaStart = html.indexOf('id="policy-section-dmca"');
         const dmcaEnd = html.indexOf('Modal Footer');
@@ -154,14 +154,14 @@ module.exports = {
         a.ok(pMatch, 'Section 10 (formerly 9) body paragraph is present');
         a.equal(decode(pMatch[1]).replace(/\s+/g, ' ').trim(), SECTION_10_TEXT, 'Section 10 body text is exact');
 
-        a.equal((html.match(/Last updated:\s*December 3, 2026/g) || []).length, 2, 'Last updated December 3, 2026 appears twice');
+        a.equal((html.match(/Last updated:\s*December 10, 2026/g) || []).length, 3, 'Last updated December 10, 2026 appears 3 times (Terms header, Terms footer, Privacy header)');
         a.equal((tos.match(/Effective January 5, 2027/g) || []).length, 1, 'TOS header shows Effective January 5, 2027 exactly once');
-        a.ok(/Last updated: December 3, 2026 · Effective January 5, 2027 · Rules governing account usage, intellectual property, and platform liability/.test(tos),
-          'TOS header is Last updated December 3, 2026, then Effective January 5, 2027');
+        a.ok(/Last updated: December 10, 2026 · Effective January 5, 2027 · Rules governing account usage, intellectual property, and platform liability/.test(tos),
+          'TOS header is Last updated December 10, 2026, then Effective January 5, 2027');
         a.ok(!/Effective December 6, 2026/.test(html), 'Effective date is not December 6, 2026');
         a.ok(!/Last updated:\s*November 28, 2026/.test(html), 'No stale Last updated November 28, 2026');
         a.ok(!/Last updated:\s*December 6, 2026/.test(html), 'No stale Last updated December 6, 2026');
-        a.ok(/window\.PIXLY_TOS_VERSION = '2026-12-03';/.test(html), 'PIXLY_TOS_VERSION matches the Last updated date');
+        a.ok(/window\.PIXLY_TOS_VERSION = '2026-12-10';/.test(html), 'PIXLY_TOS_VERSION matches the Last updated date');
         a.ok(/Digital AssetPro LLC d\/b\/a Pixlynote/.test(html), 'Footer uses Digital AssetPro LLC d/b/a Pixlynote');
         a.ok(!/Pixlynote Inc\./.test(html), 'Pixlynote Inc. is no longer in index.html');
         a.ok(/Canceling stops future charges and is not a refund/.test(tos)
@@ -173,7 +173,7 @@ module.exports = {
       }
     },
     {
-      name: 'ToS update: E2E: modal shows headings 1-11, new sections, disclaimer, footer, Last updated December 3, 2026, and Effective January 5, 2027; guidelines link opens the guidelines tab',
+      name: 'ToS update: E2E: modal shows headings 1-11, new sections, disclaimer, footer, Last updated December 10, 2026, and Effective January 5, 2027; guidelines link opens the guidelines tab',
       accounts: ['personal'],
       covers: ['el:#modal-terms-policies', 'el:#policy-section-tos', 'el:#btn-policy-tab-tos', 'el:#policy-section-privacy', 'el:#btn-policy-tab-privacy', 'el:#policy-section-guidelines', 'el:#btn-policy-tab-guidelines', 'handler:openTermsPoliciesModal', 'handler:switchPolicyTab', 'handler:closeTermsPoliciesModal'],
       async run(ctx) {
@@ -233,7 +233,7 @@ module.exports = {
         a.equal(got.s8[5], SECTION_8_METADATA, 'Rendered Section 8 file-metadata AI-check notice is exact');
         a.equal(got.privacyAi, PRIVACY_AI_ASSISTANT, 'Rendered Privacy AI Assistant Data paragraph is exact');
         a.equal(got.s10, SECTION_10_TEXT, 'Rendered section 10 text is exact');
-        a.ok(/Last updated: December 3, 2026/.test(got.modalText) || /Last updated: December 3, 2026/.test(got.footer), 'Modal shows Last updated December 3, 2026');
+        a.ok(/Last updated: December 10, 2026/.test(got.modalText) || /Last updated: December 10, 2026/.test(got.footer), 'Modal shows Last updated December 10, 2026');
         a.ok(/Effective January 5, 2027/.test(got.modalText), 'Modal shows Effective January 5, 2027');
         a.ok(!/Effective December 6, 2026/.test(got.modalText), 'Modal does not treat December 6 as the effective date');
         a.ok(/Digital AssetPro LLC d\/b\/a Pixlynote/.test(got.footer) || /Digital AssetPro LLC d\/b\/a Pixlynote/.test(got.modalText), 'Modal footer shows Digital AssetPro LLC d/b/a Pixlynote');
