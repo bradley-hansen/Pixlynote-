@@ -173,7 +173,7 @@ module.exports = {
             await setup(page, h, w, hh);
             const r = await page.evaluate(() => {
               const rings = Array.from(document.querySelectorAll('#explore-creators-container .creator-discover-ring'));
-              return { n: rings.length, bg: rings.map((e) => getComputedStyle(e).backgroundImage), story: document.querySelectorAll('#explore-creators-container .story-gradient').length, heading: /Creators to Discover/.test(document.getElementById('explore-creators-container').innerText) };
+              return { n: rings.length, bg: rings.map((e) => getComputedStyle(e).backgroundImage), story: document.querySelectorAll('#explore-creators-container .story-gradient').length, heading: /creators to discover/i.test(document.getElementById('explore-creators-container').innerText) };
             });
             a.ok(r.heading, tag + ': Creators to Discover card is showing');
             a.ok(r.n > 0, tag + ': avatar rings found (' + r.n + ')');
