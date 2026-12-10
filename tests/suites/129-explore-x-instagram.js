@@ -400,7 +400,7 @@ module.exports = {
       }
     },
     {
-      name: 'Pills: Pixlynote, X, Instagram and TikTok each show exactly one icon and one label (no doubled logo); X and Instagram are no longer "coming soon"',
+      name: 'Pills: only Pixlynote has an icon; X, Instagram, TikTok and Rednote are plain-text pills (no third-party logos); X and Instagram are no longer "coming soon"',
       accounts: ['personal'],
       covers: [],
       async run({ page, h, a }) {
@@ -410,23 +410,20 @@ module.exports = {
             const b = document.getElementById('explore-pill-' + k);
             const icons = b.querySelectorAll('svg, img');
             const spans = b.querySelectorAll('span');
-            const ir = icons[0].getBoundingClientRect(); const sr = spans[0].getBoundingClientRect();
-            return { k, icons: icons.length, spans: spans.length, label: spans[0].textContent.trim(), labelW: Math.round(sr.width), full: b.innerText.trim(), iconW: Math.round(ir.width), gap: Math.round(sr.left - ir.right), html: b.outerHTML.length };
+            const ir = icons[0] ? icons[0].getBoundingClientRect() : null;
+            return { k, icons: icons.length, spans: spans.length, label: spans[0].textContent.trim(), full: b.innerText.trim(), iconW: ir ? Math.round(ir.width) : 0, html: b.outerHTML.length };
           }));
           fs.mkdirSync(SHOTS, { recursive: true });
           fs.writeFileSync(path.join(SHOTS, 'pill-dom.json'), JSON.stringify(info, null, 2));
           info.forEach((p) => {
-            a.equal(p.icons, 1, p.k + ': one icon');
             a.equal(p.spans, 1, p.k + ': one label');
-            if (p.k !== 'rednote') a.equal(p.full, p.label, p.k + ': visible text is just the label (' + p.full + ')');
-            a.ok(p.iconW >= 12 && p.iconW <= 16, p.k + ': icon is 14px (' + p.iconW + ')');
+            a.equal(p.full, p.label, p.k + ': visible text is just the label (' + p.full + ')');
+            if (p.k === 'pixlynote') { a.equal(p.icons, 1, 'pixlynote: keeps its one icon'); a.ok(p.iconW >= 12 && p.iconW <= 16, 'pixlynote: icon is 14px (' + p.iconW + ')'); }
+            else a.equal(p.icons, 0, p.k + ': plain text, no logo (svg/img)');
           });
-          const same = info.filter((p) => p.k !== 'rednote' && p.k !== 'x');
-          a.ok(same.every((p) => p.gap === same[0].gap), 'icon-to-label gap matches on Pixlynote/Instagram/TikTok');
-          const xp = info.find((p) => p.k === 'x');
-          a.equal(xp.label, 'X', 'X keeps its label for screen readers');
-          a.ok(xp.labelW <= 1, 'X shows only its logo: the "X" label is hidden visually, so it no longer reads "X X" (label width ' + xp.labelW + ')');
+          a.equal(info.find((p) => p.k === 'x').label, 'X', 'X label is visible text');
           a.equal(info.find((p) => p.k === 'instagram').label, 'Instagram', 'Instagram label');
+          a.equal(info.find((p) => p.k === 'tiktok').label, 'TikTok', 'TikTok label');
           await page.click('#explore-pill-rednote');
           await page.waitForTimeout(300);
           a.ok(await page.evaluate(() => document.getElementById('explore-coming-soon').classList.contains('hidden')), 'Rednote no longer says coming soon');
