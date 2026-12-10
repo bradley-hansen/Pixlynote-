@@ -41,13 +41,14 @@ module.exports = {
         await page.waitForTimeout(120);
         await page.click('#create-mode-tab-story');
         await page.waitForTimeout(80);
-        const cap = 'E2E story sunrise ' + Date.now();
-        await page.fill('#create-caption-input', cap);
+        // The Story tab switches the caption box off (COS-139), so this story has no caption.
+        a.ok(await page.evaluate(() => document.getElementById('create-caption-input').disabled), 'Caption box is disabled on the Story tab');
+        const storiesBefore = await page.evaluate(() => (state.userStories || []).length);
         await page.evaluate((img) => { state.selectedCreateImage = img; }, h.tinyPng());
         await page.click('#btn-submit-story');
         await page.waitForTimeout(350);
 
-        const createdStory = await page.evaluate((cap) => (state.userStories || []).some((s) => s.caption === cap), cap);
+        const createdStory = await page.evaluate((n) => (state.userStories || []).length === n + 1, storiesBefore);
         a.ok(createdStory, 'Created story is stored in state.userStories');
 
         // Open story viewer from profile avatar

@@ -3,7 +3,7 @@
 /**
  * Explore source pills + TikTok (COS-128). A white-pill row sits under the Explore search box: Pixlynote (default,
  * purple gradient), X, Instagram, TikTok, Rednote and a + circle. Pixlynote, X, Instagram and TikTok work (X and Instagram
- * are tested in suite 129); Rednote and + show a short "coming soon" note. TikTok shows TikTok's official embed players for the video ids in
+ * are tested in suite 129, Rednote in suite 130); + shows a short "coming soon" note. TikTok shows TikTok's official embed players for the video ids in
  * platform-feeds/tiktok.json. The feed file and the players are routed locally: nothing here depends on TikTok being up,
  * except the one screenshot test, which lets the real players load and never asserts on what TikTok renders.
  */
@@ -103,7 +103,7 @@ module.exports = {
           a.ok(st.pixlynote.purple, 'Pixlynote pill has the purple gradient');
           ['x', 'instagram', 'tiktok', 'rednote'].forEach((k) => { a.equal(st[k].pressed, 'false', k + ' not selected'); a.ok(!st[k].purple, k + ' is a white pill'); });
           a.equal(['Pixlynote', 'X', 'Instagram', 'TikTok', 'Rednote'].join(','), ['pixlynote', 'x', 'instagram', 'tiktok', 'rednote'].map((k) => st[k].text).join(','), 'labels');
-          PILLS.forEach((k) => a.ok(st[k].hasIcon, k + ' has an icon'));
+          PILLS.filter((k) => k !== 'more').forEach((k) => a.equal(st[k].hasIcon, k === 'pixlynote', k === 'pixlynote' ? 'Pixlynote keeps its icon' : k + ' is a plain-text pill (no third-party logo)'));
           a.ok(await page.evaluate(() => {
             const row = document.getElementById('explore-source-row'); const f = document.getElementById('explore-search-form');
             return row.getBoundingClientRect().top >= f.getBoundingClientRect().bottom - 1;
@@ -127,27 +127,31 @@ module.exports = {
       }
     },
     {
-      name: 'Rednote and + only show a "coming soon" note; nothing else changes',
+      name: '+ only shows a "coming soon" note; Rednote opens its own link-card tab (suite 130); nothing else changes',
       accounts: ['personal'],
       covers: ['el:#explore-pill-rednote', 'el:#explore-pill-more', 'el:#explore-coming-soon'],
       async run({ page, h, a }) {
         await setup(page, h);
         try {
-          const want = { rednote: 'Rednote is coming soon.', more: 'More sources is coming soon.' };
-          for (const k of Object.keys(want)) {
-            await page.click('#explore-pill-' + k);
-            await page.waitForTimeout(80);
-            const note = await page.evaluate(() => { const e = document.getElementById('explore-coming-soon'); return { t: e.textContent, hidden: e.classList.contains('hidden') }; });
-            a.ok(!note.hidden && note.t === want[k], k + ' shows: ' + want[k] + ' (got ' + note.t + ')');
-            const st = await pillState(page);
-            a.equal(st.pixlynote.pressed, 'true', k + ': Pixlynote stays selected');
-            a.equal(st.tiktok.pressed, 'false', k + ': TikTok stays unselected');
-            a.ok(!(await vis(page, '#explore-tiktok-panel')), k + ': no TikTok panel');
-            a.ok(await vis(page, '#explore-tab-btn-posts'), k + ': Explore content still shown');
-            if (k === 'rednote') await shot(page, 'coming-soon-note');
-          }
+          const k = 'more';
+          await page.click('#explore-pill-' + k);
+          await page.waitForTimeout(80);
+          const note = await page.evaluate(() => { const e = document.getElementById('explore-coming-soon'); return { t: e.textContent, hidden: e.classList.contains('hidden') }; });
+          a.ok(!note.hidden && note.t === 'More sources is coming soon.', k + ' shows: More sources is coming soon. (got ' + note.t + ')');
+          let st = await pillState(page);
+          a.equal(st.pixlynote.pressed, 'true', k + ': Pixlynote stays selected');
+          a.equal(st.tiktok.pressed, 'false', k + ': TikTok stays unselected');
+          a.ok(!(await vis(page, '#explore-tiktok-panel')), k + ': no TikTok panel');
+          a.ok(await vis(page, '#explore-tab-btn-posts'), k + ': Explore content still shown');
           await page.waitForTimeout(3100);
           a.ok(await page.evaluate(() => document.getElementById('explore-coming-soon').classList.contains('hidden')), 'note goes away by itself');
+          await page.click('#explore-pill-more');
+          await page.click('#explore-pill-rednote');
+          await page.waitForTimeout(300);
+          a.ok(await page.evaluate(() => document.getElementById('explore-coming-soon').classList.contains('hidden')), 'Rednote no longer shows a coming-soon note');
+          a.ok(await vis(page, '#explore-rednote-panel'), 'Rednote opens its own panel');
+          await page.click('#explore-pill-pixlynote');
+          await page.click('#explore-pill-more');
           await page.click('#explore-pill-rednote');
           await page.click('#explore-pill-tiktok');
           await page.waitForTimeout(150);
