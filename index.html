@@ -51302,7 +51302,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
             <span class="text-xl">🛡️</span>
             <div>
               <h3 class="text-base font-bold text-neutral-900">1. Pixlynote Privacy Policy</h3>
-              <p class="text-[11px] text-neutral-400">Last updated: November 19, 2026 · Compliant with GDPR, CCPA/CPRA, CalOPPA, and International Data Protection Regulations</p>
+              <p class="text-[11px] text-neutral-400">Last updated: December 10, 2026 · Compliant with GDPR, CCPA/CPRA, CalOPPA, and International Data Protection Regulations</p>
             </div>
           </div>
           
@@ -51316,8 +51316,13 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
               <li><strong>Account Identifiers:</strong> Username, full name, email address, phone number (collected for SMS sign-in verification via Twilio), hashed passwords, profile photo (avatar), and public bio.</li>
               <li><strong>User Content:</strong> Photos, images, vibe notes, written comments, replies, like reactions, and saved/bookmarked collections.</li>
               <li><strong>Post view counts:</strong> When a post stays on screen (about half visible for about a second), we increment a view count on that post document only (posts/{id}.views), not on your user profile. This device remembers which posts you have already counted so the same view is not counted twice. We do not count a creator's views of their own posts.</li>
-              <li><strong>Technical & Device Telemetry:</strong> IP addresses, browser user-agent, device characteristics, timestamps, referral domains, and crash reports necessary to deliver secure real-time services.</li>
+              <li><strong>Technical & Device Telemetry:</strong> IP addresses, browser user-agent, device characteristics, timestamps, and referral domains necessary to deliver secure real-time services.</li>
               <li><strong>AI Assistant Data:</strong> Two optional features use Google Gemini: Suggest with Gemini (caption suggestions) and Pixlynote AI (the assistant). When you use them, what you enter is sent to Google, which means your text and, for caption suggestions, the photo you are posting. These features run on Google&apos;s free tier, so Google may use this data to improve its products, and human reviewers may read it. Both features are available only to users who are 18 or older, based on the birthday saved in your profile. Please don&apos;t enter sensitive or personal information. Pixlynote&apos;s check for AI-generation labels in photos does not use Gemini and does not send photos to Google.</li>
+              <li><strong>Purchase records:</strong> Your membership plan and status, Google Play purchase records for memberships and Promote (product, order number, purchase or subscription state, expiry for memberships, and a hashed purchase token), Stripe identifiers for web purchases, and Promote orders.</li>
+              <li><strong>Messages and attachments:</strong> Direct messages you send, including photos and files (PDF or TXT) you attach. Business verification documents are stored separately, as described below.</li>
+              <li><strong>Activity in the app:</strong> Post view counts (described above), likes, follows, &quot;Not interested&quot; choices, and story views. When you open someone&apos;s story, your username is saved on that story&apos;s viewer list, which only the story&apos;s author can see.</li>
+              <li><strong>Push notification token (Android app):</strong> If you turn on notifications, we save a push notification token from Firebase Cloud Messaging (a Google service) with your account, so we can send the notifications you enabled. We remove it when you log out. You can turn notifications off in your phone&apos;s settings.</li>
+              <li><strong>Camera (Android app):</strong> The app asks for permission to use your camera only when you choose to take a photo. A photo you take is used only if you post it. We do not use the camera for anything else.</li>
             </ul>
           </div>
 
@@ -51329,12 +51334,14 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
 
           <div class="space-y-2">
             <h4 class="font-bold text-xs text-neutral-900 uppercase tracking-wide">Payments &amp; Subscriptions</h4>
-            <p>Paid memberships (Pixlynote Plus and Business Plus) are processed by Stripe. When you check out, Stripe handles card details. We receive payment status, a checkout session identifier, and the username we sent as a client reference so we can confirm your membership. We do not store full card numbers on Pixlynote. You can cancel from Subscription in the app, or through the Stripe billing portal. Canceling stops future charges and is not a refund; you keep Plus or Business Plus until the end of the period you already paid for.</p>
+            <p>Paid memberships (Pixlynote Plus and Business Plus) are billed by Google Play when you subscribe in the Pixlynote Android app, and by Stripe when you subscribe on pixlynote.com. Promote purchases made in the Pixlynote Android app are billed by Google Play, and Promote purchases made on pixlynote.com are processed by Stripe. Google Play and Stripe handle your payment details, and we do not receive or store full card numbers.</p>
+            <p>For Google Play purchases, we receive a purchase token from Google Play. We check it with Google, store it in hashed form, and keep the product, the Google Play order number, the purchase or subscription state, and for memberships the expiry date, so we can confirm your membership or promotion. For Stripe purchases, we receive payment status, a checkout session identifier, and the username we sent as a client reference so we can confirm your membership or promotion. We also keep a record of your Promote orders: the post promoted, the amount, the promotion plan, and whether it was paid through Google Play or Stripe.</p>
+            <p>You can cancel a membership bought in the Android app from Manage Membership in the app, or in your Google Play subscriptions. You can cancel a membership bought on pixlynote.com from Subscription in the app, or through the Stripe billing portal. Canceling stops future charges and is not a refund; you keep Plus or Business Plus until the end of the period you already paid for.</p>
           </div>
 
           <div class="space-y-2">
             <h4 class="font-bold text-xs text-neutral-900 uppercase tracking-wide">Business Verification Records</h4>
-            <p>If you apply for Business verification (required before a new Business Plus checkout), you may submit a legal business name, tax identification number (such as a US EIN or a VAT/GST/national business number), registration or trademark numbers, the legal name and title of an authorized representative, and official documents including formation papers, tax letters, recent utility bills or bank statements, and a government-issued photo ID. These are restricted verification records. They are not written to Firestore (which is used for public profile data) and they are not kept in your browser after you submit the application. They are stored in a private Cloudflare R2 bucket and related metadata, accessible only to Pixlynote administrators for manual review. Your public profile may show a business verification status (Not Submitted, Pending Review, More Info Needed, Approved/Verified, or Rejected) and, if an administrator asks for more information, a review note — never the underlying tax IDs, legal documents, or photo ID. Public business profile fields such as DBA/trade name, industry category, website, hours, support email, and an address according to the visibility you choose are stored with your account so they can appear on your profile.</p>
+            <p>If you apply for Business verification (required before a new Business Plus checkout), you may submit a legal business name, tax identification number (such as a US EIN or a VAT/GST/national business number), registration or trademark numbers, the legal name and title of an authorized representative, and official documents including formation papers, tax letters, recent utility bills or bank statements, and a government-issued photo ID. These are restricted verification records. They are not written to Firestore (which is used for public profile data) and they are not kept in your browser after you submit the application. They are stored in a private Cloudflare R2 bucket and related metadata, accessible only to Pixlynote administrators for manual review. Your public profile may show a business verification status (Not Submitted, Pending Review, More Info Needed, Approved/Verified, or Rejected) and, if an administrator asks for more information, a review note — never the underlying tax IDs, legal documents, or photo ID. Public business profile fields such as DBA/trade name, industry category, website, hours, support email, and an address according to the visibility you choose are stored with your account so they can appear on your profile. If you submit an EIN for Organization verification, we send that EIN to ProPublica&apos;s Nonprofit Explorer to check it against IRS tax-exempt organization data. We do not send any other verification details to ProPublica.</p>
           </div>
 
           <div class="space-y-2">
@@ -51342,7 +51349,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
             <ul class="list-disc pl-5 space-y-1 text-neutral-600">
               <li><strong>Right to Access & Portability:</strong> View and export all your posts, notes, and activity records.</li>
               <li><strong>Right to Rectification:</strong> Edit your profile details, avatar, and contact info at any moment via Edit Profile.</li>
-              <li><strong>Right to Erasure (Deletion):</strong> Permanently delete your posts, notes, comments, or entire profile with comprehensive deletion from our cloud databases.</li>
+              <li><strong>Right to Erasure (Deletion):</strong> Permanently delete your posts, notes, comments, or entire profile with comprehensive deletion from our cloud databases. You can request deletion of your account and data at <a href="https://pixlynote.com/delete-account/" class="text-violet-600 underline">https://pixlynote.com/delete-account/</a> or by emailing privacy@pixlynote.com. Deactivating your account from Account Center deletes it permanently after 30 days unless you sign back in.</li>
               <li><strong>CCPA "Do Not Sell":</strong> Pixlynote does NOT sell or rent your personal information to third-party data brokers.</li>
             </ul>
           </div>
@@ -51358,7 +51365,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
             <span class="text-xl">📜</span>
             <div>
               <h3 class="text-base font-bold text-neutral-900">2. Terms of Service & User Agreement</h3>
-              <p class="text-[11px] text-neutral-400">Last updated: December 3, 2026 · Effective January 5, 2027 · Rules governing account usage, intellectual property, and platform liability</p>
+              <p class="text-[11px] text-neutral-400">Last updated: December 10, 2026 · Effective January 5, 2027 · Rules governing account usage, intellectual property, and platform liability</p>
             </div>
           </div>
 
@@ -51387,7 +51394,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
 
           <div class="space-y-2">
             <h4 class="font-bold text-xs text-neutral-900 uppercase tracking-wide">4. SUBSCRIPTIONS &amp; BILLING</h4>
-            <p>Pixlynote Plus and Business Plus ($29.99) are paid subscriptions billed through Stripe. Benefits apply while the subscription remains active. You can cancel from Subscription in the app, or manage billing through the Stripe billing portal. Canceling stops future charges and is not a refund. You keep Plus or Business Plus until the end of the period you already paid for; access is then removed when that date passes or when Pixlynote confirms the period has ended.</p>
+            <p>Pixlynote Plus ($9.99 per month) and Business Plus ($29.99 per month) are paid subscriptions. Memberships bought in the Pixlynote Android app are billed through Google Play and are managed in your Google Play subscriptions. Memberships bought on pixlynote.com are billed through Stripe. Benefits apply while the subscription remains active. You can cancel a Google Play membership from Manage Membership in the app, or in your Google Play subscriptions. You can cancel a Stripe membership from Subscription in the app, or through the Stripe billing portal. Canceling stops future charges and is not a refund. You keep Plus or Business Plus until the end of the period you already paid for; access is then removed when that date passes or when Pixlynote confirms the period has ended. Promote is a separate one-time purchase for extra views on a public post. In the Pixlynote Android app, Promote is paid through Google Play; on pixlynote.com, it is paid through Stripe. What each Promote purchase includes is shown on the Promote screen before you buy, and Promote purchases are final once purchased. Google Play purchases are also subject to Google Play&apos;s terms, and refund requests for them are handled by Google Play under its refund policy.</p>
           </div>
 
           <div class="space-y-2">
@@ -51538,7 +51545,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       <!-- Modal Footer -->
       <div class="p-4 border-t border-neutral-200 bg-neutral-50/90 flex flex-col sm:flex-row items-center justify-between gap-3 flex-shrink-0">
         <div class="text-[11px] text-neutral-500">
-          Last updated: December 3, 2026 · Digital AssetPro LLC d/b/a Pixlynote
+          Last updated: December 10, 2026 · Digital AssetPro LLC d/b/a Pixlynote
         </div>
         <button type="button" onclick="closeTermsPoliciesModal()" class="w-full sm:w-auto py-2 px-5 bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-700 hover:to-indigo-700 text-white font-bold text-xs rounded-xl shadow-xs transition active:scale-95 cursor-pointer">
           Close Terms & Policies
@@ -51847,7 +51854,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
   // Bump PIXLY_TOS_VERSION whenever that text changes. It is recorded with each consent (tosVersion), but a
   // consented account is NEVER prompted again: only an account with no tosAcceptedAt sees the modal.
   (function () {
-    window.PIXLY_TOS_VERSION = '2026-12-03';
+    window.PIXLY_TOS_VERSION = '2026-12-10';
     var LOCAL_PREFIX = 'pixly_tos_consent_';
     var READY_WAIT_MS = 8000;
 
