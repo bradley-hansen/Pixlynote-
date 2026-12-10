@@ -103,7 +103,7 @@ module.exports = {
           a.ok(st.pixlynote.purple, 'Pixlynote pill has the purple gradient');
           ['x', 'instagram', 'tiktok', 'rednote'].forEach((k) => { a.equal(st[k].pressed, 'false', k + ' not selected'); a.ok(!st[k].purple, k + ' is a white pill'); });
           a.equal(['Pixlynote', 'X', 'Instagram', 'TikTok', 'Rednote'].join(','), ['pixlynote', 'x', 'instagram', 'tiktok', 'rednote'].map((k) => st[k].text).join(','), 'labels');
-          PILLS.forEach((k) => a.ok(st[k].hasIcon, k + ' has an icon'));
+          PILLS.filter((k) => k !== 'more').forEach((k) => a.equal(st[k].hasIcon, k === 'pixlynote', k === 'pixlynote' ? 'Pixlynote keeps its icon' : k + ' is a plain-text pill (no third-party logo)'));
           a.ok(await page.evaluate(() => {
             const row = document.getElementById('explore-source-row'); const f = document.getElementById('explore-search-form');
             return row.getBoundingClientRect().top >= f.getBoundingClientRect().bottom - 1;
