@@ -25,6 +25,15 @@ const SIZES = [
   { label: 'desktop', width: 1280, height: 800 }
 ];
 
+// Earlier suites on the same page (e.g. 13 New Chat) can leave window._exploreUserDir without a notes array, which
+// makes the app's renderExplore throw when a test opens Explore. Same test-only guard as suites 130 and 131 (app code unchanged).
+async function guardExploreDir(page) {
+  await page.evaluate(() => {
+    const d = window._exploreUserDir;
+    if (d && !Array.isArray(d.notes)) window._exploreUserDir = Object.assign({}, d, { notes: [] });
+  }).catch(() => {});
+}
+
 async function openCreate(page, mode) {
   await page.evaluate((m) => { openCreatePostModal(m); }, mode || 'post');
   await page.waitForSelector('#create-caption-input', { state: 'attached' });
@@ -309,6 +318,7 @@ module.exports = {
       async run({ page, h, a, account }) {
         await h.gotoMainTab(page, 'feed');
         await viewsInstall(page, {});
+        await guardExploreDir(page);
         // Browsing: story bar render, feed, explore tab: no views.
         await page.evaluate(() => { try { renderStories(); } catch (e) {} });
         await h.gotoMainTab(page, 'explore');
