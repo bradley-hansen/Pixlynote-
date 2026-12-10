@@ -28,6 +28,46 @@ final class PixlyBillingLogic {
         return null;
     }
 
+    // Promote (one-time, consumable): one Play product per fixed price. The id carries the US dollar price, so a product
+    // always costs the same; what that price buys (time and views) is set by the Worker from the current Promote tiers.
+    static final String PROMOTE_5 = "promote_5";
+    static final String PROMOTE_25 = "promote_25";
+    static final String PROMOTE_100 = "promote_100";
+    static final String PROMOTE_500 = "promote_500";
+    static final List<String> PROMOTE_PRODUCTS = java.util.Arrays.asList(PROMOTE_5, PROMOTE_25, PROMOTE_100, PROMOTE_500);
+
+    static boolean isPromoteProduct(String productId) {
+        return productId != null && PROMOTE_PRODUCTS.contains(productId);
+    }
+
+    /** Any Pixlynote product this plugin may touch (the two subscriptions or a Promote product). */
+    static boolean isOurProduct(String productId) {
+        return isAllowedProduct(productId) || isPromoteProduct(productId);
+    }
+
+    /** The Worker's Promote order id (24 lowercase hex), sent to Play as the obfuscated profile id. */
+    static boolean isValidOrderId(String id) {
+        return id != null && id.matches("[a-f0-9]{24}");
+    }
+
+    /** One one-time purchase option / offer as Play lists it. */
+    static final class OneTimeOffer {
+        final String offerId;
+        final String token;
+        final boolean special;   // pre-order or rental: never used for Promote
+        OneTimeOffer(String offerId, String token, boolean special) { this.offerId = offerId; this.token = token; this.special = special; }
+    }
+
+    /** Index of the plain purchase option (no discount offer, no pre-order or rental), or -1. */
+    static int pickOneTimeOffer(List<OneTimeOffer> offers) {
+        if (offers == null) return -1;
+        for (int i = 0; i < offers.size(); i++) {
+            OneTimeOffer o = offers.get(i);
+            if (o != null && !o.special && (o.offerId == null || o.offerId.isEmpty())) return i;
+        }
+        return -1;
+    }
+
     static boolean isValidAccountId(String id) {
         return id != null && id.matches("[a-f0-9]{64}");
     }

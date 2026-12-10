@@ -49280,17 +49280,45 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       return _promoteFree === true;
     }
     window.isPromoteFreeListed = isPromoteFreeListed;
+    // Android app (1.0.10): paid Promote is a Google Play purchase of one of four fixed amounts (the PixlyBilling
+    // plugin's promote_5 / promote_25 / promote_100 / promote_500). The website never has the plugin, so it keeps the
+    // slider and Stripe exactly as before. Free-list accounts keep the slider and promote for free in the app too.
+    const PROMOTE_PLAY_AMOUNTS = [5, 25, 100, 500];
+    function promotePlayBilling() {
+      try { const b = window.pixlyNative && window.pixlyNative.billing; return !!(b && typeof b.promoteActive === 'function' && b.promoteActive()); } catch (e) { return false; }
+    }
+    window.promotePlayBilling = promotePlayBilling;
+    function promotePlayPaid() { return promotePlayBilling() && !isPromoteFreeListed(); }
+    window.promotePlayPaid = promotePlayPaid;
+    // The fixed Play amounts the current tiers can sell (an admin tier change can put one outside the range).
+    function promotePlayAmounts() {
+      const b = window.pixlyNative && window.pixlyNative.billing;
+      return PROMOTE_PLAY_AMOUNTS.filter(function (a) {
+        if (a < promoteMin() || a > promoteMax()) return false;
+        return !(b && typeof b.promoteAmountAvailable === 'function') || b.promoteAmountAvailable(a);
+      });
+    }
+    window.promotePlayAmounts = promotePlayAmounts;
+    function promotePlayPriceText(amount) {
+      try { const b = window.pixlyNative && window.pixlyNative.billing; const t = b && typeof b.promotePrice === 'function' ? b.promotePrice(amount) : ''; if (t) return t; } catch (e) {}
+      return '$' + amount;
+    }
     function paintPromoteCheckoutCopy() {
       const free = isPromoteFreeListed();
+      const playPaid = !free && promotePlayBilling();
       const note = document.getElementById('promote-pay-note');
-      if (note) note.textContent = free ? 'Free \u2014 you won\'t be charged.' : 'Payment is handled by Stripe.';
+      if (note) note.textContent = free ? 'Free \u2014 you won\'t be charged.' : (playPaid ? 'Payment is handled by Google Play.' : 'Payment is handled by Stripe.');
       const co = document.getElementById('btn-promote-checkout');
       if (co && !_promoteCheckoutBusy) {
         if (free) co.textContent = 'Promote for free';
         else {
           const sl = document.getElementById('promote-amount-slider');
           const plan = promotePlan(sl ? sl.value : 25);
-          co.textContent = 'Continue to secure checkout \u00b7 $' + (plan ? plan.amount : 25);
+          const amt = plan ? plan.amount : 25;
+          if (playPaid) {
+            const ok = promotePlayAmounts().indexOf(amt) !== -1;
+            co.textContent = ok ? ('Buy with Google Play \u00b7 ' + promotePlayPriceText(amt)) : 'Not available in the app right now';
+          } else co.textContent = 'Continue to secure checkout \u00b7 $' + amt;
         }
       }
     }
@@ -49335,13 +49363,38 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       const lo = document.getElementById('promote-amount-min'), hi = document.getElementById('promote-amount-max');
       if (lo) lo.textContent = promoteMoney(A[0][0]);
       if (hi) hi.textContent = promoteMoney(A[A.length - 1][0]);
+      // In the Android app (paid), the four presets are the fixed Google Play amounts and the slider is hidden.
+      const play = promotePlayPaid();
+      const playAmts = play ? promotePlayAmounts() : [];
+      if (slider) slider.classList.toggle('hidden', play);
+      const range = lo && lo.parentElement;
+      if (range) range.classList.toggle('hidden', play);
       ['btn-promote-preset-5', 'btn-promote-preset-25', 'btn-promote-preset-100', 'btn-promote-preset-500'].forEach(function (id, i) {
         const b = document.getElementById(id);
-        if (b && A[i]) { b.setAttribute('data-amount', String(A[i][0])); b.textContent = promoteMoney(A[i][0]); }
+        if (!b) return;
+        if (play) {
+          const amt = PROMOTE_PLAY_AMOUNTS[i];
+          const ok = playAmts.indexOf(amt) !== -1;
+          b.setAttribute('data-amount', String(amt));
+          b.textContent = promoteMoney(amt);
+          b.disabled = !ok;
+          b.classList.toggle('opacity-40', !ok);
+          if (!ok) b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled');
+          return;
+        }
+        b.disabled = false;
+        b.classList.remove('opacity-40');
+        b.removeAttribute('aria-disabled');
+        if (A[i]) { b.setAttribute('data-amount', String(A[i][0])); b.textContent = promoteMoney(A[i][0]); }
       });
       const lock = document.getElementById('promote-cta-locked');
       if (lock) lock.textContent = 'A button to your link is included at ' + promoteMoney(A[2][0]) + ' and up.';
     }
+    window.repaintPromoteForPlay = function () {
+      paintPromoteBounds();
+      const modal = document.getElementById('modal-promote');
+      if (modal && !modal.classList.contains('hidden')) { const sl = document.getElementById('promote-amount-slider'); setPromoteAmount(sl ? sl.value : _promoteAnchors[1][0]); }
+    };
     function promoteDurationLabel(h) {
       if (h < 48) return h + ' hours';
       const d = Math.round(h / 24);
@@ -49546,8 +49599,13 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       });
       loadPromoteFreeStatus(false).then(function () {
         if (modal.classList.contains('hidden')) return;
+        // Free status decides app mode (slider + free vs fixed Google Play amounts).
+        if (promotePlayBilling()) { paintPromoteBounds(); const sl = document.getElementById('promote-amount-slider'); setPromoteAmount(sl ? sl.value : _promoteAnchors[1][0]); }
         paintPromoteCheckoutCopy();
       });
+      if (promotePlayBilling()) {
+        try { window.pixlyNative.billing.loadPromoteProducts(false); } catch (e) {}
+      }
       return true;
     }
     window.openPromoteModal = openPromoteModal;
@@ -49558,7 +49616,12 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
     }
     window.closePromoteModal = closePromoteModal;
     function setPromoteAmount(amount) {
-      const a = Math.min(promoteMax(), Math.max(promoteMin(), Math.round(Number(amount) || promoteMin())));
+      let a = Math.min(promoteMax(), Math.max(promoteMin(), Math.round(Number(amount) || promoteMin())));
+      if (promotePlayPaid()) {
+        // Only the fixed Google Play amounts can be bought in the app: use the closest one that is available.
+        const opts = promotePlayAmounts();
+        if (opts.length) a = opts.reduce(function (best, x) { return Math.abs(x - a) < Math.abs(best - a) ? x : best; }, opts[0]);
+      }
       const slider = document.getElementById('promote-amount-slider');
       if (slider && String(slider.value) !== String(a)) slider.value = String(a);
       paintPromotePlan(a);
@@ -49608,8 +49671,56 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       not_public: 'Only public posts can be promoted. You weren\'t charged.',
       already_promoted: 'This is already being promoted. Open Insights to see how it\'s doing.',
       not_found: 'We couldn\'t find this post yet. Wait a moment and try again. You weren\'t charged.',
-      rate_limited: 'Too many tries. Wait a few minutes and try again. You weren\'t charged.'
+      rate_limited: 'Too many tries. Wait a few minutes and try again. You weren\'t charged.',
+      use_play: 'In the app, Promote is paid with Google Play. Check the details and try again. You weren\'t charged.'
     };
+    // Accounts on the admin's free list: the Worker started the promotion directly (no Stripe, no Google Play, no charge).
+    function promoteStartedLocally(tgt, plan, used, toastMsg) {
+      const u = (used && typeof used === 'object') ? used : plan;
+      ingestPromotionDoc(tgt.kind, tgt.id, {
+        author: promoMe(),
+        isPromoted: true,
+        promotedUntil: Date.now() + (Number(u.durationHours) || plan.durationHours) * 3600000,
+        targetImpressions: Number(u.targetImpressions) || plan.targetImpressions,
+        promotedImpressionsCount: 0,
+        promotionTier: u.tier || plan.tier,
+        promotedAt: Date.now()
+      });
+      if (typeof paintPromoteButton === 'function') paintPromoteButton(tgt.kind, tgt.id, true);
+      closePromoteModal();
+      if (typeof showToast === 'function') showToast(toastMsg);
+      setTimeout(function () { loadPixlyPromotions(true); }, 1500);
+    }
+    // Android app, paid: Google Play purchase through window.pixlyNative.billing.buyPromote (Worker-verified).
+    async function startPromotePlayPurchase(tgt, plan, ctaLabel, ctaUrl, done) {
+      const billing = window.pixlyNative && window.pixlyNative.billing;
+      if (promotePlayAmounts().indexOf(plan.amount) === -1) return done('This amount isn\'t available in the app right now. Pick another amount. You weren\'t charged.');
+      let r;
+      try {
+        r = await billing.buyPromote({ username: promoMe(), kind: tgt.kind, id: tgt.id, amount: plan.amount, ctaLabel: ctaLabel, ctaUrl: ctaUrl,
+          expect: { durationHours: plan.durationHours, targetImpressions: plan.targetImpressions } });
+      } catch (e) { r = { status: 'error' }; }
+      const st = (r && r.status) || 'error';
+      if (st === 'free' || st === 'promoted') {
+        _promoteCheckoutBusy = false;
+        const btn = document.getElementById('btn-promote-checkout');
+        if (btn) btn.disabled = false;
+        paintPromotePlan(plan.amount);
+        promoteStartedLocally(tgt, plan, r.plan, st === 'free' ? 'Promotion started. No charge: this account promotes for free.'
+          : (r.extended ? 'Paid with Google Play. Added to the promotion already running.' : 'Promotion started. Paid with Google Play.'));
+        return true;
+      }
+      if (st === 'refused' && r.error === 'plan_changed') {
+        done('Prices were just updated. Check the new details and try again. You weren\'t charged.');
+        loadPromoteTiers(true).then(function () { setPromoteAmount(plan.amount); });
+        return false;
+      }
+      if (st === 'refused' && PROMOTE_ERRORS[r.error]) return done(PROMOTE_ERRORS[r.error]);
+      let msg = '';
+      try { msg = billing.promoteMessage(r); } catch (e) { msg = ''; }
+      if (st === 'not_started' || st === 'finished_earlier') setTimeout(function () { loadPixlyPromotions(true); }, 1500);
+      return done(msg || 'Checkout isn\'t available right now. You weren\'t charged. Please try again later.');
+    }
     async function startPromoteCheckout() {
       if (typeof privilegedActionBlocked === 'function' && privilegedActionBlocked('promote')) return false;
       const tgt = window._promoteTarget;
@@ -49630,8 +49741,9 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
         if (ctaUrl && !/^https:\/\/[^\s"'<>]+\.[^\s"'<>]+$/.test(ctaUrl)) { promoteError('The button link must start with https://'); return false; }
       }
       const btn = document.getElementById('btn-promote-checkout');
+      const inApp = promotePlayBilling();
       _promoteCheckoutBusy = true;
-      if (btn) { btn.disabled = true; btn.textContent = isPromoteFreeListed() ? 'Starting promotion\u2026' : 'Opening secure checkout\u2026'; }
+      if (btn) { btn.disabled = true; btn.textContent = isPromoteFreeListed() ? 'Starting promotion\u2026' : (inApp ? 'Opening Google Play\u2026' : 'Opening secure checkout\u2026'); }
       const done = (msg) => {
         _promoteCheckoutBusy = false;
         if (btn) btn.disabled = false;
@@ -49649,13 +49761,18 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
         try { idToken = await window.__pixlyPromoteIdToken(); } catch (e) { idToken = ''; }
       }
       if (!idToken) return done(PROMOTE_ERRORS.sign_in_required);
+      // Android app, not on the free list: Google Play, never Stripe.
+      if (inApp && !isPromoteFreeListed()) return startPromotePlayPurchase(tgt, plan, ctaLabel, ctaUrl, done);
       let data = null;
       try {
+        const payload = { username: promoMe(), kind: tgt.kind, id: tgt.id, amount: plan.amount, ctaLabel: ctaLabel, ctaUrl: ctaUrl, idToken: idToken,
+          expect: { durationHours: plan.durationHours, targetImpressions: plan.targetImpressions } };
+        // The app tells the Worker never to make a Stripe session (a paying account gets use_play instead).
+        if (inApp) payload.channel = 'play';
         const res = await fetch(PIXLYNOTE_API_ENDPOINT + '/promote/checkout', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username: promoMe(), kind: tgt.kind, id: tgt.id, amount: plan.amount, ctaLabel: ctaLabel, ctaUrl: ctaUrl, idToken: idToken,
-            expect: { durationHours: plan.durationHours, targetImpressions: plan.targetImpressions } })
+          body: JSON.stringify(payload)
         });
         data = await res.json().catch(() => null);
       } catch (e) { data = null; }
@@ -49664,21 +49781,15 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
         _promoteCheckoutBusy = false;
         if (btn) btn.disabled = false;
         paintPromotePlan(plan.amount);
-        const used = (data.plan && typeof data.plan === 'object') ? data.plan : plan;
-        ingestPromotionDoc(tgt.kind, tgt.id, {
-          author: promoMe(),
-          isPromoted: true,
-          promotedUntil: Date.now() + (Number(used.durationHours) || plan.durationHours) * 3600000,
-          targetImpressions: Number(used.targetImpressions) || plan.targetImpressions,
-          promotedImpressionsCount: 0,
-          promotionTier: used.tier || plan.tier,
-          promotedAt: Date.now()
-        });
-        if (typeof paintPromoteButton === 'function') paintPromoteButton(tgt.kind, tgt.id, true);
-        closePromoteModal();
-        if (typeof showToast === 'function') showToast('Promotion started. No charge: this account promotes for free.');
-        setTimeout(function () { loadPixlyPromotions(true); }, 1500);
+        promoteStartedLocally(tgt, plan, data.plan, 'Promotion started. No charge: this account promotes for free.');
         return true;
+      }
+      if (inApp) {
+        // Never open Stripe inside the Android app. If the account just left the free list, switch to Google Play.
+        _promoteFree = false; _promoteFreeAt = 0;
+        loadPromoteFreeStatus(true).then(function () { paintPromoteBounds(); setPromoteAmount(plan.amount); });
+        const code = data && data.error;
+        return done(code && code !== 'use_play' && PROMOTE_ERRORS[code] ? PROMOTE_ERRORS[code] : PROMOTE_ERRORS.use_play);
       }
       if (data && data.error === 'plan_changed') {
         done('Prices were just updated. Check the new details and try again. You weren\'t charged.');
@@ -53802,12 +53913,22 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       syncButtons();
       var b = plugin('PixlyBilling');
       if (b && b.getProducts) b.getProducts().then(function (r) { if (r && r.status === 'ok') setPrices(r.products); }).catch(function () {});
+      if (promoteActive()) loadPromoteProducts(false);
       if (b && b.addListener) {
         try {
           b.addListener('purchasesUpdated', function (ev) {
             var acct = account();
             if (!acct || !ev) return;
-            (ev.purchases || []).forEach(function (p) { verifyPurchase(acct, p).then(function (out) { if (out === 'active') toast('Your Google Play purchase is confirmed \u2713'); }); });
+            (ev.purchases || []).forEach(function (p) {
+              if (p && PROMOTE_AMOUNT_OF[p.productId]) {
+                var u = buyer();
+                if (u) verifyPromote(u, p).then(function (v) {
+                  if (v.out === 'promoted') { toast('Your Google Play Promote purchase is confirmed. Promotion started \u2713'); try { if (typeof loadPixlyPromotions === 'function') loadPixlyPromotions(true); } catch (e) {} }
+                });
+                return;
+              }
+              verifyPurchase(acct, p).then(function (out) { if (out === 'active') toast('Your Google Play purchase is confirmed \u2713'); });
+            });
           });
         } catch (e) {}
       }
@@ -53842,13 +53963,190 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       started = true;
       setTimeout(function () {
         recheckIfDue().catch(function () {});
-        if (active()) restore(true).catch(function () {});
+        if (active()) restore(true).catch(function () {}).then(function () { if (promoteActive()) return restorePromote(true); }).catch(function () {});
       }, 1500);
+    }
+
+
+    // ------------------------------------------------------------------ Promote with Google Play (app only, 1.0.10)
+    // Paid Promote in the Android app is a Google Play one-time purchase of one of four fixed prices. The Worker
+    // prepares a server-side order first (same checks as Stripe checkout; free-list accounts start for free there),
+    // Play charges, and the Worker verifies the token with Google, starts the promotion and consumes the purchase.
+    // The page never marks anything promoted on its own. The website never runs any of this (no plugin).
+    var PROMOTE_PRODUCT_OF = { 5: 'promote_5', 25: 'promote_25', 100: 'promote_100', 500: 'promote_500' };
+    var PROMOTE_AMOUNT_OF = { promote_5: 5, promote_25: 25, promote_100: 100, promote_500: 500 };
+    var PROMOTE_PENDING_KEY = 'pixly_play_promote_pending';   // [{ token, productId, uid, at }] verified later
+    var promoteBusy = false;
+    var promoteProducts = { loaded: false, at: 0, byId: {} };   // productId -> { price, available }
+    var PMSG = {
+      canceled: "Purchase canceled. You weren't charged.",
+      not_found: "This Promote amount isn't available in Google Play yet. You weren't charged.",
+      unavailable: "Google Play billing isn't available on this phone. You weren't charged.",
+      network: "Couldn't reach Google Play. Check your connection and try again. You weren't charged.",
+      busy: 'A purchase is already open. Finish or close it first.',
+      error: "Google Play couldn't start the purchase. You weren't charged.",
+      signin: "Please sign in again, then try Promote. You weren't charged.",
+      pending: 'Your payment is pending. Your promotion starts as soon as Google Play confirms it.',
+      verify_failed: "We couldn't confirm your Google Play purchase yet. We'll try again the next time you open Pixlynote. If it can't be confirmed, Google refunds it automatically.",
+      other_account: 'This Google Play purchase belongs to a different Pixlynote account.',
+      finished_earlier: 'An earlier Google Play Promote purchase was just finished. Check your promotions, then try again.',
+      not_started: "Payment received, but the promotion couldn't start because the post changed (deleted, made private, or no longer public). It's listed in your Billing History.",
+      play_unavailable: "Google Play payments for Promote aren't available right now. You weren't charged. Please try again later.",
+      product_unavailable: "This amount isn't available right now. Pick another amount. You weren't charged."
+    };
+    function promoteActive() {
+      if (!isNative()) return false;
+      var b = plugin('PixlyBilling');
+      return !!(b && typeof b.purchasePromote === 'function');
+    }
+    // The signed-in Firebase user who pays (the owner, or a delegate with the promote grant buying for the owner).
+    function buyer() {
+      var fb = window.firebase;
+      var u = fb && fb.auth && fb.auth.currentUser;
+      if (!u || u.isAnonymous || !u.uid) return null;
+      if (!(window.state && state.isLoggedIn)) return null;
+      return u;
+    }
+    function queuePromote(p, uid) {
+      var list = (readJson(PROMOTE_PENDING_KEY) || []).filter(function (x) { return x && x.token !== p.purchaseToken; });
+      list.push({ token: p.purchaseToken, productId: p.productId, uid: uid, at: Date.now() });
+      writeJson(PROMOTE_PENDING_KEY, list.slice(-10));
+    }
+    function dropPromote(token) {
+      var list = (readJson(PROMOTE_PENDING_KEY) || []).filter(function (x) { return x && x.token !== token; });
+      writeJson(PROMOTE_PENDING_KEY, list.length ? list : null);
+    }
+    function loadPromoteProducts(force) {
+      var b = plugin('PixlyBilling');
+      if (!b || typeof b.getPromoteProducts !== 'function') return Promise.resolve(promoteProducts);
+      if (!force && promoteProducts.loaded && Date.now() - promoteProducts.at < 10 * 60 * 1000) return Promise.resolve(promoteProducts);
+      return b.getPromoteProducts().then(function (r) {
+        if (r && r.status === 'ok') {
+          var by = {};
+          (r.products || []).forEach(function (p) { if (p && PROMOTE_AMOUNT_OF[p.productId]) by[p.productId] = { price: p.available ? String(p.price || '') : '', available: !!p.available }; });
+          (r.notFound || []).forEach(function (id) { if (PROMOTE_AMOUNT_OF[id]) by[id] = { price: '', available: false }; });
+          promoteProducts = { loaded: true, at: Date.now(), byId: by };
+          try { if (typeof window.repaintPromoteForPlay === 'function') window.repaintPromoteForPlay(); } catch (e) {}
+        }
+        return promoteProducts;
+      }).catch(function () { return promoteProducts; });
+    }
+    // Play's price text for a fixed amount ("$25.00", or the local currency), '' until Play answered.
+    function promotePrice(amount) {
+      var id = PROMOTE_PRODUCT_OF[amount];
+      var p = id && promoteProducts.byId[id];
+      return p && p.available ? p.price : '';
+    }
+    // false only when Play said this product doesn't exist / has no price (not created in Play Console yet).
+    function promoteAmountAvailable(amount) {
+      var id = PROMOTE_PRODUCT_OF[amount];
+      if (!id) return false;
+      var p = promoteProducts.byId[id];
+      return !(promoteProducts.loaded && p && p.available === false);
+    }
+
+    // Verifies one Promote purchase with the Worker.
+    // Returns { out: 'promoted' | 'not_started' | 'pending' | 'other_account' | 'refused' | 'failed', ... }.
+    async function verifyPromote(user, p) {
+      var b = plugin('PixlyBilling');
+      if (!p || !p.purchaseToken || !PROMOTE_AMOUNT_OF[p.productId]) return { out: 'failed' };
+      if (p.purchaseState === 'pending') return { out: 'pending' };
+      var tok = ''; try { tok = await user.getIdToken(); } catch (e) { tok = ''; }
+      if (!tok) { queuePromote(p, user.uid); return { out: 'failed' }; }
+      var r = await post('/promote/play/verify', { idToken: tok, productId: p.productId, purchaseToken: p.purchaseToken });
+      var d = r.data || {};
+      window._pixlyPlayLastPromoteVerify = { status: r.status, error: d.error || '', promoted: d.promoted === true, consumed: d.consumed === true };
+      if (r.status === 403 && d.error === 'account_mismatch') { dropPromote(p.purchaseToken); return { out: 'other_account' }; }
+      if (r.status === 200 && d.ok === true && d.pending) return { out: 'pending' };
+      if (r.status !== 200 || d.ok !== true) {
+        // Google or the Worker said this purchase can never be applied (canceled, no order, already used...):
+        // stop retrying. Unconsumed purchases are refunded by Google. Anything else (down, network) retries later.
+        if (r.status === 404 || r.status === 409 || r.status === 422) { dropPromote(p.purchaseToken); return { out: 'refused', error: d.error || '' }; }
+        queuePromote(p, user.uid);
+        return { out: 'failed', error: d.error || '' };
+      }
+      dropPromote(p.purchaseToken);
+      // Fallback consume only after the Worker started (or recorded) the promotion.
+      if (d.consumed === false && b && typeof b.consume === 'function') { try { await b.consume({ purchaseToken: p.purchaseToken }); } catch (e) {} }
+      return { out: d.promoted ? 'promoted' : 'not_started', extended: d.extended === true, key: d.key || '', plan: d.plan || null };
+    }
+
+    // o: { username, kind, id, amount, ctaLabel, ctaUrl, expect }. Resolves { status, ... } for the Promote modal.
+    async function buyPromote(o) {
+      if (promoteBusy || busy) return { status: 'busy' };
+      var b = plugin('PixlyBilling');
+      if (!b || typeof b.purchasePromote !== 'function') return { status: 'unavailable' };
+      var user = buyer();
+      if (!user || !o || !o.username) return { status: 'signin' };
+      var productId = PROMOTE_PRODUCT_OF[Number(o.amount)];
+      if (!productId) return { status: 'refused', error: 'product_unavailable' };
+      promoteBusy = true;
+      try {
+        var tok = ''; try { tok = await user.getIdToken(); } catch (e) { tok = ''; }
+        if (!tok) return { status: 'signin' };
+        var prep = await post('/promote/play/prepare', { username: o.username, idToken: tok, kind: o.kind, id: o.id, productId: productId,
+          ctaLabel: o.ctaLabel || '', ctaUrl: o.ctaUrl || '', expect: o.expect || null });
+        var d = prep.data || {};
+        if (prep.status === 200 && d.ok === true && d.free === true) return { status: 'free', plan: d.plan || null };
+        if (prep.status !== 200 || d.ok !== true || !/^[a-f0-9]{24}$/.test(String(d.orderId || ''))) {
+          return { status: 'refused', error: d.error || (prep.status ? 'error' : 'network'), plan: d.plan || null };
+        }
+        var accountId = await sha256Hex(user.uid);
+        var res;
+        try { res = await b.purchasePromote({ productId: productId, accountId: accountId, orderId: d.orderId }); }
+        catch (e) { res = { status: 'error' }; }
+        var st = (res && res.status) || 'error';
+        if (st === 'purchased' || st === 'pending' || st === 'already_owned') {
+          var mine = ((res && res.purchases) || []).filter(function (p) { return p && p.productId === productId; });
+          if (!mine.length) return { status: st === 'pending' ? 'pending' : 'error' };
+          var outs = [];
+          for (var i = 0; i < mine.length; i++) outs.push(await verifyPromote(user, mine[i]));
+          // An earlier purchase of this amount that was never finished blocks a new one: it was just finished (for its
+          // own post); ask the person to look and try again.
+          if (st === 'already_owned') return { status: outs.some(function (x) { return x.out === 'promoted' || x.out === 'not_started'; }) ? 'finished_earlier' : (outs[0].out === 'failed' ? 'failed' : outs[0].out) };
+          var v = outs[0];
+          if (v.out === 'promoted') return { status: 'promoted', extended: v.extended, plan: v.plan || d.plan };
+          return { status: v.out, error: v.error || '' };
+        }
+        return { status: st };
+      } finally { promoteBusy = false; }
+    }
+    function promoteMessage(r) {
+      if (!r) return PMSG.error;
+      if (r.status === 'refused') return PMSG[r.error] || '';
+      if (r.status === 'failed') return PMSG.verify_failed;
+      return PMSG[r.status] || PMSG.error;
+    }
+
+    // Unfinished Promote purchases of this Google account (paid, never confirmed: app closed, Worker down).
+    async function restorePromote(silent) {
+      var b = plugin('PixlyBilling');
+      if (!b || typeof b.queryPromotePurchases !== 'function') return 'unavailable';
+      var user = buyer();
+      if (!user) return 'signin';
+      var res;
+      try { res = await b.queryPromotePurchases(); } catch (e) { res = { status: 'error' }; }
+      var list = (res && res.status === 'ok' ? (res.purchases || []) : []).filter(function (p) { return p && PROMOTE_AMOUNT_OF[p.productId]; });
+      (readJson(PROMOTE_PENDING_KEY) || []).forEach(function (x) {
+        if (x && x.uid === user.uid && !list.some(function (p) { return p.purchaseToken === x.token; })) list.push({ productId: x.productId, purchaseToken: x.token, purchaseState: 'purchased' });
+      });
+      if (!list.length) return 'none';
+      var started = 0;
+      for (var i = 0; i < list.length; i++) { var v = await verifyPromote(user, list[i]); if (v.out === 'promoted') started++; }
+      if (started) {
+        if (!silent || started) toast('Your Google Play Promote purchase is confirmed. Promotion started \u2713');
+        try { if (typeof loadPixlyPromotions === 'function') loadPixlyPromotions(true); } catch (e) {}
+      }
+      return started ? 'promoted' : 'checked';
     }
 
     window.pixlyNative.billing = {
       active: active, buy: buy, restore: restore, recheck: recheckIfDue, sync: syncButtons, products: PRODUCTS,
-      _pendingKey: PENDING_KEY, _recheckKey: RECHECK_KEY, _msg: MSG, _reset: function () { started = false; busy = false; }
+      promoteActive: promoteActive, buyPromote: buyPromote, restorePromote: restorePromote, promoteMessage: promoteMessage,
+      loadPromoteProducts: loadPromoteProducts, promotePrice: promotePrice, promoteAmountAvailable: promoteAmountAvailable,
+      promoteAmounts: [5, 25, 100, 500], promoteProductOf: PROMOTE_PRODUCT_OF,
+      _pendingKey: PENDING_KEY, _promotePendingKey: PROMOTE_PENDING_KEY, _recheckKey: RECHECK_KEY, _msg: MSG, _promoteMsg: PMSG,
+      _reset: function () { started = false; busy = false; promoteBusy = false; promoteProducts = { loaded: false, at: 0, byId: {} }; }
     };
     var poll = setInterval(function () { startWhenSignedIn(); if (started) clearInterval(poll); }, 3000);
     window.pixlyNative.billing._poll = poll;

@@ -55,4 +55,42 @@ public class PixlyBillingLogicTest {
         assertEquals("error", PixlyBillingLogic.statusFor(5));
         assertEquals("error", PixlyBillingLogic.statusFor(6));
     }
+
+    @Test
+    public void onlyTheFourPromoteProductsAreOneTimeProducts() {
+        assertTrue(PixlyBillingLogic.isPromoteProduct("promote_5"));
+        assertTrue(PixlyBillingLogic.isPromoteProduct("promote_25"));
+        assertTrue(PixlyBillingLogic.isPromoteProduct("promote_100"));
+        assertTrue(PixlyBillingLogic.isPromoteProduct("promote_500"));
+        assertFalse(PixlyBillingLogic.isPromoteProduct("promote_50"));
+        assertFalse(PixlyBillingLogic.isPromoteProduct("pixlynote_plus"));
+        assertFalse(PixlyBillingLogic.isPromoteProduct(null));
+        // Promote products are not subscriptions, and subscriptions are not Promote products.
+        assertFalse(PixlyBillingLogic.isAllowedProduct("promote_25"));
+        assertNull(PixlyBillingLogic.basePlanFor("promote_25"));
+        assertTrue(PixlyBillingLogic.isOurProduct("promote_25"));
+        assertTrue(PixlyBillingLogic.isOurProduct("pixlynote_business_plus"));
+        assertFalse(PixlyBillingLogic.isOurProduct("android.test.purchased"));
+    }
+
+    @Test
+    public void promoteOrderIdIs24LowercaseHex() {
+        assertTrue(PixlyBillingLogic.isValidOrderId("0123456789abcdef01234567"));
+        assertFalse(PixlyBillingLogic.isValidOrderId("0123456789ABCDEF01234567"));
+        assertFalse(PixlyBillingLogic.isValidOrderId("0123456789abcdef0123456"));
+        assertFalse(PixlyBillingLogic.isValidOrderId("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"));
+        assertFalse(PixlyBillingLogic.isValidOrderId(null));
+    }
+
+    @Test
+    public void picksThePlainOneTimePurchaseOptionOnly() {
+        java.util.List<PixlyBillingLogic.OneTimeOffer> offers = Arrays.asList(
+            new PixlyBillingLogic.OneTimeOffer("launch-10-off", "tok-discount", false),
+            new PixlyBillingLogic.OneTimeOffer(null, "tok-preorder", true),
+            new PixlyBillingLogic.OneTimeOffer(null, "tok-plain", false));
+        assertEquals(2, PixlyBillingLogic.pickOneTimeOffer(offers));
+        assertEquals(-1, PixlyBillingLogic.pickOneTimeOffer(Arrays.asList(new PixlyBillingLogic.OneTimeOffer("x", "t", false))));
+        assertEquals(-1, PixlyBillingLogic.pickOneTimeOffer(Collections.emptyList()));
+        assertEquals(-1, PixlyBillingLogic.pickOneTimeOffer(null));
+    }
 }
