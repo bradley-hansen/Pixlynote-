@@ -5233,7 +5233,7 @@
       <!-- VIEW 3: ACCOUNT INFO -->
       <div id="ac-view-billing-history" class="hidden flex-1 overflow-y-auto p-3.5 space-y-3">
         <div class="flex items-center justify-between">
-          <p class="text-[11px] text-neutral-500 leading-snug pr-2">Purchases made with this account. Payments are processed by Stripe.</p>
+          <p class="text-[11px] text-neutral-500 leading-snug pr-2">Purchases made with this account. Payments are processed by Google Play in the Android app and by Stripe on the website.</p>
           <button type="button" id="btn-billing-history-refresh" aria-label="Refresh history" class="flex-shrink-0 text-[11px] font-semibold text-violet-600 px-2.5 py-1 rounded-full border border-violet-200 hover:bg-violet-50">Refresh</button>
         </div>
         <div id="billing-history-status" class="hidden text-xs text-neutral-500 text-center py-6 px-4 rounded-2xl border border-dashed border-neutral-200 bg-neutral-50"></div>
@@ -49533,10 +49533,18 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
     // Free-list wording (t1948u): the list itself is admin-only in Firestore, so the client
     // asks the Worker (same promoteIsExempt check used to skip Stripe). Tests may set
     // window.__pixlyPromoteFree. Fail soft to paid wording if the lookup is unavailable.
-    let _promoteFree = false, _promoteFreeAt = 0, _promoteCheckoutBusy = false;
+    // The answer belongs to the username it was fetched for (_promoteFreeFor). After an account switch it is never
+    // reused: the new account is unknown until its own answer arrives.
+    let _promoteFree = false, _promoteFreeAt = 0, _promoteFreeFor = '', _promoteFreeLoading = 0, _promoteFreeInflight = null, _promoteFreeWaiting = false, _promoteCheckoutBusy = false;
+    function promoteFreeKnown() {
+      if (window.__PIXLY_REGRESSION === true && typeof window.__pixlyPromoteFree === 'boolean') return true;
+      const me = promoMe();
+      return !!me && _promoteFreeFor === me && _promoteFreeAt > 0;
+    }
+    function resetPromoteFreeStatus() { _promoteFree = false; _promoteFreeAt = 0; _promoteFreeFor = ''; }
     function isPromoteFreeListed() {
       if (window.__PIXLY_REGRESSION === true && typeof window.__pixlyPromoteFree === 'boolean') return window.__pixlyPromoteFree;
-      return _promoteFree === true;
+      return _promoteFree === true && _promoteFreeFor !== '' && _promoteFreeFor === promoMe();
     }
     window.isPromoteFreeListed = isPromoteFreeListed;
     // Android app (1.0.10): paid Promote is a Google Play purchase of one of four fixed amounts (the PixlyBilling
@@ -49566,10 +49574,12 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       const free = isPromoteFreeListed();
       const playPaid = !free && promotePlayBilling();
       const note = document.getElementById('promote-pay-note');
+      const checking = _promoteFreeLoading > 0 && !promoteFreeKnown() && !!promoMe();
       if (note) note.textContent = free ? 'Free \u2014 you won\'t be charged.' : (playPaid ? 'Payment is handled by Google Play.' : 'Payment is handled by Stripe.');
       const co = document.getElementById('btn-promote-checkout');
       if (co && !_promoteCheckoutBusy) {
-        if (free) co.textContent = 'Promote for free';
+        if (checking) co.textContent = 'Checking\u2026';
+        else if (free) co.textContent = 'Promote for free';
         else {
           const sl = document.getElementById('promote-amount-slider');
           const plan = promotePlan(sl ? sl.value : 25);
@@ -49583,14 +49593,25 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
     }
     window.paintPromoteCheckoutCopy = paintPromoteCheckoutCopy;
     async function loadPromoteFreeStatus(force) {
-      if (!force && _promoteFreeAt && Date.now() - _promoteFreeAt < 60000) return isPromoteFreeListed();
+      _promoteFreeLoading++;
+      const p = loadPromoteFreeStatusInner(force);
+      _promoteFreeInflight = p;
+      try { return await p; } finally { _promoteFreeLoading--; if (_promoteFreeInflight === p) _promoteFreeInflight = null; }
+    }
+    async function loadPromoteFreeStatusInner(force) {
+      const me = promoMe();
+      if (!force && me && _promoteFreeFor === me && _promoteFreeAt && Date.now() - _promoteFreeAt < 60000) return isPromoteFreeListed();
       if (window.__PIXLY_REGRESSION === true && typeof window.__pixlyPromoteFree === 'boolean') {
         _promoteFree = window.__pixlyPromoteFree;
         _promoteFreeAt = Date.now();
+        _promoteFreeFor = me;
         return _promoteFree;
       }
-      const me = promoMe();
-      if (!me) { _promoteFree = false; _promoteFreeAt = Date.now(); return false; }
+      // Signed out: nothing to remember, and nothing from a previous account.
+      if (!me) { resetPromoteFreeStatus(); return false; }
+      // Only a definite answer from the Worker for THIS username is remembered. A missing token, a network error or a
+      // refusal (for example the sign-in token still belonging to the previous account mid-switch) is not cached, so
+      // the next open asks again instead of showing the wrong layout for up to a minute.
       let idToken = '';
       try {
         const fb = window.firebase;
@@ -49600,17 +49621,29 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       if (!idToken && window.__PIXLY_REGRESSION === true && typeof window.__pixlyPromoteIdToken === 'function') {
         try { idToken = await window.__pixlyPromoteIdToken(); } catch (e) { idToken = ''; }
       }
-      if (!idToken) { _promoteFree = false; _promoteFreeAt = Date.now(); return false; }
+      if (promoMe() !== me) return isPromoteFreeListed();
+      if (!idToken) { if (_promoteFreeFor !== me) resetPromoteFreeStatus(); return false; }
+      let free = null;
+      // The buy button waits for this answer on a first open, so a hung connection must not hold it forever.
+      let abortTimer = null, ctrl = null;
+      try { if (typeof AbortController === 'function') { ctrl = new AbortController(); abortTimer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, 8000); } } catch (e) { ctrl = null; }
       try {
         const res = await fetch(PIXLYNOTE_API_ENDPOINT + '/promote/eligibility', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username: me, idToken: idToken })
+          body: JSON.stringify({ username: me, idToken: idToken }),
+          signal: ctrl ? ctrl.signal : undefined
         });
         const data = await res.json().catch(() => null);
-        _promoteFree = !!(data && data.ok === true && data.free === true);
-      } catch (e) { _promoteFree = false; }
+        if (data && data.ok === true) free = data.free === true;
+      } catch (e) { free = null; }
+      if (abortTimer) clearTimeout(abortTimer);
+      // The account changed while the answer was on its way: it belongs to the old account, so drop it.
+      if (promoMe() !== me) return isPromoteFreeListed();
+      if (free === null) { if (_promoteFreeFor !== me) resetPromoteFreeStatus(); return false; }
+      _promoteFree = free;
       _promoteFreeAt = Date.now();
+      _promoteFreeFor = me;
       return _promoteFree;
     }
     window.loadPromoteFreeStatus = loadPromoteFreeStatus;
@@ -49842,6 +49875,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       const url = document.getElementById('promote-cta-url');
       if (lab) lab.value = '';
       if (url) url.value = '';
+      const freeP = loadPromoteFreeStatus(false);
       paintPromoteBounds();
       setPromoteAmount(_promoteAnchors[1][0]);
       const co = document.getElementById('btn-promote-checkout');
@@ -49856,7 +49890,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
         const sl = document.getElementById('promote-amount-slider');
         setPromoteAmount(sl ? sl.value : _promoteAnchors[1][0]);
       });
-      loadPromoteFreeStatus(false).then(function () {
+      freeP.then(function () {
         if (modal.classList.contains('hidden')) return;
         // Free status decides app mode (slider + free vs fixed Google Play amounts).
         if (promotePlayBilling()) { paintPromoteBounds(); const sl = document.getElementById('promote-amount-slider'); setPromoteAmount(sl ? sl.value : _promoteAnchors[1][0]); }
@@ -49987,6 +50021,18 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       const item = promoteItemFor(tgt.kind, tgt.id);
       const blocked = promoteBlockReason(tgt.kind, item);
       if (blocked) { promoteError(blocked); return false; }
+      // Tapped before this account's free-list answer arrived (first open after a switch): the button stays tappable,
+      // the tap just waits for that one answer (it is cut off after 8 s, so it can never hold the button) and then
+      // goes on with the right layout (free, Google Play or Stripe). No answer = the same paid fallback as before.
+      if (_promoteFreeInflight && !promoteFreeKnown()) {
+        if (_promoteFreeWaiting) return false;
+        _promoteFreeWaiting = true;
+        try { await _promoteFreeInflight; } catch (e) {}
+        _promoteFreeWaiting = false;
+        if (!window._promoteTarget || window._promoteTarget !== tgt) return false;
+        const m = document.getElementById('modal-promote');
+        if (m && m.classList.contains('hidden')) return false;
+      }
       const slider = document.getElementById('promote-amount-slider');
       const plan = promotePlan(slider ? slider.value : 25);
       if (!plan) { promoteError('Pick an amount from ' + promoteMoney(promoteMin()) + ' to ' + promoteMoney(promoteMax()) + '.'); return false; }
@@ -50045,7 +50091,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       }
       if (inApp) {
         // Never open Stripe inside the Android app. If the account just left the free list, switch to Google Play.
-        _promoteFree = false; _promoteFreeAt = 0;
+        resetPromoteFreeStatus();
         loadPromoteFreeStatus(true).then(function () { paintPromoteBounds(); setPromoteAmount(plan.amount); });
         const code = data && data.error;
         return done(code && code !== 'use_play' && PROMOTE_ERRORS[code] ? PROMOTE_ERRORS[code] : PROMOTE_ERRORS.use_play);
