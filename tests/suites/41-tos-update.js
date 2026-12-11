@@ -20,7 +20,7 @@ const HEADINGS = [
   '11. CHANGES TO THESE TERMS'
 ];
 
-const SECTION_2_AGE = 'You must be at least 13 years old to use Pixlynote.';
+const SECTION_2_AGE = 'You must be at least 13 years old (or 16 where the law requires it) to use Pixlynote or create an account. You are responsible for safeguarding your credentials and for all activities that occur under your username.';
 const SECTION_3_P1 = 'You may not post, upload, generate, or share non-consensual intimate or sexualized images of real people, whether the images are real photographs or AI-generated or AI-edited. Sexual content involving minors is strictly prohibited, including any real, fictional, or AI-generated depiction.';
 const SECTION_3_P2 = 'The Community Guidelines are incorporated into these Terms and are binding on you.';
 const SECTION_3_P3 = 'Fan accounts must be clearly labeled as fan accounts and must not imply any official affiliation, endorsement, partnership, or other tie to any brand, person, or organization.';
@@ -28,8 +28,7 @@ const SECTION_3_P4 = 'If an AI image depicts a real, identifiable person, you mu
 const SECTION_3_P5 = 'Images of real public figures may not suggest that they endorse or are connected to Pixlynote or any account on it.';
 const SECTION_3_COMPANY = 'These rules apply equally to Pixlynote\'s own and company accounts.';
 const DISCLAIMER = 'Pixlynote is not affiliated with, sponsored by, or endorsed by SpaceXSI, xAI, or X.';
-const SECTION_8_AI = 'AI-generated or AI-edited images are subject to the same content rules as all other content, including Section 3 (Content & Conduct) and the Community Guidelines. You may not remove or obscure watermarks, including watermarks such as Grok\'s. You may not present AI-generated or AI-edited images as real photographs.';
-const SECTION_8_LABEL = 'Images generated or edited with AI must carry Pixlynote\'s "AI" label. You may not remove, hide, or alter the label, and you may not present an AI-generated image as a real photograph.';
+const SECTION_8_AI = 'AI-generated or AI-edited images are subject to the same content rules as all other content, including Section 3 (Content & Conduct) and the Community Guidelines. Images generated or edited with AI must carry Pixlynote\'s "AI" label. You may not remove, hide, or alter the label or any watermark, including watermarks such as Grok\'s, and you may not present AI-generated or AI-edited images as real photographs.';
 const SECTION_8_METADATA = 'Pixlynote checks photos for AI-generation labels saved inside the photo file. Photos are not sent to a third-party AI-detection service for this. You keep ownership of everything you post.';
 const SECTION_8_GEMINI = 'Suggest with Gemini and Pixlynote AI are optional, powered by Google Gemini, and available only to users 18 or older. Content you submit to them is sent to Google and handled under Google\'s terms. Please don\'t submit sensitive or personal information. AI suggestions may be inaccurate, and you are responsible for what you post.';
 const PRIVACY_AI_ASSISTANT = 'AI Assistant Data: Two optional features use Google Gemini: Suggest with Gemini (caption suggestions) and Pixlynote AI (the assistant). When you use them, what you enter is sent to Google, which means your text and, for caption suggestions, the photo you are posting. These features run on Google\'s free tier, so Google may use this data to improve its products, and human reviewers may read it. Both features are available only to users who are 18 or older, based on the birthday saved in your profile. Please don\'t enter sensitive or personal information. Pixlynote\'s check for AI-generation labels in photos does not use Gemini and does not send photos to Google.';
@@ -109,19 +108,18 @@ module.exports = {
           'Disclaimer spells SpaceXSI exactly');
 
         const s2 = headingParas(tos, '2\\.\\s*ELIGIBILITY');
-        a.ok(s2.length >= 2, 'Section 2 has the 13+ line and the existing eligibility paragraph: ' + JSON.stringify(s2));
+        a.equal(s2.length, 1, 'Section 2 has one eligibility paragraph: ' + JSON.stringify(s2));
         a.equal(s2[0], SECTION_2_AGE, 'Section 2 opens with the exact 13+ age line');
 
         const s8 = headingParas(tos, '8\\.\\s*INTELLECTUAL PROPERTY OWNERSHIP');
-        a.equal(s8.length, 6, 'Section 8 has ownership, existing AI rules, the AI label, the Gemini features notice, company-account rules, and the file-metadata AI-check notice: ' + JSON.stringify(s8));
+        a.equal(s8.length, 5, 'Section 8 has ownership, the merged AI rules, the Gemini features notice, company-account rules, and the file-metadata AI-check notice: ' + JSON.stringify(s8));
         a.equal(s8[1], SECTION_8_AI, 'Section 8 existing AI-image rules are exact');
         a.ok(/watermarks such as Grok's/.test(s8[1])
           && /not present AI-generated or AI-edited images as real photographs/.test(s8[1]),
           'Section 8 bans removing watermarks such as Grok\'s and passing AI images off as real photos');
-        a.equal(s8[2], SECTION_8_LABEL, 'Section 8 AI label paragraph is exact and unchanged');
-        a.equal(s8[3], SECTION_8_GEMINI, 'Section 8 Gemini / Pixlynote AI paragraph is exact and sits right after the AI label paragraph');
-        a.equal(s8[4], SECTION_3_COMPANY, 'Section 8 company-account paragraph is exact');
-        a.equal(s8[5], SECTION_8_METADATA, 'Section 8 file-metadata AI-check notice is exact');
+        a.equal(s8[2], SECTION_8_GEMINI, 'Section 8 Gemini / Pixlynote AI paragraph is exact and sits right after the merged AI paragraph');
+        a.equal(s8[3], SECTION_3_COMPANY, 'Section 8 company-account paragraph is exact');
+        a.equal(s8[4], SECTION_8_METADATA, 'Section 8 file-metadata AI-check notice is exact');
 
         const privacyStart = html.indexOf('id="policy-section-privacy"');
         const privacyEnd = html.indexOf('id="policy-section-tos"');
@@ -225,12 +223,11 @@ module.exports = {
         a.equal(got.s1[2], DISCLAIMER, 'Rendered Section 1 disclaimer is exact');
         a.ok(/SpaceXSI/.test(got.modalText) && !/SpaceX SI/.test(got.modalText), 'Modal spells SpaceXSI exactly');
         a.equal(got.s2[0], SECTION_2_AGE, 'Rendered Section 2 opens with the exact 13+ age line');
-        a.equal(got.s8.length, 6, 'Rendered Section 8 has six paragraphs: ' + JSON.stringify(got.s8));
+        a.equal(got.s8.length, 5, 'Rendered Section 8 has five paragraphs: ' + JSON.stringify(got.s8));
         a.equal(got.s8[1], SECTION_8_AI, 'Rendered Section 8 existing AI rules are exact');
-        a.equal(got.s8[2], SECTION_8_LABEL, 'Rendered Section 8 AI label paragraph is exact and unchanged');
-        a.equal(got.s8[3], SECTION_8_GEMINI, 'Rendered Section 8 Gemini / Pixlynote AI paragraph is exact and sits right after the AI label paragraph');
-        a.equal(got.s8[4], SECTION_3_COMPANY, 'Rendered Section 8 company-account paragraph is exact');
-        a.equal(got.s8[5], SECTION_8_METADATA, 'Rendered Section 8 file-metadata AI-check notice is exact');
+        a.equal(got.s8[2], SECTION_8_GEMINI, 'Rendered Section 8 Gemini / Pixlynote AI paragraph is exact and sits right after the merged AI paragraph');
+        a.equal(got.s8[3], SECTION_3_COMPANY, 'Rendered Section 8 company-account paragraph is exact');
+        a.equal(got.s8[4], SECTION_8_METADATA, 'Rendered Section 8 file-metadata AI-check notice is exact');
         a.equal(got.privacyAi, PRIVACY_AI_ASSISTANT, 'Rendered Privacy AI Assistant Data paragraph is exact');
         a.equal(got.s10, SECTION_10_TEXT, 'Rendered section 10 text is exact');
         a.ok(/Last updated: December 10, 2026/.test(got.modalText) || /Last updated: December 10, 2026/.test(got.footer), 'Modal shows Last updated December 10, 2026');
