@@ -49,16 +49,19 @@ const REQUIRED = [
   ['zero tolerance', /zero tolerance for child sexual abuse and exploitation \(CSAE\) and child sexual abuse material \(CSAM\)/i],
   ['prohibits CSAE and CSAM', /prohibits child sexual abuse and exploitation \(CSAE\) and child sexual abuse material \(CSAM\)/i],
   ['minimum age 13 or 16', /at least 13 years old to use Pixlynote, or 16 where the law requires it/i],
-  ['in-app Report on account, post, note, comment, reply, or story', /Report button on any account, post, note, comment, reply, or story/i],
+  ['in-app Report on account, post, note, comment, reply, story, or story comment', /Report button on any account, post, note, comment, reply, story, or story comment/i],
+  ['direct message reporting', /To report a direct message, report the account that sent it, or email support@pixlynote\.com/i],
+  ['AI-generated and synthetic CSAM', /This includes real, fictional, AI-generated, AI-edited, computer-generated, or drawn depictions of a minor, and any sexualized image of a minor made by altering a real photo\./],
+  ['under-13 reports by email to privacy@', /If you believe a child under 13 has an account, report the account and choose "Under 13", or email privacy@pixlynote\.com\s*\./],
   ['Child safety / CSAE reason named', /Child safety \/ CSAE/],
   ['email reporting', /Email support@pixlynote\.com/],
-  ['immediate review', /Immediate review:/],
+  ['priority review', /Priority review:/],
   ['content removal', /Content removal:/],
   ['account termination', /Account termination:/],
   ['preservation of evidence', /Preservation of evidence:/],
-  ['compliance with child safety laws', /complies with all applicable child safety laws/i],
-  ['NCMEC reporting', /National Center for Missing & Exploited Children \(NCMEC\)/],
-  ['law enforcement reporting', /law enforcement authorities/i],
+  ['compliance with child safety laws', /Pixlynote complies with applicable child safety laws\./],
+  ['authorities reporting', /When we obtain actual knowledge of CSAM, we report it to the relevant regional and national authorities and cooperate with law enforcement as required by law\./],
+  ['summary reports CSAM to relevant authorities', /report CSAM to relevant authorities as required by law\./],
   ['designated contact', /designated point of contact for child safety matters[\s\S]*support@pixlynote\.com/]
 ];
 
@@ -194,6 +197,10 @@ module.exports = {
           const text = lines(main).join(' ');
           REQUIRED.forEach(([label, re]) => a.ok(re.test(text), p + ' covers ' + label));
           a.ok(res.body.includes('href="mailto:support@pixlynote.com"'), p + ' links the support email');
+          a.ok(res.body.includes('href="mailto:privacy@pixlynote.com"'), p + ' links privacy@ for under-13 reports');
+          a.ok(!/NCMEC|National Center for Missing/i.test(res.body), p + ' has no NCMEC reference');
+          const foot = res.body.slice(res.body.indexOf('<footer'), res.body.indexOf('</footer>'));
+          a.ok(foot.includes('Digital AssetPro LLC d/b/a Pixlynote'), p + ' footer names Digital AssetPro LLC d/b/a Pixlynote');
           for (const href of ['https://pixlynote.com/', 'https://pixlynote.com/privacy', 'https://pixlynote.com/terms', 'https://pixlynote.com/delete-account/']) {
             a.ok(res.body.includes('href="' + href + '"'), p + ' links ' + href);
           }
@@ -204,6 +211,11 @@ module.exports = {
         const privacyStyle = (fs.readFileSync(path.join(ROOT, 'privacy.html'), 'utf8').match(/<style>[\s\S]*?<\/style>/) || [''])[0];
         const csStyle = (f1.match(/<style>[\s\S]*?<\/style>/) || [''])[0];
         a.ok(privacyStyle.length > 500 && privacyStyle === csStyle, 'same stylesheet as the standalone Privacy Policy page');
+        const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+        const st = src.indexOf('<section id="policy-section-child-safety"');
+        const inAppSec = src.slice(st, src.indexOf('</section>', st));
+        a.ok(st > 0 && !/NCMEC|National Center for Missing/i.test(inAppSec), 'in-app Child Safety section has no NCMEC reference');
+        REQUIRED.forEach(([label, re]) => a.ok(re.test(inAppSectionLines().join(' ')), 'in-app section covers ' + label));
       }
     },
     {
@@ -220,17 +232,20 @@ module.exports = {
       }
     },
     {
-      name: 'Child safety standards: FAILURE a missing page is a 404, and a removed required line or an added redirect is detected',
+      name: 'Child safety standards: FAILURE a missing page is a 404, and removed authorities reporting text, a removed required line, or an added redirect is detected',
       accounts: ['signed-out'],
       async run({ page, a }) {
         const origin = new URL(page.url()).origin;
         const res = await get(origin + '/child-safety-does-not-exist');
         a.equal(res.status, 404, 'unknown child-safety path is 404, got ' + res.status);
         const html = fs.readFileSync(path.join(ROOT, 'child-safety.html'), 'utf8');
-        const broken = html.replace(/National Center for Missing &amp; Exploited Children \(NCMEC\)/g, 'REMOVED');
+        const broken = html.replace(/report it to the relevant regional and national authorities and cooperate with law enforcement as required by law/g, 'REMOVED');
+        a.ok(broken !== html, 'authorities sentence was present before removal');
         const text = lines(broken.slice(broken.indexOf('<main'), broken.indexOf('</main>'))).join(' ');
-        const ncmec = REQUIRED.find(([l]) => l === 'NCMEC reporting')[1];
-        a.ok(!ncmec.test(text), 'content check notices when NCMEC reporting is removed');
+        const auth = REQUIRED.find(([l]) => l === 'authorities reporting')[1];
+        a.ok(!auth.test(text), 'content check notices when the authorities reporting sentence is removed');
+        const withNcmec = html.replace('relevant authorities as required by law.', 'the NCMEC as required by law.');
+        a.ok(/NCMEC|National Center for Missing/i.test(withNcmec), 'NCMEC check notices an NCMEC reference if one is added back');
         const redirected = html.replace('</head>', '<meta http-equiv="refresh" content="0;url=/#child-safety"></head>');
         a.ok(/http-equiv=["']?refresh/i.test(redirected), 'redirect check notices a meta refresh');
         const set = new Set(lines(html.replace('Preservation of evidence:', 'REMOVED').split('<main')[1]));
