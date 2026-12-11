@@ -124,7 +124,7 @@ module.exports = {
   name: 'Public Terms and Privacy links',
   tests: [
     {
-      name: 'Public Terms link: Unit: /terms and /privacy files redirect to the hash, and legalSectionFromLocation maps paths',
+      name: 'Public Terms link: Unit: /terms files redirect to the hash, /privacy files are the standalone policy page, and legalSectionFromLocation maps paths',
       accounts: ['signed-out'],
       covers: COVERS,
       async run(ctx) {
@@ -134,9 +134,10 @@ module.exports = {
         const termsHtml = fs.readFileSync(path.join(ROOT, 'terms.html'), 'utf8');
         const privacyHtml = fs.readFileSync(path.join(ROOT, 'privacy.html'), 'utf8');
         a.ok(/location\.replace\([^)]*#terms/.test(terms), 'terms/index.html redirects to #terms');
-        a.ok(/location\.replace\([^)]*#privacy/.test(privacy), 'privacy/index.html redirects to #privacy');
+        a.ok(!/location\.replace|http-equiv="refresh"|<script/i.test(privacy), 'privacy/index.html is a standalone page: no redirect and no script');
+        a.ok(privacy.includes('Information We Collect'), 'privacy/index.html carries the policy text itself');
         a.ok(/location\.replace\([^)]*#terms/.test(termsHtml), 'terms.html redirects to #terms');
-        a.ok(/location\.replace\([^)]*#privacy/.test(privacyHtml), 'privacy.html redirects to #privacy');
+        a.equal(privacyHtml, privacy, 'privacy.html and privacy/index.html are identical (GitHub Pages serves /privacy from privacy.html)');
         a.ok(/canonical[^>]+pixlynote\.com\/terms/.test(terms), 'terms canonical is pixlynote.com/terms');
         a.ok(/canonical[^>]+pixlynote\.com\/privacy/.test(privacy), 'privacy canonical is pixlynote.com/privacy');
 
@@ -202,20 +203,24 @@ module.exports = {
       }
     },
     {
-      name: 'Public Terms link: SUCCESS signed-out /privacy, /privacy.html and ?legal=privacy open the Privacy tab',
+      name: 'Public Terms link: SUCCESS signed-out /privacy and /privacy.html serve the standalone policy; ?legal=privacy opens the Privacy tab',
       accounts: ['signed-out'],
       covers: COVERS,
       async run(ctx) {
         const { page, a, h } = ctx;
-        const paths = ['/privacy', '/privacy.html', '/?legal=privacy'];
-        for (const p of paths) {
-          await gotoPath(page, p);
-          await afterNavigate(page, h);
-          await waitModal(page, 'privacy');
-          const st = await modalState(page);
-          a.ok(st.open, p + ' opens the modal: ' + JSON.stringify(st));
-          a.equal(st.active, 'privacy', p + ' shows the Privacy Policy tab: ' + JSON.stringify(st));
+        const base = originOf(page);
+        for (const p of ['/privacy', '/privacy.html']) {
+          const res = await get(base + p);
+          a.equal(res.status, 200, p + ' returns 200, got ' + res.status);
+          a.ok(res.body.includes('Information We Collect') && res.body.includes('Business Verification Records'), p + ' HTML contains the policy text without running scripts');
+          a.ok(!/<script/i.test(res.body) && !/http-equiv="refresh"/i.test(res.body), p + ' has no script and no redirect');
         }
+        await gotoPath(page, '/?legal=privacy');
+        await afterNavigate(page, h);
+        await waitModal(page, 'privacy');
+        const st = await modalState(page);
+        a.ok(st.open, '/?legal=privacy opens the modal: ' + JSON.stringify(st));
+        a.equal(st.active, 'privacy', '/?legal=privacy shows the Privacy Policy tab: ' + JSON.stringify(st));
         await shot(page, 'signed-out-privacy');
       }
     },
@@ -305,7 +310,7 @@ module.exports = {
       }
     },
     {
-      name: 'Public Terms link: SUCCESS signed-in /terms and /privacy open the modal and leave the account signed in',
+      name: 'Public Terms link: SUCCESS signed-in /terms and ?legal=privacy open the modal and leave the account signed in; /privacy is the standalone page',
       accounts: ['all'],
       covers: COVERS,
       async run(ctx) {
@@ -324,13 +329,19 @@ module.exports = {
         a.equal(st.username, account.username, '/terms signed-in stays on the same account');
         if (account.username === 'reg_personal') await shot(page, 'signed-in-terms');
 
+        // /privacy is now the standalone static policy page (no app, no script); the in-app modal opens from ?legal=privacy.
         await gotoPath(page, '/privacy');
+        const staticText = await page.evaluate(() => document.body.textContent);
+        a.ok(/Pixlynote Privacy Policy/.test(staticText) && /Information We Collect/.test(staticText), '/privacy signed-in shows the standalone policy page');
+        a.ok(await page.evaluate(() => !document.getElementById('modal-terms-policies')), '/privacy is not the app page');
+
+        await gotoPath(page, '/?legal=privacy');
         await afterNavigate(page, h);
         await ensureSignedIn(page, h, account);
         await waitModal(page, 'privacy');
         st = await modalState(page);
-        a.ok(st.open && st.active === 'privacy', '/privacy signed-in opens Privacy: ' + JSON.stringify(st));
-        a.ok(st.loggedIn, '/privacy signed-in keeps the user signed in: ' + JSON.stringify(st));
+        a.ok(st.open && st.active === 'privacy', '/?legal=privacy signed-in opens Privacy: ' + JSON.stringify(st));
+        a.ok(st.loggedIn, '/?legal=privacy signed-in keeps the user signed in: ' + JSON.stringify(st));
         if (account.username === 'reg_personal') await shot(page, 'signed-in-privacy');
       }
     },
