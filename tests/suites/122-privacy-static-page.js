@@ -5,7 +5,7 @@
  * /privacy must show the policy as plain HTML for a reviewer or crawler that does not run scripts.
  * GitHub Pages serves /privacy from privacy.html (privacy/index.html answers /privacy/), so both files must match.
  * The in-app policy text (index.html, #policy-section-privacy) is the source of truth: every line of it must appear on
- * the static page, so the two cannot drift apart silently. The static page may add lines on top (drafted additions).
+ * the static page, so the two cannot drift apart silently. Bradley approved the additions on 2026-12-10, so the in-app policy carries them too.
  */
 
 const fs = require('fs');
@@ -67,6 +67,29 @@ module.exports = {
           a.ok(res.body.includes('content="index,follow"'), p + ' is indexable');
           a.ok(res.body.includes('href="mailto:privacy@pixlynote.com"') && res.body.includes('https://pixlynote.com/delete-account/'), p + ' keeps the privacy contact and deletion links');
         }
+      }
+    },
+    {
+      name: 'Privacy static page: SUCCESS the approved additions (on the page and in the in-app policy) cover Google sign-in and passkeys, Resend email, embeds, Google Fonts, the face model download and children under 13',
+      accounts: ['signed-out'],
+      async run({ page, a }) {
+        const origin = new URL(page.url()).origin;
+        const res = await get(origin + '/privacy');
+        const text = lines(res.body.slice(res.body.indexOf('<main'), res.body.indexOf('</main>'))).join('\n');
+        const must = [
+          ['Sign-in with Google and passkeys', 'Google sign-in and passkeys'],
+          ['Emails we send you', 'email sending'],
+          ['Resend', 'Resend named'],
+          ['Embedded X, Instagram and TikTok content', 'X, Instagram and TikTok embeds'],
+          ['Google Fonts', 'Google Fonts'],
+          ['Face-effect model download (Puppy Ears)', 'face model download'],
+          ['jsDelivr', 'jsDelivr named'],
+          ['Children Under 13', 'children under 13']
+        ];
+        must.forEach(([needle, label]) => a.ok(text.includes(needle), 'policy covers ' + label));
+        const inAppText = inAppPolicyLines().join('\n');
+        must.forEach(([needle, label]) => a.ok(inAppText.includes(needle), 'in-app policy covers ' + label));
+        a.ok(!/<script/i.test(res.body), 'still no script');
       }
     },
     {
