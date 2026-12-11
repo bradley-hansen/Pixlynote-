@@ -1411,6 +1411,8 @@
               <span class="splash-footer-sep" aria-hidden="true">·</span>
               <button type="button" id="splash-footer-privacy">Privacy Policy</button>
               <span class="splash-footer-sep" aria-hidden="true">·</span>
+              <button type="button" id="splash-footer-child-safety">Child Safety Standards</button>
+              <span class="splash-footer-sep" aria-hidden="true">·</span>
               <a id="splash-footer-communications" href="mailto:support@pixlynote.com?subject=Pixlynote%20Support">Communications</a>
               <span class="splash-footer-sep" aria-hidden="true">·</span>
               <button type="button" id="splash-footer-terms-tools">Terms and Tools</button>
@@ -2647,6 +2649,7 @@
           <button type="button" id="desk-link-guidelines" data-desk-policy="guidelines">Community Guidelines</button>
           <button type="button" id="desk-link-cookies" data-desk-policy="cookies">Cookie Policy</button>
           <button type="button" id="desk-link-dmca" data-desk-policy="dmca">Copyright &amp; DMCA</button>
+          <button type="button" id="desk-link-child-safety" data-desk-policy="child-safety">Child Safety Standards</button>
           <button type="button" id="desk-link-help">Help Center</button>
           <span>© 2026 Pixlynote</span>
         </footer>
@@ -4170,6 +4173,7 @@
           <option value="impersonation">Impersonation</option>
           <option value="underage">Under 13</option>
           <option value="inappropriate">Inappropriate content</option>
+          <option value="child_safety">Child safety / CSAE</option>
           <option value="other">Other</option>
         </select>
       </label>
@@ -17559,6 +17563,7 @@ function syncLikedStateToPosts() {
       impersonation: 'Impersonation',
       underage: 'Under 13',
       inappropriate: 'Inappropriate content',
+      child_safety: 'Child safety / CSAE',
       other: 'Other'
     };
     function reportProfileTarget() {
@@ -43077,6 +43082,10 @@ function syncLikedStateToPosts() {
         if (splashFooterPrivacy) {
           splashFooterPrivacy.addEventListener('click', () => { if (typeof openTermsPoliciesModal === 'function') openTermsPoliciesModal('privacy'); });
         }
+        const splashFooterChildSafety = document.getElementById('splash-footer-child-safety');
+        if (splashFooterChildSafety) {
+          splashFooterChildSafety.addEventListener('click', () => { if (typeof openTermsPoliciesModal === 'function') openTermsPoliciesModal('child-safety'); });
+        }
         const splashFooterTermsTools = document.getElementById('splash-footer-terms-tools');
         if (splashFooterTermsTools) {
           splashFooterTermsTools.addEventListener('click', () => { if (typeof openTermsPoliciesModal === 'function') openTermsPoliciesModal(); });
@@ -49235,7 +49244,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
     window.closeTermsPoliciesModal = closeTermsPoliciesModal;
 
     function switchPolicyTab(tabId) {
-      const tabs = ['privacy', 'tos', 'guidelines', 'cookies', 'dmca'];
+      const tabs = ['privacy', 'tos', 'guidelines', 'cookies', 'dmca', 'child-safety'];
       tabs.forEach(t => {
         const btn = document.getElementById(`btn-policy-tab-${t}`);
         const sec = document.getElementById(`policy-section-${t}`);
@@ -51718,7 +51727,7 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
               </div>
               <div>
                 <div class="font-bold text-xs text-neutral-900 group-hover:text-violet-800 transition">Terms & Policies</div>
-                <div class="text-[10px] text-neutral-500">Privacy, TOS, Guidelines & DMCA</div>
+                <div class="text-[10px] text-neutral-500">Privacy, TOS, Guidelines, DMCA &amp; Child Safety</div>
               </div>
             </div>
             <svg class="w-4 h-4 text-neutral-400 group-hover:text-violet-600 transition" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
@@ -51915,6 +51924,9 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
       <div class="flex items-center space-x-2 p-3 bg-white border-b border-neutral-100 overflow-x-auto hide-scrollbar flex-shrink-0">
         <button type="button" onclick="switchPolicyTab('privacy')" id="btn-policy-tab-privacy" class="py-1.5 px-3 rounded-full text-xs font-bold bg-violet-600 text-white shadow-xs transition-all whitespace-nowrap cursor-pointer">
           🛡️ Privacy Policy
+        </button>
+        <button type="button" onclick="switchPolicyTab('child-safety')" id="btn-policy-tab-child-safety" class="py-1.5 px-3 rounded-full text-xs font-medium text-neutral-600 hover:text-neutral-900 bg-neutral-100 hover:bg-neutral-200 transition-all whitespace-nowrap cursor-pointer">
+          🧒 Child Safety Standards
         </button>
         <button type="button" onclick="switchPolicyTab('tos')" id="btn-policy-tab-tos" class="py-1.5 px-3 rounded-full text-xs font-medium text-neutral-600 hover:text-neutral-900 bg-neutral-100 hover:bg-neutral-200 transition-all whitespace-nowrap cursor-pointer">
           📜 Terms of Service
@@ -52190,6 +52202,63 @@ I love where your head is at! For this vibe on Pixlynote, I recommend focusing o
               <li>Your physical or electronic signature.</li>
             </ol>
           </div>
+        </section>
+
+        <!-- SECTION 6: CHILD SAFETY STANDARDS -->
+        <section id="policy-section-child-safety" class="space-y-4 pt-4 border-t border-neutral-200">
+          <div class="flex items-center space-x-2 border-b border-neutral-200 pb-2.5">
+            <span class="text-xl">🧒</span>
+            <div>
+              <h3 class="text-base font-bold text-neutral-900">6. Pixlynote Child Safety Standards</h3>
+              <p class="text-[11px] text-neutral-400">Last updated: December 11, 2026 · Standards against child sexual abuse and exploitation (CSAE)</p>
+            </div>
+          </div>
+
+          <div class="p-3 bg-amber-50/80 border border-amber-200 rounded-xl text-amber-900 text-[11px] space-y-1">
+            <strong>Key Summary:</strong> Pixlynote has zero tolerance for child sexual abuse and exploitation (CSAE) and child sexual abuse material (CSAM). Anyone can report a child safety concern in the app with Report, or by emailing <a href="mailto:support@pixlynote.com" class="font-semibold underline">support@pixlynote.com</a>. We review these reports, remove violating content, terminate the accounts responsible, and report CSAM to the National Center for Missing &amp; Exploited Children (NCMEC) and law enforcement.
+          </div>
+
+          <div class="space-y-2">
+            <h4 class="font-bold text-xs text-neutral-900 uppercase tracking-wide">Zero Tolerance for CSAE and CSAM</h4>
+            <p>Pixlynote prohibits child sexual abuse and exploitation (CSAE) and child sexual abuse material (CSAM) in every form. This includes any photo, image, video, note, comment, reply, story, direct message, profile, username, or other content that sexually exploits or endangers a child, and any behavior that sexualizes, grooms, solicits, or exploits a minor.</p>
+            <p>This prohibition applies to every account and to all content on Pixlynote, whether public or private.</p>
+          </div>
+
+          <div class="space-y-2">
+            <h4 class="font-bold text-xs text-neutral-900 uppercase tracking-wide">Minimum Age</h4>
+            <p>You must be at least 13 years old to use Pixlynote, or 16 where the law requires it. Pixlynote is not for children under 13. If you believe a child under 13 has an account, report the account and choose &quot;Under 13&quot;, or email <a href="mailto:support@pixlynote.com" class="text-violet-600 font-semibold underline">support@pixlynote.com</a>.</p>
+          </div>
+
+          <div class="space-y-2">
+            <h4 class="font-bold text-xs text-neutral-900 uppercase tracking-wide">How to Report a Child Safety Concern</h4>
+            <ul class="list-disc pl-5 space-y-1 text-neutral-600">
+              <li><strong>In the app:</strong> Use the <strong>Report</strong> button on any account, post, note, comment, reply, or story, then choose <strong>Child safety / CSAE</strong> as the reason. Reports from the app go to Pixlynote support.</li>
+              <li><strong>By email:</strong> Email <a href="mailto:support@pixlynote.com" class="text-violet-600 font-semibold underline">support@pixlynote.com</a> with a link to the account or content and a short description of the concern.</li>
+            </ul>
+            <p>You do not need to be the person affected to make a report. Please do not download, copy, or share suspected CSAM when reporting it; a link or description is enough.</p>
+          </div>
+
+          <div class="space-y-2">
+            <h4 class="font-bold text-xs text-neutral-900 uppercase tracking-wide">Enforcement and Response</h4>
+            <ul class="list-disc pl-5 space-y-1 text-neutral-600">
+              <li><strong>Immediate review:</strong> We review child safety reports as a priority.</li>
+              <li><strong>Content removal:</strong> Content that violates these standards is removed from Pixlynote.</li>
+              <li><strong>Account termination:</strong> Accounts that create, share, or solicit CSAE or CSAM are terminated.</li>
+              <li><strong>Preservation of evidence:</strong> We preserve relevant information as required or permitted by law so it can be provided to the proper authorities.</li>
+            </ul>
+          </div>
+
+          <div class="space-y-2">
+            <h4 class="font-bold text-xs text-neutral-900 uppercase tracking-wide">Legal Compliance and Reporting to Authorities</h4>
+            <p>Pixlynote complies with all applicable child safety laws. When we obtain actual knowledge of CSAM, we report it to the National Center for Missing &amp; Exploited Children (NCMEC) and to the relevant regional and national law enforcement authorities, as required by law.</p>
+          </div>
+
+          <div class="space-y-2">
+            <h4 class="font-bold text-xs text-neutral-900 uppercase tracking-wide">Child Safety Point of Contact</h4>
+            <p>Pixlynote&apos;s designated point of contact for child safety matters, including notices from Google Play and other authorities, is <a href="mailto:support@pixlynote.com" class="text-violet-600 font-semibold underline">support@pixlynote.com</a>.</p>
+          </div>
+
+          <p class="text-[11px]"><a id="link-child-safety-public-page" href="https://pixlynote.com/child-safety" target="_blank" rel="noopener noreferrer" class="text-violet-600 font-semibold underline">View the Child Safety Standards page at pixlynote.com/child-safety</a></p>
         </section>
 
       </div>

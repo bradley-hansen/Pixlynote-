@@ -30,10 +30,10 @@ restore() {
 trap restore EXIT
 
 rm -rf www-preview && mkdir -p www-preview
-for f in index.html privacy.html terms.html robots.txt pixlynote_icon.png pixlynote_splash.jpg digital_asset_pro_avatar.png digital_asset_pro_emblem.png; do
+for f in index.html privacy.html terms.html child-safety.html robots.txt pixlynote_icon.png pixlynote_splash.jpg digital_asset_pro_avatar.png digital_asset_pro_emblem.png; do
   [ -f "$REPO/$f" ] && cp "$REPO/$f" www-preview/
 done
-for d in assets privacy terms; do
+for d in assets privacy terms child-safety; do
   [ -d "$REPO/$d" ] && cp -r "$REPO/$d" www-preview/
 done
 cp www/offline.html www-preview/ 2>/dev/null || true

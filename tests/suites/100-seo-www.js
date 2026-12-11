@@ -124,7 +124,8 @@ module.exports = {
         a.ok(!/www\.pixlynote\.com/.test(SITEMAP), 'sitemap does not list www URLs');
         a.ok(!/\/feed</.test(SITEMAP) && !/\/explore</.test(SITEMAP), 'sitemap does not list private app routes');
         const locs = SITEMAP.match(/<loc>([^<]+)<\/loc>/g) || [];
-        a.ok(locs.length === 3, 'sitemap has exactly the three public URLs, got ' + locs.length + ': ' + locs.join(','));
+        a.ok(SITEMAP.includes('https://pixlynote.com/child-safety</loc>'), 'sitemap includes /child-safety');
+        a.ok(locs.length === 4, 'sitemap has exactly the four public URLs, got ' + locs.length + ': ' + locs.join(','));
 
         const origin = originOf(page);
         const res = await get(origin + '/sitemap.xml');
