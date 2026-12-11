@@ -1054,6 +1054,10 @@
       <svg class="w-4 h-4 text-neutral-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21"/></svg>
       <span><span class="font-semibold block">Not interested</span><span class="text-[10px] text-neutral-400">Hide this and see less like it</span></span>
     </button>
+    <button type="button" id="btn-post-menu-report" role="menuitem" onclick="handlePostMenuReport()" class="w-full text-left px-3.5 py-2.5 hover:bg-rose-50 flex items-center gap-2.5 cursor-pointer text-rose-700">
+      <svg class="w-4 h-4 text-rose-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 21v-4m0 0V5a2 2 0 012-2h6.5l1 1H21l-3 6 3 6h-8.5l-1-1H5a2 2 0 00-2 2zm9-13.5V9"/></svg>
+      <span><span class="font-semibold block">Report post</span><span class="text-[10px] text-neutral-400">Tell Pixlynote support about this post</span></span>
+    </button>
     <div class="border-t border-neutral-100 my-1"></div>
     <button type="button" id="btn-post-menu-help" role="menuitem" aria-haspopup="true" aria-expanded="false" onclick="event.stopPropagation(); togglePostMenuHelp()" class="w-full text-left px-3.5 py-2.5 hover:bg-neutral-50 flex items-center justify-between gap-2.5 cursor-pointer">
       <span class="flex items-center gap-2.5"><svg class="w-4 h-4 text-neutral-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg><span class="font-semibold">Help</span></span>
@@ -2743,6 +2747,7 @@
         </div>
         <div class="flex items-center gap-1.5">
         <button type="button" id="btn-note-modal-promote" onclick="handlePromoteButtonClick('note')" class="hidden promote-mode px-2.5 py-1 bg-violet-50 hover:bg-violet-100 text-violet-700 text-xs font-semibold rounded-lg transition flex items-center space-x-1 border border-violet-200 cursor-pointer shadow-xs" style="display:none;" title="Promote this note"><span>Promote</span></button>
+        <button type="button" id="btn-note-modal-report" class="hidden px-2.5 py-1 text-rose-600 hover:bg-rose-50 text-xs font-semibold rounded-lg transition cursor-pointer" title="Report this note" aria-label="Report this note" onclick="event.stopPropagation(); openReportContentFromEl(this)" data-kind="note" data-id="">Report</button>
         <button type="button" id="btn-close-note-modal" onclick="closeNoteDetailModal()" class="p-1.5 text-neutral-400 hover:text-neutral-800 hover:bg-neutral-100 rounded-xl transition cursor-pointer" title="Close note">
           <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
         </button>
@@ -3079,6 +3084,7 @@
               <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
               <span>Delete</span>
             </button>
+            <button type="button" id="btn-modal-report-post" class="hidden px-2.5 py-1 text-rose-600 hover:bg-rose-50 text-xs font-semibold rounded-lg transition cursor-pointer" title="Report this post" aria-label="Report this post" onclick="event.stopPropagation(); openReportContentFromEl(this)" data-kind="post" data-id="">Report</button>
             <button type="button" id="btn-modal-follow-toggle" class="text-xs font-semibold text-sky-600 hover:text-sky-800">Connect</button>
           </div>
         </div>
@@ -3624,6 +3630,16 @@
         <div id="story-viewers-list" class="flex-1 overflow-y-auto py-2 space-y-2 text-xs"></div>
       </div>
 
+      <!-- Viewer More Options Sheet (someone else's story): Report story -->
+      <div id="story-more-menu" class="hidden absolute inset-x-0 bottom-0 z-20 bg-neutral-900/95 backdrop-blur-md border-t border-white/15 rounded-t-2xl p-3 space-y-1.5 text-white text-xs" role="menu" aria-label="Story options">
+        <button type="button" id="btn-story-report" role="menuitem" class="w-full text-left px-3.5 py-2.5 rounded-xl hover:bg-rose-500/20 text-rose-300 font-bold flex items-center space-x-2.5 cursor-pointer">
+          <span>🚩</span><span>Report story</span>
+        </button>
+        <button type="button" id="btn-close-story-more-menu" class="w-full text-center px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white/80 font-semibold mt-1 cursor-pointer">
+          Cancel
+        </button>
+      </div>
+
       <!-- Owner More Options Sheet -->
       <div id="story-owner-menu" class="hidden absolute inset-x-0 bottom-0 z-20 bg-neutral-900/95 backdrop-blur-md border-t border-white/15 rounded-t-2xl p-3 space-y-1.5 text-white text-xs">
         <button type="button" id="btn-story-share-to-feed" class="w-full text-left px-3.5 py-2.5 rounded-xl hover:bg-white/10 font-semibold flex items-center space-x-2.5 cursor-pointer">
@@ -4166,7 +4182,7 @@
         <button type="button" id="btn-report-cancel" onclick="closeReportProfileModal()" class="flex-1 py-2 text-xs font-semibold text-neutral-700 bg-neutral-100 hover:bg-neutral-200 rounded-lg transition cursor-pointer">Cancel</button>
         <button type="submit" id="btn-report-send" class="flex-1 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition cursor-pointer disabled:opacity-50">Send report</button>
       </div>
-      <p class="text-[10px] text-neutral-400">Sent to support@pixlynote.com with your @username. This does not block the account.</p>
+      <p id="report-profile-footer" class="text-[10px] text-neutral-400">Sent to support@pixlynote.com with your @username. This does not block the account.</p>
     </form>
   </div>
 
@@ -14330,6 +14346,8 @@ function syncLikedStateToPosts() {
       const own = !!(post && normalizeUsername(post.author || '') === pixlyCurrentUserKey());
       const ni = document.getElementById('btn-post-menu-not-interested');
       if (ni) ni.classList.toggle('hidden', own);
+      const rpBtn = document.getElementById('btn-post-menu-report');
+      if (rpBtn) rpBtn.classList.toggle('hidden', own);
       const help = document.getElementById('post-menu-help-sub');
       if (help) help.classList.add('hidden');
       m.classList.remove('hidden');
@@ -17467,6 +17485,12 @@ function syncLikedStateToPosts() {
     function closeReportProfileModal() {
       const m = document.getElementById('modal-report-profile');
       if (!m) return;
+      if (window._reportContentSpec) {
+        const wasStory = /^story/.test(window._reportContentSpec.kind);
+        window._reportContentSpec = null;
+        setReportModalMode(null);
+        if (wasStory && state) state.storyPaused = false;
+      }
       m.classList.add('hidden');
       m.style.display = 'none';
       const st = document.getElementById('report-profile-status');
@@ -17490,6 +17514,8 @@ function syncLikedStateToPosts() {
         return false;
       }
       hideProfileMenus();
+      window._reportContentSpec = null;
+      setReportModalMode(null);
       window._reportProfileUsername = n;
       const ctx = document.getElementById('report-profile-context');
       if (ctx) ctx.textContent = 'Tell us why you are reporting @' + n + '. Pixlynote support will review it.';
@@ -17514,6 +17540,7 @@ function syncLikedStateToPosts() {
       openReportProfileModal(n);
     }
     async function submitProfileReport() {
+      if (window._reportContentSpec) return submitContentReport();
       const n = (typeof normalizeUsername === 'function')
         ? normalizeUsername(window._reportProfileUsername || reportProfileTarget() || '')
         : String(window._reportProfileUsername || reportProfileTarget() || '').replace(/^@/, '').toLowerCase();
@@ -17593,6 +17620,214 @@ function syncLikedStateToPosts() {
     window.closeReportProfileModal = closeReportProfileModal;
     window.submitProfileReport = submitProfileReport;
     window.onMenuReportClick = onMenuReportClick;
+
+    // ---- Report content: posts, notes, comments, replies and stories ----
+    // Reuses the Report account form (#modal-report-profile) and the same /support/feedback path to support@pixlynote.com
+    // (category "safety"). The message names the content type and id so support can find it. Nothing is hidden or deleted
+    // by a report, and no new Worker route or Firestore collection is used.
+    var PIXLY_REPORT_KIND_LABELS = { post: 'post', note: 'note', comment: 'comment', reply: 'reply', story: 'story', 'story-comment': 'story comment' };
+    function reportKindLabel(kind) { return PIXLY_REPORT_KIND_LABELS[kind] || 'content'; }
+    function setReportModalMode(spec) {
+      const title = document.getElementById('report-profile-title');
+      const foot = document.getElementById('report-profile-footer');
+      const ctx = document.getElementById('report-profile-context');
+      if (!spec) {
+        if (title) title.textContent = 'Report account';
+        if (foot) foot.textContent = 'Sent to ' + PIXLY_SUPPORT_EMAIL + ' with your @username. This does not block the account.';
+        return;
+      }
+      const label = reportKindLabel(spec.kind);
+      if (title) title.textContent = 'Report ' + label;
+      if (ctx) ctx.textContent = 'Tell us why you are reporting this ' + label + (spec.author ? ' by @' + spec.author : '') + '. Pixlynote support will review it.';
+      if (foot) foot.textContent = 'Sent to ' + PIXLY_SUPPORT_EMAIL + ' with your @username and the ' + label + ' ID. This does not delete the ' + label + ' or block anyone.';
+    }
+    // Looks up the reported item and fills in author, a short excerpt, parent ids and a pixlynote.com link.
+    function resolveReportTarget(raw) {
+      const spec = Object.assign({}, raw || {});
+      const kind = spec.kind;
+      const norm = function (u) { return (typeof normalizeUsername === 'function') ? normalizeUsername(u || '') : String(u || '').replace(/^@/, '').toLowerCase(); };
+      let author = spec.author ? norm(spec.author) : '';
+      let excerpt = '';
+      let url = '';
+      if (kind === 'post') {
+        const post = (typeof getPostById === 'function' ? getPostById(spec.id) : null) || findContentByKindId('post', spec.id);
+        if (post) { author = author || norm(post.author); excerpt = post.caption || post.text || ''; }
+        url = buildPostShareUrl(spec.id);
+      } else if (kind === 'note') {
+        const note = findContentByKindId('note', spec.id);
+        if (note) { author = author || norm(note.author); excerpt = note.text || ''; }
+        url = author ? buildNoteShareUrl(author, spec.id) : '';
+      } else if (kind === 'comment' || kind === 'reply') {
+        const pk = spec.parentKind === 'note' ? 'note' : 'post';
+        const hit = findCommentContentForPixai(pk, spec.parentId, spec.commentId, kind === 'reply' ? spec.replyId : undefined);
+        if (hit && hit.item) { author = author || norm(hit.item.user); excerpt = hit.item.text || ''; }
+        const parent = hit && hit.parent;
+        if (pk === 'note') url = buildNoteShareUrl(parent && parent.author ? parent.author : '', spec.parentId);
+        else url = buildPostShareUrl(spec.parentId);
+        spec.parentKind = pk;
+      } else if (kind === 'story' || kind === 'story-comment') {
+        const story = spec.story || state.activeStory || null;
+        if (story) {
+          const sAuthor = norm(story.author || story.username || '');
+          if (kind === 'story') author = author || sAuthor;
+          if (kind === 'story-comment' && Array.isArray(story.comments)) {
+            const c = story.comments.find(function (x) { return x && String(x.id) === String(spec.commentId); });
+            if (c) { author = author || norm(c.user); excerpt = c.text || ''; }
+          }
+          spec.parentId = kind === 'story-comment' ? (story.id != null ? story.id : spec.parentId) : spec.parentId;
+          url = buildStoryShareUrl(story);
+        }
+        spec.parentKind = kind === 'story-comment' ? 'story' : spec.parentKind;
+      }
+      spec.author = author;
+      spec.excerpt = String(excerpt || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+      spec.url = url;
+      delete spec.story;
+      return spec;
+    }
+    function reportContentBtnHtml(kind, id, extra) {
+      extra = extra || {};
+      const attr = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
+      const me = pixlyCurrentUserKey();
+      if (extra.author && me && normalizeUsername(extra.author) === me) return '';
+      const k = String(kind || 'post').replace(/[^a-z-]/gi, '');
+      const label = reportKindLabel(k);
+      let d = ' data-kind="' + attr(k) + '" data-id="' + attr(id) + '"';
+      if (extra.parentKind) d += ' data-parent-kind="' + attr(extra.parentKind) + '"';
+      if (extra.parentId != null) d += ' data-parent-id="' + attr(extra.parentId) + '"';
+      if (extra.commentId != null) d += ' data-comment-id="' + attr(extra.commentId) + '"';
+      if (extra.replyId != null) d += ' data-reply-id="' + attr(extra.replyId) + '"';
+      if (extra.author) d += ' data-author="' + attr(extra.author) + '"';
+      const cls = extra.dark
+        ? 'btn-report-content text-[10px] font-semibold text-white/50 hover:text-rose-300 transition cursor-pointer flex-shrink-0 px-1'
+        : 'btn-report-content text-[10px] font-semibold text-neutral-400 hover:text-rose-600 transition cursor-pointer flex-shrink-0 px-0.5';
+      return '<button type="button" class="' + cls + '"' + d + ' title="Report this ' + label + '" aria-label="Report this ' + label + '" onclick="event.stopPropagation(); openReportContentFromEl(this)">Report</button>';
+    }
+    function openReportContentFromEl(el) {
+      if (!el) return false;
+      const g = function (n) { const v = el.getAttribute(n); return v == null || v === '' ? undefined : v; };
+      return openReportContent({
+        kind: g('data-kind'),
+        id: g('data-id'),
+        parentKind: g('data-parent-kind'),
+        parentId: g('data-parent-id'),
+        commentId: g('data-comment-id'),
+        replyId: g('data-reply-id'),
+        author: g('data-author')
+      });
+    }
+    function openReportContent(raw) {
+      if (!raw || !raw.kind || raw.id == null || raw.id === '') return false;
+      const m = document.getElementById('modal-report-profile');
+      if (!m) return false;
+      const spec = resolveReportTarget(raw);
+      const me = pixlyCurrentUserKey();
+      if (me && spec.author && spec.author === me) {
+        if (typeof showToast === 'function') showToast('You cannot report your own ' + reportKindLabel(spec.kind) + '.');
+        return false;
+      }
+      if (typeof hideProfileMenus === 'function') hideProfileMenus();
+      if (typeof closePostOptionsMenu === 'function') closePostOptionsMenu();
+      window._reportContentSpec = spec;
+      if (/^story/.test(spec.kind)) state.storyPaused = true;
+      setReportModalMode(spec);
+      const reason = document.getElementById('report-profile-reason'); if (reason) reason.value = '';
+      const details = document.getElementById('report-profile-details'); if (details) details.value = '';
+      const st = document.getElementById('report-profile-status'); if (st) { st.textContent = ''; st.className = 'text-[11px] min-h-[1rem]'; }
+      const link = document.getElementById('report-profile-mailto-link'); if (link) link.classList.add('hidden');
+      const send = document.getElementById('btn-report-send'); if (send) send.disabled = false;
+      m.classList.remove('hidden');
+      m.style.display = 'flex';
+      return true;
+    }
+    function handlePostMenuReport() {
+      const pid = window._postMenuPostId;
+      closePostOptionsMenu();
+      if (pid != null && pid !== '') openReportContent({ kind: 'post', id: pid });
+    }
+    async function submitContentReport() {
+      const spec = window._reportContentSpec;
+      const st = document.getElementById('report-profile-status');
+      const send = document.getElementById('btn-report-send');
+      const link = document.getElementById('report-profile-mailto-link');
+      const reasonEl = document.getElementById('report-profile-reason');
+      const detailsEl = document.getElementById('report-profile-details');
+      if (!spec) return { ok: false, reason: 'no_target' };
+      const label = reportKindLabel(spec.kind);
+      const me = pixlyCurrentUserKey();
+      if (me && spec.author && spec.author === me) {
+        if (st) { st.textContent = 'You cannot report your own ' + label + '.'; st.className = 'text-[11px] min-h-[1rem] text-rose-600'; }
+        return { ok: false, reason: 'self' };
+      }
+      const reason = String(reasonEl && reasonEl.value || '').trim();
+      const reasonLabel = PIXLY_REPORT_REASONS[reason] || '';
+      if (!reason || !reasonLabel) {
+        if (st) { st.textContent = 'Please choose a reason.'; st.className = 'text-[11px] min-h-[1rem] text-rose-600'; }
+        return { ok: false, reason: 'no_reason' };
+      }
+      const details = String(detailsEl && detailsEl.value || '').trim().slice(0, 1200);
+      let replyTo = '';
+      if (typeof feedbackAccountEmail === 'function') { try { replyTo = feedbackAccountEmail() || ''; } catch (e) { replyTo = ''; } }
+      const cap = label.charAt(0).toUpperCase() + label.slice(1);
+      const lines = [
+        'Content report: ' + cap + ' ' + spec.id + (spec.author ? ' by @' + spec.author : ''),
+        'Content type: ' + spec.kind,
+        'Content ID: ' + spec.id
+      ];
+      if (spec.parentId != null && spec.parentId !== '') lines.push('On ' + (spec.parentKind || 'post') + ': ' + spec.parentId);
+      if (spec.commentId != null && spec.commentId !== '' && spec.kind === 'reply') lines.push('In comment: ' + spec.commentId);
+      lines.push('Reason: ' + reasonLabel);
+      if (details) lines.push('Details: ' + details);
+      if (spec.excerpt) lines.push('Excerpt: "' + spec.excerpt + '"');
+      if (spec.url) lines.push('Link: ' + spec.url);
+      const parentIsPostLike = spec.kind === 'comment' || spec.kind === 'reply' || spec.kind === 'story-comment';
+      const payload = {
+        to: PIXLY_SUPPORT_EMAIL,
+        category: 'safety',
+        message: lines.join('\n'),
+        username: me,
+        postId: String(parentIsPostLike && spec.parentId != null ? spec.parentId : spec.id),
+        postAuthor: spec.author || '',
+        url: spec.url || '',
+        contentType: spec.kind,
+        contentId: String(spec.id)
+      };
+      if (replyTo) payload.replyTo = replyTo;
+      if (send) send.disabled = true;
+      if (st) { st.textContent = 'Sending...'; st.className = 'text-[11px] min-h-[1rem] text-neutral-500'; }
+      let sent = false;
+      try {
+        if (typeof PIXLYNOTE_API_ENDPOINT === 'string' && PIXLYNOTE_API_ENDPOINT) {
+          const ctl = (typeof AbortController === 'function') ? new AbortController() : null;
+          const timer = ctl ? setTimeout(function () { ctl.abort(); }, 8000) : null;
+          const res = await fetch(PIXLYNOTE_API_ENDPOINT + '/support/feedback', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+            signal: ctl ? ctl.signal : undefined
+          });
+          if (timer) clearTimeout(timer);
+          const data = await res.json().catch(function () { return {}; });
+          sent = !!(res.ok && data && data.ok);
+        }
+      } catch (e) { sent = false; }
+      if (send) send.disabled = false;
+      if (sent) {
+        closeReportProfileModal();
+        if (typeof showToast === 'function') showToast('Thanks. We received your report of this ' + label + '.');
+        return { ok: true, via: 'worker', payload: payload };
+      }
+      const href = (typeof buildFeedbackMailto === 'function') ? buildFeedbackMailto(payload) : ('mailto:' + PIXLY_SUPPORT_EMAIL);
+      window._pixlyLastReportMailto = href;
+      if (link) { link.href = href; link.classList.remove('hidden'); }
+      if (st) { st.textContent = "We couldn't send your report. Check your connection and try again, or email " + PIXLY_SUPPORT_EMAIL + ' instead.'; st.className = 'text-[11px] min-h-[1rem] text-rose-600'; }
+      return { ok: false, reason: 'send_failed', payload: payload };
+    }
+    window.reportContentBtnHtml = reportContentBtnHtml;
+    window.openReportContent = openReportContent;
+    window.openReportContentFromEl = openReportContentFromEl;
+    window.handlePostMenuReport = handlePostMenuReport;
+    window.submitContentReport = submitContentReport;
 
     function findContentByKindId(kind, id) {
       const sid = String(id);
@@ -19515,6 +19750,7 @@ function syncLikedStateToPosts() {
       if (myAvatarEl) myAvatarEl.src = state.currentUser ? (state.currentUser.avatar || currentUserFallbackAvatar()) : NEUTRAL_BLANK_AVATAR;
       const notePixaiBtn = document.getElementById('btn-note-modal-pixai');
       if (notePixaiBtn) notePixaiBtn.setAttribute('data-id', String(note.id));
+      { const noteRpt = document.getElementById('btn-note-modal-report'); if (noteRpt) { noteRpt.setAttribute('data-id', String(note.id)); noteRpt.classList.toggle('hidden', normalizeUsername(note.author || '') === pixlyCurrentUserKey()); } }
       const noteCfHost = document.getElementById('note-modal-cf-label');
       if (noteCfHost) noteCfHost.innerHTML = (typeof closeFriendsLabelHtml === 'function') ? closeFriendsLabelHtml(note) : '';
 
@@ -19694,6 +19930,7 @@ function syncLikedStateToPosts() {
                 </div>
                 <div class="flex items-center space-x-0.5 flex-shrink-0">
                 ${typeof pixaiContentBtnHtml === 'function' ? pixaiContentBtnHtml('reply', r.id, { parentKind: 'note', parentId: note.id, commentId: c.id, replyId: r.id }) : ''}
+                ${typeof reportContentBtnHtml === 'function' ? reportContentBtnHtml('reply', r.id, { parentKind: 'note', parentId: note.id, commentId: c.id, replyId: r.id, author: r.user }) : ''}
                 <button type="button" onclick="toggleLikeNoteComment('${note.id}', '${c.id}', '${r.id}')" class="flex items-center space-x-1 ${rLiked ? 'text-rose-500' : 'text-neutral-400 hover:text-rose-500'} p-0.5 cursor-pointer flex-shrink-0">
                   <svg class="w-3 h-3 ${rLiked ? 'fill-rose-500' : ''}" fill="${rLiked ? 'currentColor' : 'none'}" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z"/></svg>
                   ${rLikesCount > 0 ? `<span class="text-[10px]">${rLikesCount}</span>` : ''}
@@ -19716,6 +19953,7 @@ function syncLikedStateToPosts() {
                   </div>
                   <div class="flex items-center space-x-1 flex-shrink-0">
                     ${typeof pixaiContentBtnHtml === 'function' ? pixaiContentBtnHtml('comment', c.id, { parentKind: 'note', parentId: note.id, commentId: c.id }) : ''}
+                    ${typeof reportContentBtnHtml === 'function' ? reportContentBtnHtml('comment', c.id, { parentKind: 'note', parentId: note.id, commentId: c.id, author: c.user }) : ''}
                     <button type="button" onclick="toggleCommentSpam('note', '${note.id}', '${c.id}')" class="text-neutral-300 hover:text-amber-600 p-0.5 cursor-pointer transition" title="Flag as Spam">
                       <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 21v-4m0 0V5a2 2 0 012-2h6.5l1 1H21l-3 6 3 6h-8.5l-1-1H5a2 2 0 00-2 2zm9-13.5V9"/></svg>
                     </button>
@@ -21668,6 +21906,7 @@ function syncLikedStateToPosts() {
               <div class="flex items-center justify-between text-xs text-neutral-500 pt-1 border-t border-neutral-200/60">
                 <div class="flex items-center space-x-4">
                   ${typeof pixaiContentBtnHtml === 'function' ? pixaiContentBtnHtml('note', idA) : ''}
+                  ${typeof reportContentBtnHtml === 'function' ? reportContentBtnHtml('note', idA, { author: author }) : ''}
                   <button type="button" onclick="event.stopPropagation(); window.toggleLikeNote('${idJs}', this);" class="flex items-center space-x-1.5 btn-like-explore-note ${heartFill} transition cursor-pointer p-1 rounded-lg hover:bg-neutral-200/50" data-note-id="${idA}" title="${isNoteLiked ? 'Unlike note' : 'Like note'}">
                     <svg class="w-4 h-4 ${isNoteLiked ? 'fill-current' : 'none'}" fill="${isNoteLiked ? 'currentColor' : 'none'}" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z"/></svg>
                     <span class="font-semibold">${noteLikeCount(note)}</span>
@@ -22549,6 +22788,7 @@ function syncLikedStateToPosts() {
       const curU = (state.currentUser.username || 'bradley_hansen').toLowerCase().replace(/^@/, '');
       const pAuthor = (post.author || '').toLowerCase().replace(/^@/, '');
       const isMyPost = (pAuthor === curU);
+      { const rpPost = document.getElementById('btn-modal-report-post'); if (rpPost) { rpPost.setAttribute('data-id', String(postId)); rpPost.classList.toggle('hidden', isMyPost); } }
       if (isMyPost) {
         if (editBtn) {
           const hasPlus = (typeof isPlusUser === 'function' && isPlusUser());
@@ -22618,6 +22858,7 @@ function syncLikedStateToPosts() {
                 </div>
                 <div class="flex items-center space-x-0.5 flex-shrink-0">
                 ${typeof pixaiContentBtnHtml === 'function' ? pixaiContentBtnHtml('reply', r.id, { parentKind: 'post', parentId: post.id, commentId: c.id, replyId: r.id }) : ''}
+                ${typeof reportContentBtnHtml === 'function' ? reportContentBtnHtml('reply', r.id, { parentKind: 'post', parentId: post.id, commentId: c.id, replyId: r.id, author: r.user }) : ''}
                 <button type="button" onclick="toggleLikePostComment('${post.id}', '${c.id}', '${r.id}')" class="flex items-center space-x-1 ${rLiked ? 'text-rose-500' : 'text-neutral-300 hover:text-rose-500'} p-0.5 cursor-pointer flex-shrink-0">
                   <svg class="w-3 h-3 ${rLiked ? 'fill-rose-500' : ''}" fill="${rLiked ? 'currentColor' : 'none'}" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z"/></svg>
                   ${rLikesCount > 0 ? `<span class="text-[10px]">${rLikesCount}</span>` : ''}
@@ -22646,6 +22887,7 @@ function syncLikedStateToPosts() {
             </div>
             <div class="flex items-center space-x-1 flex-shrink-0">
               ${typeof pixaiContentBtnHtml === 'function' ? pixaiContentBtnHtml('comment', c.id, { parentKind: 'post', parentId: post.id, commentId: c.id }) : ''}
+              ${typeof reportContentBtnHtml === 'function' ? reportContentBtnHtml('comment', c.id, { parentKind: 'post', parentId: post.id, commentId: c.id, author: c.user }) : ''}
               <button type="button" onclick="toggleCommentSpam('post', '${post.id}', '${c.id}')" class="text-neutral-300 hover:text-amber-600 p-0.5 cursor-pointer transition" title="Flag as Spam">
                 <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 21v-4m0 0V5a2 2 0 012-2h6.5l1 1H21l-3 6 3 6h-8.5l-1-1H5a2 2 0 00-2 2zm9-13.5V9"/></svg>
               </button>
@@ -35768,6 +36010,7 @@ function syncLikedStateToPosts() {
       if (viewersSheet) viewersSheet.classList.add('hidden');
       if (commentsSheet) commentsSheet.classList.add('hidden');
       if (ownerMenu) ownerMenu.classList.add('hidden');
+      { const storyMoreMenu = document.getElementById('story-more-menu'); if (storyMoreMenu) storyMoreMenu.classList.add('hidden'); }
       if (typeof updateStoryCommentsUI === 'function') updateStoryCommentsUI(story);
       if (typeof fetchStoryCommentsFromFirestore === 'function') fetchStoryCommentsFromFirestore(story);
 
@@ -35850,6 +36093,8 @@ function syncLikedStateToPosts() {
       if (viewersSheet) viewersSheet.classList.add('hidden');
       if (commentsSheet) commentsSheet.classList.add('hidden');
       if (ownerMenu) ownerMenu.classList.add('hidden');
+      { const storyMoreMenu = document.getElementById('story-more-menu'); if (storyMoreMenu) storyMoreMenu.classList.add('hidden'); }
+      try { if (window._reportContentSpec && /^story/.test(window._reportContentSpec.kind) && typeof closeReportProfileModal === 'function') closeReportProfileModal(); } catch (e) {}
       const storyModalEl = document.getElementById('modal-story-viewer'); storyModalEl.classList.add('hidden'); storyModalEl.style.display = 'none';
       state.activeStory = null;
       if (typeof renderStories === 'function') renderStories();
@@ -44162,6 +44407,7 @@ function syncLikedStateToPosts() {
                     <p class="text-white/90 mt-0.5 leading-relaxed break-words">${escapeHtml(c.text || '')}</p>
                   </div>
                 </div>
+                ${(typeof reportContentBtnHtml === 'function') ? reportContentBtnHtml('story-comment', c.id, { parentKind: 'story', parentId: story.id, commentId: c.id, author: c.user, dark: true }) : ''}
                 ${isOwner ? `
                   <button type="button" onclick="event.stopPropagation(); toggleStoryCommentSpam('${c.id}')" class="p-1 text-white/40 hover:text-amber-400 transition cursor-pointer flex-shrink-0" title="Flag as Spam">
                     <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 21v-4m0 0V5a2 2 0 012-2h6.5l1 1H21l-3 6 3 6h-8.5l-1-1H5a2 2 0 00-2 2zm9-13.5V9"/></svg>
@@ -44536,7 +44782,20 @@ function syncLikedStateToPosts() {
           showToast('Story link copied! 🔗');
         });
         bind('btn-story-viewer-more', 'click', () => {
-          showToast('Story options: Copy link or Mute');
+          if (!state.activeStory) return;
+          state.storyPaused = true;
+          const menu = document.getElementById('story-more-menu');
+          if (menu) menu.classList.remove('hidden');
+        });
+        bind('btn-close-story-more-menu', 'click', () => {
+          const menu = document.getElementById('story-more-menu');
+          if (menu) menu.classList.add('hidden');
+          state.storyPaused = false;
+        });
+        bind('btn-story-report', 'click', () => {
+          const menu = document.getElementById('story-more-menu');
+          if (menu) menu.classList.add('hidden');
+          if (!state.activeStory || !openReportContent({ kind: 'story', id: state.activeStory.id, story: state.activeStory })) state.storyPaused = false;
         });
         bind('btn-story-viewers', 'click', () => {
           if (!state.activeStory || (typeof isOwnStoryObj === 'function' && !isOwnStoryObj(state.activeStory))) return;
