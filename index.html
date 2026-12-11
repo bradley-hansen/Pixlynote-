@@ -20870,15 +20870,28 @@ function syncLikedStateToPosts() {
         let localPost = null;
         eachProfileReplyParent('post', targetId, function (obj) { if (!localPost) localPost = obj; });
         if (localPost && Array.isArray(localPost.comments)) comments = localPost.comments;
+        // Built-in demo posts (e.g. 2061 @aurora_hunter) and deleted posts have no posts/{id} doc.
+        // The rules deny reading a missing post (permission-denied), which used to fail the whole
+        // delete and bring the comment back. Such a post has no cloud comments to update, so skip
+        // the post write; the delete is kept by deletedReplyIds on users/{me} below.
+        let postDocMissing = false;
         if (typeof getDoc === 'function') {
-          const snap = await getDoc(ref);
-          if (snap && typeof snap.exists === 'function' && snap.exists()) {
+          let snap = null;
+          try {
+            snap = await getDoc(ref);
+          } catch (e) {
+            const code = String((e && e.code) || '');
+            if (code.indexOf('permission-denied') !== -1 || code.indexOf('not-found') !== -1) postDocMissing = true;
+            else throw e;
+          }
+          if (!postDocMissing && snap && typeof snap.exists === 'function' && !snap.exists()) postDocMissing = true;
+          if (!postDocMissing && snap && typeof snap.exists === 'function' && snap.exists()) {
             const data = snap.data() || {};
             const cloudComments = Array.isArray(data.comments) ? data.comments : [];
             comments = removeCommentOrReplyFromList(cloudComments, commentId, replyId);
           }
         }
-        if (comments != null) {
+        if (!postDocMissing && comments != null) {
           await setDoc(ref, { comments: comments }, { merge: true });
         }
       } else {
