@@ -81,6 +81,55 @@ test('block: alice can remove all four connection references with bob (the app\'
   if (entry(alice.following, 'bob').isFollowing !== false) throw new Error('bob must be off in alice\'s Connected');
 });
 
+// Block back (Bradley 2026-12-11): bob blocked alice first (his side is already severed). alice must still be able to
+// find bob by username (users/{username} is public) and block him back with the app's exact writes.
+async function bobBlockedAlice(bobPrivate) {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, 'blocks/bob'), { users: ['alice'], updatedAt: 1 });
+    await deleteDoc(doc(db, 'users/bob/followers/alice'));
+    await deleteDoc(doc(db, 'users/alice/followers/bob'));
+    await setDoc(doc(db, 'users/bob/content/profile'), { following: [on('alice', { isFollowing: false }), on('zed')], notes: [] });
+    await setDoc(doc(db, 'users/alice/content/profile'), { following: [on('bob', { isFollowing: false })], notes: [] });
+    if (bobPrivate) await setDoc(doc(db, 'users/bob'), { username: 'bob', uid: UID.bob, fullName: 'Bob', isPrivate: true });
+  });
+}
+
+test('block back: after bob blocked alice, alice can still look up users/bob by username and block him back (public bob)', async () => {
+  await bobBlockedAlice(false);
+  const db = real(UID.alice);
+  const snap = await assertSucceeds(getDoc(doc(db, 'users/bob')));
+  if (!snap.exists() || snap.data().username !== 'bob') throw new Error('alice must be able to read bob\'s public users doc');
+  // the app's exact four sever steps, then the list save
+  await assertSucceeds(runTransaction(db, async (tx) => {
+    const ref = doc(db, 'users', 'bob', 'content', 'profile');
+    const s = await tx.get(ref);
+    if (!s.exists()) return;                                            // nothing to switch off: the app writes nothing
+  }));
+  await assertSucceeds(deleteDoc(doc(db, 'users/bob/followers/alice')));   // already gone: still allowed
+  await assertSucceeds(deleteDoc(doc(db, 'users/alice/followers/bob')));
+  await assertSucceeds(setDoc(doc(db, 'blocks/alice'), { users: ['bob'], updatedAt: 2 }, { merge: true }));
+  const mine = await read('blocks/alice');
+  const theirs = await read('blocks/bob');
+  if (!mine.users.includes('bob')) throw new Error('alice\'s block list must now hold bob');
+  if (!theirs.users.includes('alice')) throw new Error('bob\'s own block of alice must be untouched (mutual block)');
+  await assertFails(getDoc(doc(db, 'blocks/bob')));                        // alice still cannot read bob's list
+  await assertFails(setDoc(doc(db, 'blocks/bob'), { users: [] }));       // nor change it
+});
+
+test('block back: bob is private and already blocked alice, so alice cannot read his list: the marker path still lets her block back', async () => {
+  await bobBlockedAlice(true);
+  const db = real(UID.alice);
+  const snap = await assertSucceeds(getDoc(doc(db, 'users/bob')));
+  if (!snap.exists()) throw new Error('the public header of a private account is still readable by username');
+  await assertFails(getDoc(doc(db, 'users/bob/content/profile')));         // his Connected list is private to alice
+  await assertSucceeds(setDoc(doc(db, 'users/bob/severedConnections/alice'), { username: 'alice', at: 2 }));
+  await assertSucceeds(deleteDoc(doc(db, 'users/bob/followers/alice')));
+  await assertSucceeds(deleteDoc(doc(db, 'users/alice/followers/bob')));
+  await assertSucceeds(setDoc(doc(db, 'blocks/alice'), { users: ['bob'], updatedAt: 2 }, { merge: true }));
+  if (!(await read('blocks/alice')).users.includes('bob')) throw new Error('alice\'s block list must now hold bob');
+});
+
 test('block: the cross-account following write only switches off the writer\'s OWN entry, nothing else', async () => {
   const db = real(UID.alice);
   const bobRef = doc(db, 'users/bob/content/profile');

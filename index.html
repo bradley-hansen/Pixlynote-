@@ -17245,7 +17245,7 @@ function syncLikedStateToPosts() {
         renderBlockedListView();
         renderPrivacyAndSafetyView();
         Promise.resolve(p).then(after('blocks', true, u));
-      });
+      }, { remote: true, repaint: renderBlockedListView });
       renderManagedUserList('ac-blocked-users-list', _privacyLists.blocks || [], 'You have not blocked anyone.', 'Unblock', function (u) {
         const p = unblockUser(u);
         renderBlockedListView();
@@ -17277,19 +17277,101 @@ function syncLikedStateToPosts() {
         Promise.resolve(p).then(after(false, u));
       });
     }
-    function paintSimpleAddSuggestions(id, q, already, onAdd) {
+    // Blocked search only (opts.remote): an account that blocked me is often not in anything this device has loaded
+    // (blocking removes it from Connections, feed and Explore here), so the exact username typed is also looked up in
+    // Firestore users/{username}, which anyone may read (firestore.rules: match /users/{username} allow read: if true).
+    // Blocking it back writes only my own blocks/{me} list. The lookup is debounced, and a request token keeps a
+    // slow answer from landing on newer or cleared input.
+    const _acctLookup = { token: 0, timer: 0, q: '', pending: '', owner: '', cache: Object.create(null) };
+    function acctLookupReset() {
+      _acctLookup.token++;
+      if (_acctLookup.timer) { clearTimeout(_acctLookup.timer); _acctLookup.timer = 0; }
+      _acctLookup.q = '';
+      _acctLookup.pending = '';
+      _acctLookup.cache = Object.create(null);
+    }
+    async function lookupAccountByUsername(n) {
+      if (!/^[a-z0-9_.-]{1,30}$/.test(n)) return { state: 'none' };
+      const fb = window.firebase;
+      if (!fb) return { state: 'none' };
+      if (!window.firebaseReady || !fb.db || typeof fb.getDoc !== 'function' || typeof fb.doc !== 'function') return { state: 'error' };
+      try {
+        // A lookup that hangs counts as a failure after 8 seconds, so the box never sits on "Searching" forever.
+        const snap = await Promise.race([
+          fb.getDoc(fb.doc(fb.db, 'users', n)),
+          new Promise(function (_, reject) { setTimeout(function () { reject(new Error('timeout')); }, 8000); })
+        ]);
+        if (!snap || !snap.exists || !snap.exists()) return { state: 'none' };
+        const d = (snap.data && snap.data()) || {};
+        if (d.username && privacyNorm(d.username) !== n) return { state: 'none' };
+        // A doc that only holds a notification for an account with no profile yet is not an account.
+        if (!d.uid && !d.username && !d.fullName) return { state: 'none' };
+        return { state: 'found', fullName: String(d.fullName || '') };
+      } catch (e) {
+        return { state: 'error' };
+      }
+    }
+    function paintSimpleAddSuggestions(id, q, already, onAdd, opts) {
       const sug = document.getElementById(id);
       if (!sug) return;
-      if (!q) { sug.innerHTML = ''; sug.classList.add('hidden'); return; }
+      const remote = !!(opts && opts.remote);
+      if (!q) {
+        if (remote) acctLookupReset();
+        sug.innerHTML = ''; sug.classList.add('hidden'); return;
+      }
       const have = new Set(uniqueNormUsers(already));
       const matches = collectKnownUsernames().filter(function (u) {
         if (have.has(u)) return false;
         const d = knownUserDisplay(u);
         return u.indexOf(q) !== -1 || String(d.fullName || '').toLowerCase().indexOf(q) !== -1;
       }).slice(0, 8);
-      sug.innerHTML = matches.length ? matches.map(function (u) {
+      let users = matches.slice();
+      let note = '';
+      if (remote) {
+        const rq = privacyNorm(q);
+        const me = privacyOwner();
+        if (_acctLookup.owner !== me) { acctLookupReset(); _acctLookup.owner = me; }
+        if (_acctLookup.q !== rq) {
+          // New text: older answers and timers no longer apply, and a failed lookup may be tried again.
+          _acctLookup.token++;
+          if (_acctLookup.timer) { clearTimeout(_acctLookup.timer); _acctLookup.timer = 0; }
+          _acctLookup.pending = '';
+          _acctLookup.q = rq;
+          if (_acctLookup.cache[rq] && _acctLookup.cache[rq].state === 'error') delete _acctLookup.cache[rq];
+        }
+        // A failed answer is only kept for a few seconds (no retry loop, but a later look tries again).
+        const old = _acctLookup.cache[rq];
+        if (old && Date.now() - old.at > (old.state === 'error' ? 5000 : 60000)) delete _acctLookup.cache[rq];
+        const eligible = !!rq && rq !== me && me && me !== 'guest' && !have.has(rq) && matches.indexOf(rq) === -1;
+        if (eligible) {
+          const hit = _acctLookup.cache[rq];
+          if (hit && hit.state === 'found') {
+            users = [rq].concat(matches);
+          } else if (hit && hit.state === 'error') {
+            note = "Couldn't search accounts right now. Check your connection and try again.";
+          } else if (!hit) {
+            if (_acctLookup.pending !== rq) {
+              _acctLookup.pending = rq;
+              const token = _acctLookup.token;
+              _acctLookup.timer = setTimeout(function () {
+                _acctLookup.timer = 0;
+                lookupAccountByUsername(rq).then(function (res) {
+                  if (token !== _acctLookup.token || _acctLookup.q !== rq) return;
+                  _acctLookup.pending = '';
+                  res.at = Date.now();
+                  _acctLookup.cache[rq] = res;
+                  if (opts && typeof opts.repaint === 'function') opts.repaint();
+                });
+              }, 250);
+            }
+            if (!matches.length) note = 'Searching\u2026';
+          }
+        }
+      }
+      sug.innerHTML = users.length ? users.map(function (u) {
         return '<button type="button" class="btn-privacy-suggest w-full text-left px-3 py-2 text-xs hover:bg-neutral-50" data-user="' + u + '">@' + u + '</button>';
-      }).join('') : '<div class="p-2 text-[11px] text-neutral-500">No matching accounts.</div>';
+      }).join('') + (note ? '<div class="p-2 text-[11px] text-neutral-500">' + note + '</div>' : '')
+        : '<div class="p-2 text-[11px] text-neutral-500">' + (note || 'No matching accounts.') + '</div>';
       sug.classList.remove('hidden');
       sug.querySelectorAll('.btn-privacy-suggest').forEach(function (btn) {
         btn.addEventListener('click', function () {
