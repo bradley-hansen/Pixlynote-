@@ -107,7 +107,7 @@ module.exports = {
   name: 'Legacy Terms 30+30 and Account standing',
   tests: [
     {
-      name: 'Legacy terms: Unit: Section 1 second paragraph, Section 11, Last updated December 10 (Terms header and footer), Effective January 5, 2027, and version 2026-12-10 are exact',
+      name: 'Legacy terms: Unit: Section 1 second paragraph, Section 11, Last updated December 10 (Terms header and footer), Effective January 10, 2027, and version 2026-12-10 are exact',
       accounts: ['personal'],
       covers: ['el:#policy-section-tos'],
       async run(ctx) {
@@ -124,7 +124,7 @@ module.exports = {
         a.ok(norm(s1).includes(S1_P2), 'The new paragraph sits inside Section 1');
         a.ok(/<h4[^>]*>11\. CHANGES TO THESE TERMS<\/h4>/.test(sec), 'Section 11 heading is present');
         a.equal((html.match(/Last updated: December 10, 2026/g) || []).length, 3, 'Last updated December 10, 2026 appears 3 times (Terms header, Terms footer, Privacy header)');
-        a.ok(/Effective January 5, 2027/.test(sec), 'TOS header shows Effective January 5, 2027');
+        a.ok(/Effective January 10, 2027/.test(sec), 'TOS header shows Effective January 10, 2027');
         a.ok(!/Effective December 6, 2026/.test(html), 'Effective date is not December 6, 2026');
         a.ok(!/Last updated: November 28, 2026/.test(html), 'No stale Last updated November 28, 2026');
         a.ok(!/Last updated: December 6, 2026/.test(html), 'No stale Last updated December 6, 2026');

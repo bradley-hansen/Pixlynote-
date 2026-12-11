@@ -87,7 +87,7 @@ module.exports = {
         });
         a.ok(t.open, 'Terms & policies modal opens');
         a.ok(/Last updated: December 10, 2026/.test(t.text), 'Last updated December 10, 2026 is shown');
-        a.ok(/Effective January 5, 2027/.test(t.text), 'Effective January 5, 2027 is shown');
+        a.ok(/Effective January 10, 2027/.test(t.text), 'Effective January 10, 2027 is shown');
         a.ok(/Stripe/.test(t.text) && /Business Plus/.test(t.text), 'Stripe subscriptions and Business Plus are described');
         a.ok(/Twilio/.test(t.text) && /sign-in verification/i.test(t.text), 'Twilio SMS phone verification is described');
         a.ok(!/optional\/for 2FA/i.test(t.text) && !/2FA and account recovery/i.test(t.text), 'Stale optional/2FA phone wording is gone');
