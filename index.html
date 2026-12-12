@@ -53,6 +53,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+  <!-- Cold start: fetch the three Firebase SDK modules in parallel with the HTML instead of after the page parses. -->
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/13.2.0/firebase-app.js" crossorigin>
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js" crossorigin>
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js" crossorigin>
   <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Grand+Hotel&family=Plus+Jakarta+Sans:wght@700;800;900&display=swap" onload="this.onload=null;this.rel='stylesheet'">
   <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Grand+Hotel&family=Plus+Jakarta+Sans:wght@700;800;900&display=swap"></noscript>
   <link rel="preload" as="image" href="assets/splash.webp" type="image/webp" media="(max-width: 1023px)" fetchpriority="high">
@@ -870,6 +874,45 @@
     .desk-links { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 0 6px; font-size: 11px; color: #737373; }
     .desk-links button { color: #737373; cursor: pointer; }
     .desk-links button:hover { color: #171717; text-decoration: underline; }
+  </style>
+  <style id="pn-cold-start-css">
+    /* Cold start: shimmer skeletons and feed photo placeholders. Plain CSS so it paints before Tailwind runs. */
+    @keyframes pn-shimmer { 0% { background-position: -468px 0; } 100% { background-position: 468px 0; } }
+    .pn-shimmer,
+    .post-image-wrapper.pn-img-loading {
+      background-color: #efeff1 !important;
+      background-image: linear-gradient(90deg, #efeff1 0%, #e4e4e7 20%, #efeff1 40%, #efeff1 100%) !important;
+      background-size: 936px 100% !important;
+      background-repeat: no-repeat !important;
+      animation: pn-shimmer 1.2s linear infinite;
+    }
+    @media (prefers-reduced-motion: reduce) { .pn-shimmer, .post-image-wrapper.pn-img-loading { animation: none; } }
+    .post-image-wrapper > img.pn-feed-img { transition: opacity .25s ease; }
+    .post-image-wrapper.pn-img-loading > img.pn-feed-img { opacity: 0; }
+    .post-image-wrapper > img.pn-img-pending { visibility: hidden; }
+    .post-image-wrapper.pn-img-failed { background: #f5f5f5 !important; }
+    .pn-img-fallback { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: #a3a3a3; font-size: 12px; font-weight: 500; pointer-events: none; }
+    .pn-img-fallback svg { width: 32px; height: 32px; }
+    .pn-skel-card { background: #fff; border: 1px solid #e5e5e5; border-radius: 12px; overflow: hidden; }
+    .pn-skel-card + .pn-skel-card { margin-top: 20px; }
+    .pn-skel-head { display: flex; align-items: center; gap: 10px; padding: 14px; }
+    .pn-skel-avatar { width: 36px; height: 36px; border-radius: 9999px; flex: none; }
+    .pn-skel-lines { flex: 1; display: flex; flex-direction: column; gap: 6px; }
+    .pn-skel-line { height: 10px; border-radius: 6px; }
+    .pn-skel-media { width: 100%; aspect-ratio: 1 / 1; }
+    .pn-skel-actions { padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+    .pn-skel-story { width: 64px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+    .pn-skel-story-ring { width: 62px; height: 62px; border-radius: 9999px; }
+    .pn-feed-more-note { text-align: center; font-size: 12px; color: #737373; padding: 12px 0; }
+    /* The floating dock sits 12px above the screen edge; fade the page out behind it so post text never peeks
+       through the gap under (or beside) the pill while the feed loads or scrolls. */
+    #bottom-dock { bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px)) !important; }
+    #bottom-dock::before {
+      content: ""; position: absolute; left: 0; right: 0; top: 35%;
+      bottom: calc(-0.75rem - env(safe-area-inset-bottom, 0px));
+      background: linear-gradient(to bottom, rgba(250,250,250,0) 0%, rgba(250,250,250,.94) 40%, #fafafa 70%);
+      pointer-events: none; z-index: -1;
+    }
   </style>
 </head>
 <body class="bg-neutral-50 text-neutral-900 min-h-screen flex flex-col antialiased selection:bg-rose-500 selection:text-white">
@@ -1944,7 +1987,7 @@
         <!-- Stories Carousel -->
         <div class="bg-white border border-neutral-200 rounded-xl p-3 shadow-xs">
           <div class="flex items-center space-x-3.5 overflow-x-auto hide-scrollbar py-1" id="stories-container">
-            <!-- Dynamic stories injected by JS -->
+            <!-- Dynamic stories injected by JS (skeleton until the first render) --><div class="pn-skel-story" aria-hidden="true"><div class="pn-skel-story-ring pn-shimmer"></div><div class="pn-skel-line pn-shimmer" style="width:48px"></div></div><div class="pn-skel-story" aria-hidden="true"><div class="pn-skel-story-ring pn-shimmer"></div><div class="pn-skel-line pn-shimmer" style="width:48px"></div></div><div class="pn-skel-story" aria-hidden="true"><div class="pn-skel-story-ring pn-shimmer"></div><div class="pn-skel-line pn-shimmer" style="width:48px"></div></div><div class="pn-skel-story" aria-hidden="true"><div class="pn-skel-story-ring pn-shimmer"></div><div class="pn-skel-line pn-shimmer" style="width:48px"></div></div>
           </div>
         </div>
 
@@ -1955,7 +1998,7 @@
 
         <!-- Feed Posts Feed Container -->
         <div id="posts-stream" class="space-y-5">
-          <!-- Dynamic post cards rendered here -->
+          <!-- Dynamic post cards rendered here (skeleton until the first render) --><div class="pn-skel-card" aria-hidden="true"><div class="pn-skel-head"><div class="pn-skel-avatar pn-shimmer"></div><div class="pn-skel-lines"><div class="pn-skel-line pn-shimmer" style="width:40%"></div><div class="pn-skel-line pn-shimmer" style="width:25%"></div></div></div><div class="pn-skel-media pn-shimmer"></div><div class="pn-skel-actions"><div class="pn-skel-line pn-shimmer" style="width:30%"></div><div class="pn-skel-line pn-shimmer" style="width:70%"></div></div></div><div class="pn-skel-card" aria-hidden="true"><div class="pn-skel-head"><div class="pn-skel-avatar pn-shimmer"></div><div class="pn-skel-lines"><div class="pn-skel-line pn-shimmer" style="width:40%"></div><div class="pn-skel-line pn-shimmer" style="width:25%"></div></div></div><div class="pn-skel-media pn-shimmer"></div><div class="pn-skel-actions"><div class="pn-skel-line pn-shimmer" style="width:30%"></div><div class="pn-skel-line pn-shimmer" style="width:70%"></div></div></div>
         </div>
       </section>
 
@@ -7504,6 +7547,40 @@
       };
     })();
 
+    // Cold start: Firestore with the persistent (IndexedDB) cache, multi-tab safe. Falls back to the default
+    // memory cache when IndexedDB is missing (some private modes) or the cache cannot start.
+    window.pixlyCreateFirestore = function (fs, app) {
+      window._pixlyFirestoreCacheMode = 'memory';
+      try {
+        const idbOk = typeof indexedDB !== 'undefined' && indexedDB !== null;
+        if (idbOk && fs && typeof fs.initializeFirestore === 'function' && typeof fs.persistentLocalCache === 'function') {
+          const cacheOpts = (typeof fs.persistentMultipleTabManager === 'function') ? { tabManager: fs.persistentMultipleTabManager() } : undefined;
+          const pdb = fs.initializeFirestore(app, { localCache: fs.persistentLocalCache(cacheOpts) });
+          window._pixlyFirestoreCacheMode = 'persistent';
+          return pdb;
+        }
+      } catch (e) {
+        window._pixlyFirestoreCacheError = String((e && (e.code || e.message)) || e);
+        console.log('Firestore offline cache notice:', e);
+      }
+      return fs.getFirestore(app);
+    };
+    // Cold start: while the first posts query is in flight a signed-in feed with nothing cached shows skeleton
+    // cards, not the "Your feed is quiet" empty state. Settled by the first posts snapshot, a Firebase failure,
+    // or after 8 seconds, so a failure never hides behind a skeleton.
+    window._pnFeedCloudPending = true;
+    window._pnFeedCloudPendingSince = Date.now();
+    window.pixlyFeedCloudSettled = function (reason) {
+      if (!window._pnFeedCloudPending) return;
+      window._pnFeedCloudPending = false;
+      window._pnFeedCloudSettledReason = reason || 'done';
+      try {
+        const st = document.getElementById('posts-stream');
+        if (st && st.querySelector('.pn-skel-card') && typeof renderFeed === 'function') renderFeed();
+      } catch (e) {}
+    };
+    setTimeout(function () { window.pixlyFeedCloudSettled('timeout'); }, 8000);
+
     setTimeout(async () => {
       try {
         const [
@@ -7531,6 +7608,9 @@
           },
           {
             getFirestore,
+            initializeFirestore,
+            persistentLocalCache,
+            persistentMultipleTabManager,
             collection,
             doc,
             setDoc,
@@ -7569,7 +7649,8 @@
 
         const app = initializeApp(firebaseConfig);
         const auth = getAuth(app);
-        const db = getFirestore(app);
+        // Cold start: IndexedDB cache so the last feed paints at once and only changes sync (memory cache fallback).
+        const db = window.pixlyCreateFirestore({ initializeFirestore, persistentLocalCache, persistentMultipleTabManager, getFirestore }, app);
 
         window.firebase = {
           auth, db,
@@ -7637,6 +7718,7 @@
             return;
           }
           const applyCloudPosts = (cloudPosts) => {
+            if (typeof window.pixlyFeedCloudSettled === 'function') window.pixlyFeedCloudSettled('posts');
             if (cloudPosts.length > 0 && typeof window.applyCustomPostsFromRemote === 'function') {
               window.applyCustomPostsFromRemote(cloudPosts, { fromPostDocs: true });
             }
@@ -7646,8 +7728,13 @@
           try {
             // Open rules: one listener on the whole collection (unchanged behavior).
             // Locked rules deny that query, so we switch to queries the rules can allow (see attachScopedPostsListeners).
-            const qPosts = query(collection(db, 'posts'));
+            // Cold start: only the newest page; older posts load as the feed scrolls (pixlyLoadMoreFeedPosts).
+            let qPosts = null;
+            try { qPosts = (typeof window.pixlyFeedPublicQuery === 'function') ? window.pixlyFeedPublicQuery(window.firebase, null, false) : null; } catch (eQ) { qPosts = null; }
+            const pagedAll = !!qPosts;
+            if (!qPosts) qPosts = query(collection(db, 'posts'));
             const unsubAll = onSnapshot(qPosts, (querySnap) => {
+              if (pagedAll && typeof window.pixlyNoteFeedFirstPage === 'function') window.pixlyNoteFeedFirstPage(querySnap, false);
               const cloudPosts = [];
               querySnap.forEach((pDoc) => {
                 const pData = pDoc.data();
@@ -8011,6 +8098,7 @@
 
       } catch (err) {
         console.log("Firebase initialization notice:", err);
+        if (typeof window.pixlyFeedCloudSettled === 'function') window.pixlyFeedCloudSettled('firebase-failed');
       }
     }, 50);
   </script>
@@ -12206,6 +12294,36 @@ function syncLikedStateToPosts() {
       }
     };
 // --- Comprehensive Persistent Storage Controller (Likes, Notes, Saved, Profile) ---
+    // Cold start (black "Post photo" box): localStorage keeps posts with >30 KB photos blanked to ''. On reload those
+    // blank copies came back into state.posts and the next persistState wrote them over the full IndexedDB copy, so
+    // every later reload painted <img src=""> until the whole posts query re-downloaded. Writes are queued in order
+    // and a blank photo or author avatar keeps the full one already saved in IndexedDB for the same post.
+    function pixlyIdbSetCustomPosts(key, posts) {
+      if (!window.idbStorage || !Array.isArray(posts)) return;
+      const blank = (v) => !(typeof v === 'string' && v.trim() && v.trim() !== 'undefined' && v.trim() !== 'null');
+      const needsMerge = posts.some(p => p && (blank(p.image) || (('authorAvatar' in p) && blank(p.authorAvatar))));
+      const json = JSON.stringify(posts);
+      window._pnIdbPostsChain = (window._pnIdbPostsChain || Promise.resolve()).then(async () => {
+        if (!needsMerge) return idbStorage.set(key, json);
+        let prev = null;
+        try { prev = JSON.parse((await idbStorage.get(key)) || 'null'); } catch (e) { prev = null; }
+        if (!Array.isArray(prev)) return idbStorage.set(key, json);
+        const byId = new Map();
+        prev.forEach(p => { if (p && p.id !== undefined && p.id !== null) byId.set(String(p.id), p); });
+        const merged = posts.map(p => {
+          const old = p && byId.get(String(p.id));
+          if (!old) return p;
+          let out = p;
+          if (blank(p.image) && !blank(old.image)) out = Object.assign({}, out, { image: old.image });
+          if (('authorAvatar' in p) && blank(p.authorAvatar) && !blank(old.authorAvatar)) out = Object.assign({}, out, { authorAvatar: old.authorAvatar });
+          return out;
+        });
+        return idbStorage.set(key, JSON.stringify(merged));
+      }).catch(() => {});
+      return window._pnIdbPostsChain;
+    }
+    window.pixlyIdbSetCustomPosts = pixlyIdbSetCustomPosts;
+
     function persistState() {
       // Delegate session: saves only when the owner granted at least one action (the rules allow just those writes).
       if (typeof isPrivilegedReadOnly === 'function' && isPrivilegedReadOnly()
@@ -12282,7 +12400,8 @@ function syncLikedStateToPosts() {
         if (!skipEmptyCustomPostsWrite) {
           const lightPosts = stripHeavyImagesForLocalStorage(customPosts);
           safeLocalStorageSet(k('pixly_custom_posts'), JSON.stringify(lightPosts));
-          if (window.idbStorage) idbStorage.set(k('pixly_custom_posts'), JSON.stringify(customPosts));
+          // Full copy in IndexedDB, without wiping photos the localStorage copy had to strip (see pixlyIdbSetCustomPosts).
+          if (window.idbStorage) pixlyIdbSetCustomPosts(k('pixly_custom_posts'), customPosts);
         }
         if (customPosts.length > 0) window._pixlyCustomPostsHydratedFor = curU;
 
@@ -16458,25 +16577,237 @@ function syncLikedStateToPosts() {
         Object.keys(results).forEach(function (k) { (results[k] || []).forEach(function (p) { if (p && p.id != null) byId.set(String(p.id), p); }); });
         if (typeof applyCloudPosts === 'function') applyCloudPosts(Array.from(byId.values()));
       };
-      plan.forEach(function (step) {
+      const listen = function (step, paged) {
         try {
-          const q = fb.query(fb.collection(fb.db, 'posts'), fb.where(step.field, '==', step.value));
+          let q = null;
+          // Cold start: public posts come in pages (newest 10 first); the rest load as the feed scrolls.
+          if (paged && typeof window.pixlyFeedPublicQuery === 'function') {
+            try { q = window.pixlyFeedPublicQuery(fb, null, true); } catch (eQ) { q = null; }
+          }
+          const isPaged = !!q;
+          if (!q) q = fb.query(fb.collection(fb.db, 'posts'), fb.where(step.field, '==', step.value));
           unsubs.push(fb.onSnapshot(q, function (snap) {
+            if (isPaged && typeof window.pixlyNoteFeedFirstPage === 'function') window.pixlyNoteFeedFirstPage(snap, true);
             const list = [];
             snap.forEach(function (d) { const v = d.data(); if (v && v.id) list.push(v); });
             results[step.key] = list;
+            if (step.key === 'public' && typeof window.pixlyFeedCloudSettled === 'function') window.pixlyFeedCloudSettled('posts');
             emit();
           }, function (err) {
+            const code = String((err && (err.code || err.message)) || '');
+            // Paged query unavailable (for example a missing index): fall back to the full public query.
+            if (isPaged && code.indexOf('permission-denied') === -1) {
+              if (window._pnFeedPage) window._pnFeedPage.active = false;
+              listen(step, false);
+              return;
+            }
             // Not approved (or the request was revoked): that author's posts just stay hidden.
             results[step.key] = [];
+            if (step.key === 'public' && typeof window.pixlyFeedCloudSettled === 'function') window.pixlyFeedCloudSettled('posts-error');
           }));
         } catch (e) {}
-      });
+      };
+      plan.forEach(function (step) { listen(step, step.key === 'public'); });
       window._postsScopedPlan = plan.map(function (p) { return p.key; });
       window._postsCollectionUnsub = function () { unsubs.forEach(function (u) { try { u(); } catch (e) {} }); };
       return true;
     }
     window.attachScopedPostsListeners = attachScopedPostsListeners;
+    // ---- Cold start: feed paging, referenced-post backfill, skeletons and feed photo loading ----
+    const PIXLY_FEED_PAGE_SIZE = 10;
+    window.PIXLY_FEED_PAGE_SIZE = PIXLY_FEED_PAGE_SIZE;
+    window._pnFeedPage = window._pnFeedPage || { active: false, cursor: null, hasMore: false, loading: false, pages: 0, errorAt: 0, publicOnly: true };
+    // Newest-first page of posts (public only under locked rules). Uses the authorPrivate + createdAt index Explore uses.
+    window.pixlyFeedPublicQuery = function (fb, cursor, publicOnly) {
+      if (!fb || !fb.db || typeof fb.query !== 'function' || typeof fb.collection !== 'function' || typeof fb.orderBy !== 'function' || typeof fb.limit !== 'function') return null;
+      const parts = [fb.collection(fb.db, 'posts')];
+      if (publicOnly !== false) {
+        if (typeof fb.where !== 'function') return null;
+        parts.push(fb.where('authorPrivate', '==', false));
+      }
+      parts.push(fb.orderBy('createdAt', 'desc'));
+      if (cursor) {
+        if (typeof fb.startAfter !== 'function') return null;
+        parts.push(fb.startAfter(cursor));
+      }
+      parts.push(fb.limit(PIXLY_FEED_PAGE_SIZE));
+      return fb.query.apply(null, parts);
+    };
+    // Called with each snapshot of the first-page listener: remembers the cursor for the next page.
+    window.pixlyNoteFeedFirstPage = function (snap, publicOnly) {
+      const pg = window._pnFeedPage;
+      const wasMore = !!(pg.active && pg.hasMore);
+      pg.active = true;
+      pg.publicOnly = publicOnly !== false;
+      if (!pg.pages || pg.pages <= 1) {
+        const docs = (snap && snap.docs) || [];
+        pg.pages = 1;
+        pg.cursor = docs.length ? docs[docs.length - 1] : null;
+        pg.hasMore = docs.length >= PIXLY_FEED_PAGE_SIZE;
+      }
+      if (typeof window.pixlyFeedCloudSettled === 'function') window.pixlyFeedCloudSettled('posts');
+      if (!(snap && snap.metadata && snap.metadata.fromCache)) window.pixlyScheduleReferencedBackfill();
+      if (wasMore !== !!pg.hasMore && typeof renderFeed === 'function') { try { renderFeed(); } catch (e) {} }
+    };
+    // Next page of older posts when the feed's end loader scrolls into view.
+    window.pixlyLoadMoreFeedPosts = async function (fbOverride) {
+      const pg = window._pnFeedPage;
+      const fb = fbOverride || window.firebase;
+      if (!pg || !pg.active || pg.loading || !pg.hasMore || !pg.cursor) return false;
+      if (!fbOverride && !window.firebaseReady) return false;
+      let q = null;
+      try { q = window.pixlyFeedPublicQuery(fb, pg.cursor, pg.publicOnly !== false); } catch (e) { q = null; }
+      if (!q || typeof fb.getDocs !== 'function') return false;
+      pg.loading = true;
+      try {
+        const snap = await fb.getDocs(q);
+        const list = [];
+        snap.forEach(function (d) { const v = d.data(); if (v && v.id !== undefined && v.id !== null) list.push(v); });
+        const docs = snap.docs || [];
+        if (docs.length) pg.cursor = docs[docs.length - 1];
+        pg.hasMore = docs.length >= PIXLY_FEED_PAGE_SIZE;
+        pg.pages = (pg.pages || 1) + 1;
+        pg.errorAt = 0;
+        if (list.length && typeof window.applyCustomPostsFromRemote === 'function') window.applyCustomPostsFromRemote(list, { fromPostDocs: true });
+      } catch (e) {
+        pg.errorAt = Date.now();
+        console.warn('Feed load-more notice:', e);
+      } finally {
+        pg.loading = false;
+        if (typeof renderFeed === 'function') { try { renderFeed(); } catch (e) {} }
+      }
+      return true;
+    };
+    window.pixlyFeedMoreHtml = function () {
+      const pg = window._pnFeedPage;
+      if (!(pg && pg.active && pg.hasMore)) return '';
+      const inner = pg.errorAt
+        ? '<p class="pn-feed-more-note">Couldn\'t load more posts right now. Scroll to try again.</p>'
+        : window.pixlySkeletonCardsHtml(1);
+      return '<div id="feed-load-more" class="pn-feed-more" aria-live="polite" aria-busy="' + (pg.errorAt ? 'false' : 'true') + '">' + inner + '</div>';
+    };
+    window.pixlyObserveFeedMore = function () {
+      if (window._pnFeedMoreObs) { try { window._pnFeedMoreObs.disconnect(); } catch (e) {} window._pnFeedMoreObs = null; }
+      const el = document.getElementById('feed-load-more');
+      if (!el || typeof IntersectionObserver !== 'function') return;
+      const obs = new IntersectionObserver(function (entries) {
+        if (!entries.some(function (en) { return en.isIntersecting; })) return;
+        const pg = window._pnFeedPage;
+        if (pg && pg.errorAt && Date.now() - pg.errorAt < 4000) {
+          setTimeout(function () { if (window.pixlyObserveFeedMore) window.pixlyObserveFeedMore(); }, 4000);
+          return;
+        }
+        window.pixlyLoadMoreFeedPosts();
+      }, { rootMargin: '800px 0px' });
+      obs.observe(el);
+      window._pnFeedMoreObs = obs;
+    };
+    // Liked / Saved posts by other accounts that are older than the loaded feed pages: fetch just those by id.
+    window.pixlyBackfillReferencedPosts = async function (fbOverride) {
+      const fb = fbOverride || window.firebase;
+      if (!fb || !fb.db || typeof fb.getDoc !== 'function' || typeof fb.doc !== 'function') return 0;
+      const ids = new Set();
+      [state && state.likedPostIds, state && state.savedPostIds].forEach(function (set) {
+        if (set && typeof set.forEach === 'function') set.forEach(function (id) { if (Number(id) > 1e12) ids.add(String(id)); });
+      });
+      const loaded = new Set();
+      (state.posts || []).forEach(function (p) { if (p) loaded.add(String(p.id)); });
+      (state.explorePosts || []).forEach(function (p) { if (p) loaded.add(String(p.id)); });
+      const todo = Array.from(ids).filter(function (id) { return !loaded.has(id) && !(state.deletedPostIds && state.deletedPostIds.has(id)); }).slice(0, 40);
+      const got = [];
+      for (let i = 0; i < todo.length; i += 8) {
+        await Promise.all(todo.slice(i, i + 8).map(async function (id) {
+          try {
+            const snap = await fb.getDoc(fb.doc(fb.db, 'posts', id));
+            if (snap && snap.exists && snap.exists()) { const v = snap.data(); if (v && v.id !== undefined && v.id !== null) got.push(v); }
+          } catch (e) {}
+        }));
+      }
+      if (got.length && typeof window.applyCustomPostsFromRemote === 'function') window.applyCustomPostsFromRemote(got, { fromPostDocs: true });
+      return got.length;
+    };
+    window.pixlyScheduleReferencedBackfill = function () {
+      if (window._pnBackfillScheduled) return;
+      window._pnBackfillScheduled = true;
+      setTimeout(function () { window.pixlyBackfillReferencedPosts().catch(function () {}); }, 2500);
+    };
+    window.pixlyFeedAwaitingCloud = function () {
+      try {
+        if (!(state && state.isLoggedIn)) return false;
+        if (!window._pnFeedCloudPending) return false;
+        return (Date.now() - (window._pnFeedCloudPendingSince || 0)) < 8000;
+      } catch (e) { return false; }
+    };
+    window.pixlySkeletonCardsHtml = function (n) {
+      const one = '<div class="pn-skel-card" aria-hidden="true"><div class="pn-skel-head"><div class="pn-skel-avatar pn-shimmer"></div><div class="pn-skel-lines"><div class="pn-skel-line pn-shimmer" style="width:40%"></div><div class="pn-skel-line pn-shimmer" style="width:25%"></div></div></div><div class="pn-skel-media pn-shimmer"></div><div class="pn-skel-actions"><div class="pn-skel-line pn-shimmer" style="width:30%"></div><div class="pn-skel-line pn-shimmer" style="width:70%"></div></div></div>';
+      let out = '';
+      for (let i = 0; i < Math.max(1, n || 1); i++) out += one;
+      return out;
+    };
+    // A usable photo source, or '' (empty, "undefined", or a data URI with no bytes: e.g. a cached post whose
+    // large photo was stripped from localStorage and has not come back from IndexedDB / Firestore yet).
+    window.pixlyFeedImageSrc = function (src) {
+      if (typeof src !== 'string') return '';
+      const v = src.trim();
+      if (!v || v === 'undefined' || v === 'null' || v === 'about:blank') return '';
+      if (/^data:/i.test(v)) {
+        const comma = v.indexOf(',');
+        if (comma < 0 || comma >= v.length - 1) return '';
+      }
+      return v;
+    };
+    window.pixlyFeedPostImageHtml = function (post, idx) {
+      const src = window.pixlyFeedImageSrc(post && post.image);
+      const first = idx === 0;
+      const loading = first ? 'eager' : 'lazy';
+      if (!src) {
+        // No src attribute at all: no broken-image icon or alt text, just the shimmer until the photo arrives.
+        return '<img alt="Post photo" loading="' + loading + '" decoding="async" data-pn-pending="1" aria-hidden="true" class="w-full h-full object-cover pn-feed-img pn-img-pending">';
+      }
+      return '<img src="' + src.replace(/"/g, '&quot;') + '" alt="Post photo" loading="' + loading + '" decoding="async"' + (first ? ' fetchpriority="high"' : '') +
+        ' class="w-full h-full object-cover pn-feed-img" onload="pixlyFeedImgDone(this,true)" onerror="pixlyFeedImgDone(this,false)">';
+    };
+    window.pixlyFeedImgDone = function (img, ok) {
+      try {
+        if (!img) return;
+        const w = img.closest ? img.closest('.post-image-wrapper') : null;
+        if (ok) {
+          img.style.display = '';
+          if (w) {
+            w.classList.remove('pn-img-loading', 'pn-img-failed');
+            w.classList.add('pn-img-ready');
+            const fbk = w.querySelector('.pn-img-fallback');
+            if (fbk) fbk.remove();
+          }
+          return;
+        }
+        const src = img.getAttribute('src') || '';
+        if (!src) return;
+        // One quiet retry for network photos (a slow or dropped connection), then a clean fallback.
+        if (!img.dataset.pnRetried && /^https?:/i.test(src)) {
+          img.dataset.pnRetried = '1';
+          setTimeout(function () { if (img.isConnected) img.src = src + (src.indexOf('?') === -1 ? '?' : '&') + 'pnr=' + Date.now(); }, 1200);
+          return;
+        }
+        img.style.display = 'none';
+        if (w) {
+          w.classList.remove('pn-img-loading', 'pn-img-ready');
+          w.classList.add('pn-img-failed');
+          if (!w.querySelector('.pn-img-fallback')) {
+            w.insertAdjacentHTML('afterbegin', '<div class="pn-img-fallback" role="img" aria-label="Photo unavailable"><svg fill="none" stroke="currentColor" stroke-width="1.6" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.6-4.6a2 2 0 012.8 0L16 16m-2-2l1.6-1.6a2 2 0 012.8 0L20 14M14 8h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg><span>Photo unavailable</span></div>');
+          }
+        }
+      } catch (e) {}
+    };
+    // After a render: photos that finished before their handlers could run (img.complete) settle right away.
+    window.pixlyWireFeedImages = function (root) {
+      try {
+        (root || document).querySelectorAll('.post-image-wrapper > img.pn-feed-img').forEach(function (img) {
+          if (img.getAttribute('data-pn-pending') === '1' || !img.getAttribute('src')) return;
+          if (img.complete) window.pixlyFeedImgDone(img, img.naturalWidth > 0);
+        });
+      } catch (e) {}
+    };
     function isAccountPrivate(u) {
       const n = privacyNorm(u);
       if (!n) return false;
@@ -18938,6 +19269,11 @@ function syncLikedStateToPosts() {
 
       // If no feed posts exist, render the full empty state card
       if (feedPosts.length === 0) {
+        // Cold start: nothing cached yet and the first posts query is still loading -> skeleton, not "quiet feed".
+        if (typeof window.pixlyFeedAwaitingCloud === 'function' && window.pixlyFeedAwaitingCloud()) {
+          stream.innerHTML = (typeof window.pixlySkeletonCardsHtml === 'function') ? window.pixlySkeletonCardsHtml(2) : '';
+          return;
+        }
         if (feedTab === 'connected') {
           stream.innerHTML = buildConnectedEmptyHtml();
           if (typeof observePostViewTargets === 'function') observePostViewTargets();
@@ -18984,8 +19320,8 @@ function syncLikedStateToPosts() {
             </div>
 
             <!-- Post Media (Double Tap to Like) -->
-            <div class="relative bg-neutral-950 aspect-square overflow-hidden cursor-pointer post-image-wrapper select-none" data-post-id="${post.id}">
-              <img src="${post.image}" alt="Post photo" loading="${postIdx === 0 ? 'eager' : 'lazy'}" class="w-full h-full object-cover">
+            <div class="relative bg-neutral-100 aspect-square overflow-hidden cursor-pointer post-image-wrapper select-none pn-img-loading" data-post-id="${post.id}">
+              ${typeof window.pixlyFeedPostImageHtml === 'function' ? window.pixlyFeedPostImageHtml(post, postIdx) : `<img src="${post.image}" alt="Post photo" loading="${postIdx === 0 ? 'eager' : 'lazy'}" decoding="async" class="w-full h-full object-cover">`}
               
               <!-- Big animated heart on double tap -->
               <div class="absolute inset-0 flex items-center justify-center pointer-events-none heart-animation-layer opacity-0">
@@ -19155,7 +19491,11 @@ function syncLikedStateToPosts() {
         </div>
       `;
 
-      stream.innerHTML = postsHtml + endOfFeedBanner;
+      // Cold start: while older posts are still on the server, a loader (not "all caught up") ends the feed.
+      const feedMoreHtml = (typeof window.pixlyFeedMoreHtml === 'function') ? window.pixlyFeedMoreHtml() : '';
+      stream.innerHTML = postsHtml + (feedMoreHtml || endOfFeedBanner);
+      if (typeof window.pixlyWireFeedImages === 'function') window.pixlyWireFeedImages(stream);
+      if (typeof window.pixlyObserveFeedMore === 'function') window.pixlyObserveFeedMore();
       attachFeedCardEventListeners();
       if (typeof observePostViewTargets === 'function') observePostViewTargets();
       if (typeof refreshFeedAuthorAvatars === 'function') refreshFeedAuthorAvatars();
